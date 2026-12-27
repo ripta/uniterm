@@ -46,6 +46,23 @@ final class DirectoryResolverTests: XCTestCase {
     XCTAssertEqual(recorder.paths, [])
   }
 
+  /// A name that starts with a combining mark makes one character with the slash before it, so a
+  /// test by characters would take such a path for a relative one.
+  func testAFolderWhoseNameStartsWithACombiningMarkIsAbsolute() async {
+    let path = "/\u{301}x"
+    let resolver = DirectoryResolver.testing(exists: { _ in true })
+
+    let checked = await resolver.check(path)
+    XCTAssertEqual(checked?.path, path)
+
+    let cancellable = await resolver.checkUnlessCancelled(path)
+    XCTAssertEqual(cancellable?.path, path)
+
+    let start = await resolver.panelStart(
+      for: path, wait: { try? await Task.sleep(for: .seconds(60)) })
+    XCTAssertEqual(start, .folder(ResolvedDirectory.testing(path)))
+  }
+
   func testCheckRefusesAMissingDirectory() async {
     let resolver = DirectoryResolver.testing(exists: { $0 == "/here" })
 
@@ -264,6 +281,66 @@ final class DirectoryResolverTests: XCTestCase {
     XCTAssertNil(withdrawn)
     XCTAssertEqual(kept, "/kept")
     XCTAssertEqual(recorder.paths, ["/kept"])
+  }
+
+  /// Keeps every job handed to it until `release`, so code that leaves its caller's actor for this
+  /// executor does not run.
+  private final class HeldExecutor: TaskExecutor {
+    private struct State {
+      var jobs: [UnownedJob] = []
+      var released = false
+    }
+
+    private let state = Mutex(State())
+
+    func enqueue(_ job: consuming ExecutorJob) {
+      let job = UnownedJob(job)
+      let runsNow = state.withLock { state in
+        if !state.released { state.jobs.append(job) }
+
+        return state.released
+      }
+
+      if runsNow { run(job) }
+    }
+
+    func release() {
+      let held = state.withLock { state in
+        state.released = true
+        defer { state.jobs = [] }
+
+        return state.jobs
+      }
+
+      for job in held { run(job) }
+    }
+
+    private func run(_ job: UnownedJob) {
+      DispatchQueue.global().async { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
+    }
+  }
+
+  /// Catches a cancellable check that leaves its caller's actor before it takes its place in line.
+  /// Checks asked for one after another then stand in any order, and the selected tab's folder can
+  /// wait behind the hidden ones.
+  @MainActor
+  func testACancellableCheckIsInLineBeforeItsCallerSuspends() async {
+    let gate = DirectoryGate()
+    let resolver = gate.resolver()
+    let executor = HeldExecutor()
+
+    let check = Task { @MainActor in
+      await withTaskExecutorPreference(executor) {
+        await resolver.checkUnlessCancelled("/asked")
+      }
+    }
+    let isChecking = await gate.waitForCheck(timeout: 5)
+
+    XCTAssertTrue(isChecking, "the check left its caller's actor first")
+
+    executor.release()
+    gate.openAll()
+    _ = await check.value
   }
 
   func testHomeNeedsNoCheck() {

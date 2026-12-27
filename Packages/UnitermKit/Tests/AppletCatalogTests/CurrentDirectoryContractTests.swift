@@ -102,14 +102,14 @@ final class CurrentDirectoryContractTests: XCTestCase {
       "questions": Entry(expected: nil) { _ in [QuestionsApplet()] },
       "canvas": Entry(expected: nil) { _ in [CanvasApplet()] },
       "file-explorer": Entry(expected: gone) { _ in
-        let realPaths = FolderRealPaths(resolve: { _ in nil })
+        let lister = FolderLister()
         let shown = FileExplorerApplet(
-          start: .resolved(.testing(gone)), directories: .testing(), realPaths: realPaths)
+          start: .resolved(.testing(gone)), directories: .testing(), lister: lister)
         let held = FileExplorerApplet(
-          start: .held(gone), directories: .testing(exists: { _ in false }), realPaths: realPaths)
+          start: .held(gone), directories: .testing(exists: { _ in false }), lister: lister)
         let restored = try AppletRestorers([
           FileExplorerApplet.restoration(
-            directories: .testing(exists: { _ in false }), realPaths: realPaths)
+            directories: .testing(exists: { _ in false }), lister: lister)
         ]).prepare(
           AppletDescription(
             type: "file-explorer", version: 1,

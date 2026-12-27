@@ -2,8 +2,8 @@ import AppletKit
 
 /// Where one tab's folder stands, with no AppKit.
 ///
-/// The generation moves whenever an outstanding check or real-path answer stops being about this
-/// folder, so a late answer is told apart and dropped.
+/// The generation moves whenever an outstanding check stops being about this folder, so a late
+/// answer is told apart and dropped.
 struct FileExplorerFolder: Equatable {
   enum State: Equatable {
     /// The pane has not started, so nothing checks the folder yet.
@@ -13,11 +13,9 @@ struct FileExplorerFolder: Equatable {
     /// mount looks like, so no timer tells the two apart.
     case checking
 
-    /// The folder was found. That does not say it can be read.
+    /// The folder is listed. That does not say it can be read, or that it is there: the listing
+    /// says so.
     case shown
-
-    /// A restored pane's folder is not a directory now. The pane keeps it.
-    case missing
   }
 
   private(set) var path: String
@@ -35,7 +33,7 @@ struct FileExplorerFolder: Equatable {
 
   /// The folder's name, or the whole path for a folder with no last component.
   var title: String {
-    path.split(separator: "/").last.map(String.init) ?? path
+    FolderPath.components(of: path).last ?? path
   }
 
   /// What a program's read scope is checked against. A scope compares paths as text, so the path as
@@ -61,18 +59,9 @@ struct FileExplorerFolder: Equatable {
     generation += 1
   }
 
-  mutating func markMissing() {
-    state = .missing
-    generation += 1
-  }
-
-  /// Takes a real-path answer. A failed one leaves the folder unreadable. Returns true when what a
-  /// scope is checked against changed.
-  mutating func setRealPath(_ answer: String?) -> Bool {
-    let before = userFileSource
-
+  /// Takes a listing's real path. A listing that failed has none, which leaves the folder
+  /// unreadable.
+  mutating func setRealPath(_ answer: String?) {
     realPath = answer
-
-    return userFileSource != before
   }
 }

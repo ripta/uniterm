@@ -201,8 +201,10 @@ extension MainWindowController {
 
           let tabShown = ListPanesProjection.shown(applet, tab: tab.id, access: access)
 
+          let title = ListPanesProjection.programTitle(of: tab, in: applet)
+
           guard query.owner == nil || query.owner == tabOwner,
-            Self.titleMatches(tab.title, query: query, shown: tabShown)
+            Self.titleMatches(title, query: query, shown: tabShown)
           else { continue }
 
           results.append(
@@ -210,7 +212,7 @@ extension MainWindowController {
               window: placeIdentities.window(scriptWindowID),
               pane: placeIdentities.pane(pane, in: scriptWindowID),
               tab: placeIdentities.tab(tab.id, in: pane, of: scriptWindowID),
-              applet: applet.typeID, title: tabShown ? Self.reported(tab.title) : "",
+              applet: applet.typeID, title: tabShown ? Self.reported(title) : "",
               owner: tabOwner, selected: tab.id == tabs.selected, control: nil))
         }
       }

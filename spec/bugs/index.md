@@ -183,3 +183,5 @@
 | [20261223-a-closed-terminal-tabs-waiting-directory-check-still-starts](20261223-a-closed-terminal-tabs-waiting-directory-check-still-starts.md) | A closed terminal tab's waiting directory check still starts once a slot frees (not confirmed) | open |
 | [20261223-two-waiters-queued-on-one-path-can-check-it-twice](20261223-two-waiters-queued-on-one-path-can-check-it-twice.md) | Two requests waiting on one path can each run their own call, one after the other | open |
 | [20261223-a-ui-build-outlives-its-ci-step-timeout](20261223-a-ui-build-outlives-its-ci-step-timeout.md) | A UI test build that reaches its CI step's timeout would keep running (not confirmed) | open |
+| [20261224-a-name-that-starts-with-a-combining-mark-hides-a-slash-from-path-checks](20261224-a-name-that-starts-with-a-combining-mark-hides-a-slash-from-path-checks.md) | A name that starts with a combining mark hides the slash before it from path checks (effects traced, not run) | open |
+| [20261224-the-data-viewers-filter-row-overlaps-in-a-narrow-pane](20261224-the-data-viewers-filter-row-overlaps-in-a-narrow-pane.md) | The data viewer's filter row overlaps itself in a narrow pane | open |

@@ -1,3 +1,4 @@
+import FileWatchingTestSupport
 import XCTest
 
 @testable import FileWatching

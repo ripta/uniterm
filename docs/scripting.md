@@ -120,8 +120,8 @@ write `:owner :me`, `:order :nearest`, or `:order :last`.
 
 A tab result is `{:window-id :pane-id :tab-id :applet :title :owner :selected}`. It names the tab and the pane that
 holds it. A tab result is a tab in the program's tab scope. For a terminal, that is the tabs the program owns and the
-tab it runs in. In a terminal or browser pane that belongs to a group the program owns, the tabs the program's group
-opened join its scope while the pane is remote-controlled. See
+tab it runs in. In a terminal, browser, or File Explorer pane that belongs to a group the program owns, the tabs the
+program's group opened join its scope while the pane is remote-controlled. See
 [Adopting a Restored Group](#adopting-a-restored-group).
 
 A pane result is `{:window-id :pane-id :applet :title :owner :control}`. A pane is listed once, however many tabs it
@@ -146,7 +146,8 @@ neighbour's directory is only a hint. A new terminal pane appears at once and ch
 folder that is gone starts the shell in the home folder. A folder that does not answer leaves the pane waiting, with a
 Start in Home Folder button. An `open-tab` checks the hint before it opens the tab, so a folder on a mount that does not
 answer holds the call until the mount answers. The same call is refused with "the tab did not open" when the new tab
-cannot start, and it leaves no tab behind.
+cannot start, and it leaves no tab behind. A File Explorer pane is different. Its `open-tab` answers at once, and a tab
+that names no `:directory` checks its neighbour's folder itself.
 
 `list-windows` answers the program's own window first. Its record is `{:window-id :pane-id :control}`, with `:title`,
 `:key`, and `:zoom` added while the program's pane is remote-controlled. A program whose pane is disconnected sees its
@@ -351,13 +352,16 @@ again can ask to take that group back, so its next layout places the restored pa
 - Allow, and Give Group on the pane's control badge, hand the marked tabs to the program that gets the group. The tabs
   follow the group, so they go to whoever the user gives it to. A viewer hands over every tab it holds, as under
   [Viewer Tabs](#viewer-tabs). The request row names the tabs it gives under each pane, and the Give Group item names
-  them in its subtitle. A terminal or browser with no marked tab says the program gets no tab there and can open its own,
-  with `open-tab` in a terminal and with `open` in a browser.
-- While a terminal or browser pane is remote-controlled, a marked tab belongs to the group's owner. Every change of the
-  pane's control, such as the user's Disconnect and Enable or a driver's attach and detach, ends the owners and the run
-  state of the tabs, and the app then gives the marked tabs back. While the pane is disconnected its marked tabs have no
-  owner, so the program cannot command them. A tab the user opened never becomes the program's. Revoke, and the end of the
-  run, leave every marked tab with no owner until the user gives the group again.
+  them in its subtitle. A terminal, browser, or File Explorer with no marked tab says the program gets no tab there and
+  can open its own, with `open-tab` in a terminal or a File Explorer and with `open` in a browser.
+- While a terminal, browser, or File Explorer pane is remote-controlled, a marked tab belongs to the group's owner. Every
+  change of the pane's control, such as the user's Disconnect and Enable or a driver's attach and detach, ends the
+  owners and the run state of the tabs, and the app then gives the marked tabs back. While the pane is disconnected its
+  marked tabs have no owner, so the program cannot command them. A tab the user opened never becomes the program's.
+  Revoke, and the end of the run, leave every marked tab with no owner until the user gives the group again.
+- A File Explorer tab follows the same rules as a marked terminal tab: the pane's first tab when the program made the
+  pane, and each tab the owner of the group opened with `open-tab`. Its mark is not saved, so none survives a relaunch.
+  A File Explorer tab the user opened carries none.
 - A browser tab's events keep their numbers across a change of control. The change takes a number of its own, one past
   the newest event, and no event sits at it. A `next-events` cursor below that number is refused as `ended`, with text
   that names the change of control and its number, also when the cursor was caught up. A cursor equal to the number
@@ -969,8 +973,8 @@ run holds, and shows it in a tab the program owns. The data viewer takes no `ope
 - `open` spends an `opening` turn of the program's budget, so a program past it is refused with `rate-limited`.
 - A program reaches only the tabs it owns. A viewer's tabs belong to the program that made the pane. A tab the user
   opens belongs to the user. Giving a group to a controller hands the controller every tab the members hold then.
-  Reclaiming a group for a controller does the same. Enabling or running a pane hands over nothing. A terminal or
-  browser member hands over only the tabs the group's controller opened. See
+  Reclaiming a group for a controller does the same. Enabling or running a pane hands over nothing. A terminal, browser,
+  or File Explorer member hands over only the tabs the group's controller opened. See
   [Adopting a Restored Group](#adopting-a-restored-group). A tab the user adds
   later stays the user's. Reopening a closed tab makes it the user's.
 - `send` and every viewer command name a tab. A command that names none is refused with `bad-argument`, and one that
@@ -983,6 +987,9 @@ run holds, and shows it in a tab the program owns. The data viewer takes no `ope
   A tab holds at most 32 handles at once, and a closed tab ends its own.
 - A program may not read the title of a tab whose file lies outside its read scope. `list-panes` and `find-tabs` give
   such a tab an empty title, and so does a pane list for the pane's own title while that tab is selected.
+- A File Explorer tab follows the same read scope, by the folder it shows. Its tab bar may title a tab with more of its
+  path, to tell two folders of one name apart. A program is told the folder's own name, and a `find-tabs` title query
+  matches that name only.
 
 ## Text Viewer Slides
 

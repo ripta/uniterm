@@ -50,6 +50,13 @@ public final class RecordingHost: AppletHost {
 
   public init() {}
 
+  /// The batches of files the applet asked the pane to open, in order.
+  public private(set) var openedBatches: [[URL]] = []
+
+  public func applet(_ applet: any Applet, openFiles files: [URL]) {
+    openedBatches.append(files)
+  }
+
   /// Forgets what the applet sent so far, so a test reads only what comes after.
   public func forgetSent() {
     sent = []

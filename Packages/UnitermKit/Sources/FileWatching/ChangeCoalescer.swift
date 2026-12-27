@@ -9,10 +9,9 @@ import Foundation
 @MainActor
 public final class ChangeCoalescer {
   private let settle: Double
-  private let ceiling: Double
+  private var window: BurstWindow
   private let scheduler: any WatchScheduler
   private let deliver: @MainActor () -> Void
-  private var firstPending: Double?
   private var timer: (any ScheduledWork)?
 
   /// The ceiling is raised to the settle time when it is lower, since a delivery cannot come
@@ -22,12 +21,12 @@ public final class ChangeCoalescer {
     deliver: @escaping @MainActor () -> Void
   ) {
     self.settle = settle
-    self.ceiling = max(ceiling, settle)
+    self.window = BurstWindow(settle: settle, ceiling: ceiling)
     self.scheduler = scheduler
     self.deliver = deliver
   }
 
-  public var hasPending: Bool { firstPending != nil }
+  public var hasPending: Bool { window.isOpen }
 
   public func note() {
     guard settle > 0 else {
@@ -36,10 +35,8 @@ public final class ChangeCoalescer {
     }
 
     let now = scheduler.now()
-    let first = firstPending ?? now
-    let delay = max(0, min(settle, first + ceiling - now))
+    let delay = max(0, window.note(at: now) - now)
 
-    firstPending = first
     timer?.cancel()
     timer = scheduler.schedule(after: delay) { [weak self] in self?.flush() }
   }
@@ -47,12 +44,12 @@ public final class ChangeCoalescer {
   public func cancel() {
     timer?.cancel()
     timer = nil
-    firstPending = nil
+    window.close()
   }
 
   private func flush() {
     timer = nil
-    firstPending = nil
+    window.close()
     deliver()
   }
 }

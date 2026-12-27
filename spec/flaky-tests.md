@@ -139,6 +139,23 @@ fixed ones.
   XCTest to see the app in front after it is shown again", N 14.
 - Status: likely fixed, awaiting clean CI runs.
 
+### `TerminalCommandTests.testClosingTheSessionDuringACopyWritesNothing`, a copy that finished before the close
+
+- Seen: 2026-12-24, in a full local package run in the VM. A rerun of its class alone passed. It did not run in CI,
+  so it adds nothing to N.
+- Evidence: `XCTAssertTrue failed - copied(trimmed: true)`, then
+  `XCTAssertEqual failed: ("Optional("y\ny\n...")") is not equal to ("Optional("before")")` for rounds 8 to 11.
+- Cause: the flood rounds took every copy to be cut off by the close. On an even round the test yields first, and the
+  copy can write before the close, so `.copied` is a right answer. The clipboard was set to "before" only once, so
+  each later round read the text that round 8 had left.
+- Reproduced in the VM: with round 8 waiting for its copy before the close, the old body failed with the same
+  messages.
+- Fix: "Judge each closed copy by whether it wrote first". Each round sets the clipboard again, and reads it just before
+  the close to learn whether the copy had written. A copy that had not must say it was closed or gone, and must leave
+  the clipboard alone. A second paused copy, whose one piece holds the whole output, fails without the write's own check.
+- N: none. The one sighting is local.
+- Status: fixed. With no CI failure it stays under Potential.
+
 ### `NetworkBodyTests.testARequestOfAnOldTargetIsExpiredAfterACrossSiteSwap`, a read before the frontend heard of the swap
 
 - Seen: 2026-12-23, in a full local package run in the VM, and again in a rerun of its class alone. Three class runs

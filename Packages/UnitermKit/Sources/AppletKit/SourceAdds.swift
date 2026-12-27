@@ -61,6 +61,12 @@ public final class SourceAdds {
   }
 }
 
+/// How many of the things the user opens at once ask first.
+public enum BatchOpen {
+  /// A batch of more than this asks for a confirmation before anything opens.
+  public static let confirmationThreshold = 10
+}
+
 /// An applet that holds a tab for each file and adds one for every open the user makes. A viewer
 /// that gains tabs adopts it in place of the single-source swap.
 ///

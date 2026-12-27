@@ -754,6 +754,29 @@ in the folder is written, so that file's Modified and Size would go stale.
 Still open: how the listing learns that a file in it was written. FSEvents reports that, and the dispatch source does
 not.
 
+## File explorer: run folder calls in a helper process
+
+**Status:** open
+**Captured:** 2026-12-23
+
+Run the explorer's folder checks, real-path lookups, and listings in a helper process that uniterm can end when a pane
+closes. In the app's own process, a call stuck on a dead mount or behind a macOS permission prompt cannot be ended. So
+it can outlive its pane, and up to 8 stuck calls of one kind make every later one wait. UTERM-087 accepts that as an
+ADR-05 P4 deviation, and ships that way until this is built.
+
+Not yet checked: whether macOS lets a helper be ended while it is stuck on a dead mount, and which app a permission
+prompt would name when a helper makes the call. ADR-10 sandboxes helpers, so a helper that lists any folder the user
+picks also needs an answer there.
+
+## Open plain text and source files in an applet
+
+**Status:** open
+**Captured:** 2026-12-23
+
+Let an applet claim plain text and source code. No applet claims those types today. The text viewer opens PDF, RTF,
+Word, and Markdown files. So opening a `.txt` or `.swift` file, from the File Explorer or any other way, ends in a
+notice that no applet opens it. Still open: whether the text viewer takes them, and whether it colors source code.
+
 ## CLI: list and query panes and tabs
 
 **Status:** open

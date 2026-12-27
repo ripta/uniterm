@@ -52,6 +52,7 @@ public enum BuiltInApplets {
       TerminalApplet.commandSet, DataViewerApplet.commandSet, MapViewerApplet.commandSet,
       BrowserApplet.commandSet, ImageViewerApplet.commandSet, TextViewerApplet.commandSet,
       ReplApplet.commandSet, QuestionsApplet.commandSet, CanvasApplet.commandSet,
+      FileExplorerApplet.commandSet,
     ]
   }
 }

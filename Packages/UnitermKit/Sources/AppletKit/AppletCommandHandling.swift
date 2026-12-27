@@ -100,6 +100,12 @@ public protocol UserFileSourcing: Applet {
   /// closed.
   func userFileSource(of tab: AppletTabID) -> String?
 
+  /// The title of `tab` as a program is told it, or nil when that is the published title. An applet
+  /// whose published titles say something of its other tabs answers the tab's own name here, since
+  /// the longer form would tell a program about a tab it may not read. The read scope is checked
+  /// apart from this.
+  func programTitle(of tab: AppletTabID) -> String?
+
   /// The tab bar a capture of this applet draws, or nil when the applet has none or hides it with
   /// one tab. A capture blanks the titles of tabs the caller may not read inside it.
   var captureTabBar: AppletTabBar? { get }
@@ -115,6 +121,8 @@ public enum UnreadableTabSource {
 
 extension UserFileSourcing {
   public var captureTabBar: AppletTabBar? { nil }
+
+  public func programTitle(of tab: AppletTabID) -> String? { nil }
 
   public func userFileSource(of tab: AppletTabID) -> String? {
     guard publishedTabs.count == 1, publishedTabs.first.id == tab else {

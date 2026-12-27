@@ -138,7 +138,7 @@ final class PaneSnapshotTests: XCTestCase {
         let snapshot = try XCTUnwrap(controller.snapshot(of: pane, reading: fields))
 
         return ListPanesProjection.record(
-          snapshot, shown: shown, controller: controller, finder: finder,
+          snapshot, shown: shown, tabTitle: \.title, controller: controller, finder: finder,
           identities: fixture.windows.placeIdentities)
       }
 

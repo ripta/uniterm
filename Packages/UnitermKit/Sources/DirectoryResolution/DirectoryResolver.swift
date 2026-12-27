@@ -144,10 +144,14 @@ public final class DirectoryResolver: Sendable {
     return home
   }
 
+  /// Asked of the first byte, since a name that starts with a combining mark makes one character
+  /// with the slash before it.
+  private static func isAbsolute(_ path: String) -> Bool { path.utf8.first == UInt8(ascii: "/") }
+
   /// The directory when the path is absolute and a directory, and nil otherwise. A script or a
   /// layout that names a directory uses this, and refuses the call on nil.
   public func check(_ path: String?) async -> ResolvedDirectory? {
-    guard let path, path.hasPrefix("/") else { return nil }
+    guard let path, Self.isAbsolute(path) else { return nil }
 
     guard await isDirectory(path, waiter: Waiter()) else { return nil }
 
@@ -158,12 +162,18 @@ public final class DirectoryResolver: Sendable {
   /// that has not started never starts, and returns nil at once. A check already running cannot be
   /// ended, so its caller waits for it as before. Other callers waiting on the same path keep their
   /// places.
-  public func checkUnlessCancelled(_ path: String) async -> ResolvedDirectory? {
-    guard path.hasPrefix("/") else { return nil }
+  ///
+  /// The call takes its place in line on its caller's actor, before it first suspends. A caller that
+  /// asks for one folder after another therefore has them checked in that order.
+  public func checkUnlessCancelled(
+    _ path: String, isolation: isolated (any Actor)? = #isolation
+  ) async -> ResolvedDirectory? {
+    guard Self.isAbsolute(path) else { return nil }
 
     let waiter = Waiter()
+    // The closure names `isolation` so that it stays on the caller's actor with the call.
     let found = await withTaskCancellationHandler {
-      await isDirectory(path, waiter: waiter, unlessCancelled: true)
+      await isDirectory(path, waiter: waiter, unlessCancelled: true, isolation: isolation)
     } onCancel: {
       withdraw(waiter)
     }
@@ -177,7 +187,7 @@ public final class DirectoryResolver: Sendable {
   public func panelStart(
     for path: String?, wait: @escaping PanelWait = DirectoryResolver.twoSeconds
   ) async -> PanelStart {
-    guard let path, path.hasPrefix("/") else { return .home(home, didNotAnswer: nil) }
+    guard let path, Self.isAbsolute(path) else { return .home(home, didNotAnswer: nil) }
 
     let home = self.home
 
@@ -199,9 +209,10 @@ public final class DirectoryResolver: Sendable {
   }
 
   private func isDirectory(
-    _ path: String, waiter: Waiter, unlessCancelled: Bool = false
+    _ path: String, waiter: Waiter, unlessCancelled: Bool = false,
+    isolation: isolated (any Actor)? = #isolation
   ) async -> Bool {
-    await withCheckedContinuation { continuation in
+    await withCheckedContinuation(isolation: isolation) { continuation in
       let start = state.withLock { state -> Bool in
         // A cancel that came before this lock found nothing to withdraw, so it is seen here.
         if unlessCancelled, Task.isCancelled {

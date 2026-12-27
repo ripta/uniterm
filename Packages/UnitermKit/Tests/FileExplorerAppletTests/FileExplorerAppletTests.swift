@@ -8,92 +8,36 @@ import XCTest
 
 @testable import FileExplorerApplet
 
-/// Answers real-path requests from a test, and counts them.
-private final class RealPathAnswers: Sendable {
-  private let state = Mutex<(answer: String?, asked: [String])>((nil, []))
-
-  func set(_ answer: String?) { state.withLock { $0.answer = answer } }
-
-  var asked: [String] { state.withLock { $0.asked } }
-
-  var resolver: FolderRealPaths {
-    FolderRealPaths(resolve: { [self] path in
-      state.withLock {
-        $0.asked.append(path)
-        return $0.answer
-      }
-    })
-  }
-}
-
-/// A resolve that parks until the test lets it go, as a dead mount does.
-private final class ParkedResolve: Sendable {
-  private let released = DispatchSemaphore(value: 0)
-  private let entered = DispatchSemaphore(value: 0)
-  private let paths = Mutex<[String]>([])
-
-  /// Every path a resolve was called for, in the order the calls began.
-  var calls: [String] { paths.withLock { $0 } }
-
-  var resolve: FolderRealPaths.Resolve {
-    { [self] path in
-      paths.withLock { $0.append(path) }
-      entered.signal()
-      _ = released.wait(timeout: .now() + 10)
-      return path
-    }
-  }
-
-  func release() {
-    for _ in 0..<8 { released.signal() }
-  }
-
-  /// Lets one parked resolve through.
-  func releaseOne() { released.signal() }
-
-  /// Waits on a dispatch thread until a resolve is parked, so the main actor stays free. It
-  /// returns false once `timeout` seconds pass with none.
-  func waitUntilParked(timeout: TimeInterval = 10) async -> Bool {
-    await withCheckedContinuation { continuation in
-      DispatchQueue.global().async { [self] in
-        continuation.resume(returning: entered.wait(timeout: .now() + timeout) == .success)
-      }
-    }
-  }
-}
-
 /// The explorer's folder: how a pane starts, what it reports while its check runs and after, and
 /// what a program's read scope is checked against. These cannot show the pane on screen.
 /// `FileExplorerUITests` does.
 @MainActor
 final class FileExplorerAppletTests: XCTestCase {
-  private let noRealPath = FolderRealPaths(resolve: { _ in nil })
-
   private func savedFolder(_ applet: FileExplorerApplet) throws -> String {
-    try FileExplorerDescription.restore(applet.describe()).folder
+    let restore = try FileExplorerDescription.restore(applet.describe())
+
+    return restore.folders[restore.selected]
   }
 
   private func restored(
-    _ folder: String, directories: DirectoryResolver, realPaths: FolderRealPaths
+    _ folder: String, directories: DirectoryResolver
   ) -> FileExplorerApplet {
     FileExplorerApplet(
       restoring: .init(
-        trees: [FileExplorerDescription.tree(folder: folder)], selected: 0, folder: folder),
-      directories: directories, realPaths: realPaths)
+        trees: [FileExplorerDescription.tree(folder: folder)], selected: 0, folders: [folder]),
+      directories: directories, lister: .testing())
   }
 
   /// Catches a pane that does not start where the pane it came from was, or that has no folder
   /// when there was none.
   func testANewPaneStartsInItsDirectoryAndElseInHome() async {
-    let answers = RealPathAnswers()
-
     for (start, folder) in [
       (StartDirectory.resolved(.testing("/synthetic/project")), "/synthetic/project"),
       (.held("/synthetic/held"), "/synthetic/held"),
       (nil, "/synthetic/home"),
     ] {
       let applet = FileExplorerApplet(
-        start: start, directories: .testing(), realPaths: answers.resolver)
+        start: start, directories: .testing(), lister: .testing())
 
       applet.start(origin: .user)
       await applet.settle()
@@ -108,7 +52,7 @@ final class FileExplorerAppletTests: XCTestCase {
   func testTheTitleIsTheFoldersNameAndTheRootIsItself() {
     for (folder, title) in [("/synthetic/project", "project"), ("/", "/")] {
       let applet = FileExplorerApplet(
-        start: .resolved(.testing(folder)), directories: .testing(), realPaths: noRealPath)
+        start: .resolved(.testing(folder)), directories: .testing(), lister: .testing())
 
       XCTAssertEqual(applet.title, title)
     }
@@ -121,7 +65,7 @@ final class FileExplorerAppletTests: XCTestCase {
     defer { gate.openAll() }
 
     let applet = FileExplorerApplet(
-      start: .held("/synthetic/share"), directories: gate.resolver(), realPaths: noRealPath)
+      start: .held("/synthetic/share"), directories: gate.resolver(), lister: .testing())
 
     applet.start(origin: .user)
 
@@ -150,7 +94,7 @@ final class FileExplorerAppletTests: XCTestCase {
 
     let host = RecordingHost()
     let applet = FileExplorerApplet(
-      start: .held("/synthetic/share"), directories: gate.resolver(), realPaths: noRealPath)
+      start: .held("/synthetic/share"), directories: gate.resolver(), lister: .testing())
     applet.host = host
     applet.start(origin: .user)
 
@@ -161,12 +105,13 @@ final class FileExplorerAppletTests: XCTestCase {
 
     XCTAssertEqual(applet.currentDirectory, "/synthetic/home")
     XCTAssertEqual(applet.folder.state, .shown)
-    XCTAssertTrue(applet.explorer.waitingView.isHidden)
     XCTAssertGreaterThan(host.changes, 0)
     XCTAssertGreaterThan(host.tabChanges, 0)
 
     gate.openAll()
     await applet.settle()
+
+    XCTAssertTrue(applet.explorer.waitingView.isHidden)
 
     XCTAssertEqual(applet.currentDirectory, "/synthetic/home")
     XCTAssertEqual(try savedFolder(applet), "/synthetic/home")
@@ -177,8 +122,9 @@ final class FileExplorerAppletTests: XCTestCase {
   func testAGoneFolderFallsHomeForANewPaneAndStaysForARestoredOne() async throws {
     let directories = DirectoryResolver.testing(exists: { $0 != "/synthetic/gone" })
     let new = FileExplorerApplet(
-      start: .held("/synthetic/gone"), directories: directories, realPaths: noRealPath)
-    let back = restored("/synthetic/gone", directories: directories, realPaths: noRealPath)
+      start: .held("/synthetic/gone"), directories: directories, lister: .testing())
+    let back = restored(
+      "/synthetic/gone", directories: directories)
     let saved = back.describe()
 
     new.start(origin: .user)
@@ -189,7 +135,8 @@ final class FileExplorerAppletTests: XCTestCase {
     XCTAssertEqual(new.currentDirectory, "/synthetic/home")
     XCTAssertTrue(new.explorer.message.isHidden)
 
-    XCTAssertEqual(back.folder.state, .missing)
+    XCTAssertEqual(back.folder.state, .shown)
+    XCTAssertEqual(back.tab.listing?.state, .failed(ENOENT))
     XCTAssertEqual(back.title, "gone")
     XCTAssertEqual(back.currentDirectory, "/synthetic/gone")
     XCTAssertEqual(back.userFileSource, UnreadableTabSource.path)
@@ -199,41 +146,8 @@ final class FileExplorerAppletTests: XCTestCase {
     XCTAssertTrue(back.explorer.waitingView.isHidden)
   }
 
-  /// Catches a real path that is never asked for again, so a link pointed elsewhere keeps the old
-  /// answer, and a failed answer that leaves the old one standing.
-  func testFocusResolvesTheRealPathAgain() async {
-    let answers = RealPathAnswers()
-    answers.set("/synthetic/real-one")
-
-    let host = RecordingHost()
-    let applet = FileExplorerApplet(
-      start: .resolved(.testing("/synthetic/link")), directories: .testing(),
-      realPaths: answers.resolver)
-    applet.host = host
-    applet.start(origin: .user)
-    await applet.settle()
-
-    XCTAssertEqual(applet.userFileSource, "/synthetic/real-one")
-    XCTAssertEqual(applet.currentDirectory, "/synthetic/link")
-
-    answers.set("/synthetic/real-two")
-    applet.focus()
-    await applet.settle()
-
-    XCTAssertEqual(applet.userFileSource, "/synthetic/real-two")
-
-    let changes = host.changes
-    answers.set(nil)
-    applet.focus()
-    await applet.settle()
-
-    XCTAssertEqual(applet.userFileSource, UnreadableTabSource.path)
-    XCTAssertEqual(host.changes, changes + 1)
-    XCTAssertEqual(answers.asked, Array(repeating: "/synthetic/link", count: 3))
-  }
-
-  /// Catches a program told about a folder before its real path is known, after the resolve
-  /// failed, or through a link inside its scope that leads outside it.
+  /// Catches a program told about a folder before it is listed, after the system gave no real path
+  /// for it, or through a link inside its scope that leads outside it.
   func testAReadScopeIsCheckedAgainstTheResolvedFolder() async throws {
     let base = try makeRealFolder()
     let scopeFolder = base + "/scope"
@@ -248,9 +162,9 @@ final class FileExplorerAppletTests: XCTestCase {
 
     let access = ReadAccess(scope: try ReadScope(directories: [scopeFolder]))
 
-    func shown(_ folder: String, realPaths: FolderRealPaths) async -> Bool {
+    func shown(_ folder: String, lister: FolderLister) async -> Bool {
       let applet = FileExplorerApplet(
-        start: .resolved(.testing(folder)), directories: .testing(), realPaths: realPaths)
+        start: .resolved(.testing(folder)), directories: .testing(), lister: lister)
 
       applet.start(origin: .user)
       await applet.settle()
@@ -258,20 +172,20 @@ final class FileExplorerAppletTests: XCTestCase {
       return access.mayShow(source: applet.userFileSource)
     }
 
-    let inside = await shown(scopeFolder + "/inside", realPaths: FolderRealPaths())
-    let linked = await shown(scopeFolder + "/link", realPaths: FolderRealPaths())
-    let failed = await shown(scopeFolder + "/inside", realPaths: noRealPath)
+    let inside = await shown(scopeFolder + "/inside", lister: FolderLister())
+    let linked = await shown(scopeFolder + "/link", lister: FolderLister())
+    let failed = await shown(scopeFolder + "/inside", lister: .testing(realPath: { _ in nil }))
 
     XCTAssertTrue(inside)
     XCTAssertFalse(linked)
     XCTAssertFalse(failed)
 
-    let parked = ParkedResolve()
+    let parked = ParkedRead()
     defer { parked.release() }
 
     let pending = FileExplorerApplet(
       start: .resolved(.testing(scopeFolder + "/inside")), directories: .testing(),
-      realPaths: FolderRealPaths(resolve: parked.resolve))
+      lister: FolderLister(read: parked.read()))
     pending.start(origin: .user)
 
     let isParked = await parked.waitUntilParked()
@@ -284,40 +198,6 @@ final class FileExplorerAppletTests: XCTestCase {
     XCTAssertTrue(access.mayShow(source: pending.userFileSource))
   }
 
-  /// Catches paths parked on a dead mount that use up every thread, and a waiting path that is
-  /// never resolved once a slot frees.
-  func testResolvesBeyondTheBoundWaitTheirTurn() async {
-    let parked = ParkedResolve()
-    defer { parked.release() }
-
-    let realPaths = FolderRealPaths(resolve: parked.resolve, maximumInFlight: 1)
-    let first = Task { await realPaths.realPath(of: "/synthetic/first") }
-
-    let isParked = await parked.waitUntilParked()
-    XCTAssertTrue(isParked)
-
-    let second = Task { await realPaths.realPath(of: "/synthetic/second") }
-
-    // Only a resolve with no bound ever enters here, and it enters at once.
-    let entered = await parked.waitUntilParked(timeout: 0.5)
-    XCTAssertFalse(entered)
-    XCTAssertEqual(parked.calls, ["/synthetic/first"])
-
-    parked.releaseOne()
-
-    let enteredAfterASlotFreed = await parked.waitUntilParked()
-    XCTAssertTrue(enteredAfterASlotFreed)
-    XCTAssertEqual(parked.calls, ["/synthetic/first", "/synthetic/second"])
-
-    parked.release()
-
-    let firstAnswer = await first.value
-    let secondAnswer = await second.value
-
-    XCTAssertEqual(firstAnswer, "/synthetic/first")
-    XCTAssertEqual(secondAnswer, "/synthetic/second")
-  }
-
   /// Catches a waiting view that appears or goes without the keyboard the pane held, and one that
   /// takes the keyboard another view holds.
   func testTheKeyboardFollowsTheWaitingView() async throws {
@@ -326,7 +206,7 @@ final class FileExplorerAppletTests: XCTestCase {
       defer { gate.openAll() }
 
       let applet = FileExplorerApplet(
-        start: .held("/synthetic/share"), directories: gate.resolver(), realPaths: noRealPath)
+        start: .held("/synthetic/share"), directories: gate.resolver(), lister: .testing())
       let elsewhere = NSTextView(frame: NSRect(x: 0, y: 300, width: 400, height: 100))
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.borderless],
@@ -339,7 +219,7 @@ final class FileExplorerAppletTests: XCTestCase {
       content.addSubview(applet.view)
       content.addSubview(elsewhere)
 
-      let before: NSView = paneHoldsKeyboard ? applet.view : elsewhere
+      let before: NSView = paneHoldsKeyboard ? applet.explorer : elsewhere
       XCTAssertTrue(window.makeFirstResponder(before))
 
       applet.start(origin: .user)
@@ -354,7 +234,9 @@ final class FileExplorerAppletTests: XCTestCase {
       await applet.settle()
 
       XCTAssertTrue(
-        window.firstResponder === before, "once shown, pane holds keyboard: \(paneHoldsKeyboard)")
+        window.firstResponder
+          === (paneHoldsKeyboard ? applet.explorer.listing.tableView : elsewhere),
+        "once shown, pane holds keyboard: \(paneHoldsKeyboard)")
 
       window.close()
     }
@@ -371,7 +253,8 @@ final class FileExplorerAppletTests: XCTestCase {
     let terminals = DirectoryResolver.testing()
     let count = DirectoryResolver.defaultMaximumChecksInFlight + 1
     let panes = (0..<count).map {
-      restored("/synthetic/dead-\($0)", directories: explorers, realPaths: noRealPath)
+      restored(
+        "/synthetic/dead-\($0)", directories: explorers)
     }
 
     for pane in panes { pane.start(origin: .restore) }
@@ -414,7 +297,8 @@ final class FileExplorerAppletTests: XCTestCase {
     let directories = DirectoryResolver(
       exists: gate.check, home: "/synthetic/home", maximumChecksInFlight: 1)
     let panes = ["/synthetic/parked", "/synthetic/given-up", "/synthetic/next"].map {
-      FileExplorerApplet(start: .held($0), directories: directories, realPaths: noRealPath)
+      FileExplorerApplet(
+        start: .held($0), directories: directories, lister: .testing())
     }
 
     panes[0].start(origin: .user)
@@ -445,9 +329,12 @@ final class FileExplorerAppletTests: XCTestCase {
 
     let directories = DirectoryResolver(
       exists: gate.check, home: "/synthetic/home", maximumChecksInFlight: 1)
-    let parked = restored("/synthetic/parked", directories: directories, realPaths: noRealPath)
-    let closing = restored("/synthetic/shared", directories: directories, realPaths: noRealPath)
-    let staying = restored("/synthetic/shared", directories: directories, realPaths: noRealPath)
+    let parked = restored(
+      "/synthetic/parked", directories: directories)
+    let closing = restored(
+      "/synthetic/shared", directories: directories)
+    let staying = restored(
+      "/synthetic/shared", directories: directories)
 
     parked.start(origin: .restore)
     let isParked = await gate.waitForCheck()
@@ -465,69 +352,5 @@ final class FileExplorerAppletTests: XCTestCase {
 
     XCTAssertEqual(staying.folder.state, .shown)
     XCTAssertEqual(gate.checkedPaths, ["/synthetic/parked", "/synthetic/shared"])
-  }
-
-  /// Catches a closed pane's real-path resolve that still waits for a slot and starts once one
-  /// frees.
-  func testAClosedPanesWaitingResolveNeverStarts() async {
-    let parked = ParkedResolve()
-    defer { parked.release() }
-
-    let realPaths = FolderRealPaths(resolve: parked.resolve, maximumInFlight: 1)
-    let panes = ["/synthetic/parked", "/synthetic/closed", "/synthetic/next"].map {
-      FileExplorerApplet(
-        start: .resolved(.testing($0)), directories: .testing(), realPaths: realPaths)
-    }
-
-    panes[0].start(origin: .user)
-    let isParked = await parked.waitUntilParked()
-    XCTAssertTrue(isParked)
-
-    panes[1].start(origin: .user)
-    let entered = await parked.waitUntilParked(timeout: 0.5)
-    XCTAssertFalse(entered)
-
-    panes[1].close()
-    panes[2].start(origin: .user)
-    parked.releaseOne()
-
-    let nextStarted = await parked.waitUntilParked()
-    XCTAssertTrue(nextStarted)
-    XCTAssertEqual(parked.calls, ["/synthetic/parked", "/synthetic/next"])
-
-    parked.release()
-    for pane in panes { await pane.settle() }
-  }
-
-  /// Catches a resolve asked for by a task already cancelled, which no later cancel would withdraw.
-  func testACancelledTaskStartsNoResolve() async {
-    let answers = RealPathAnswers()
-    answers.set("/synthetic/real")
-    let realPaths = answers.resolver
-
-    let resolve = Task {
-      withUnsafeCurrentTask { $0?.cancel() }
-
-      return await realPaths.realPath(of: "/synthetic/link")
-    }
-    let answer = await resolve.value
-
-    XCTAssertNil(answer)
-    XCTAssertEqual(answers.asked, [])
-  }
-
-  /// A folder by the path `realpath` gives it, removed after the test. The temporary directory is
-  /// itself reached through a link.
-  private func makeRealFolder() throws -> String {
-    let folder = NSTemporaryDirectory() + "uniterm-explorer-\(UUID().uuidString)"
-    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-
-    let pointer = try XCTUnwrap(realpath(folder, nil))
-    defer { free(pointer) }
-
-    let real = String(cString: pointer)
-    addTeardownBlock { try? FileManager.default.removeItem(atPath: real) }
-
-    return real
   }
 }
