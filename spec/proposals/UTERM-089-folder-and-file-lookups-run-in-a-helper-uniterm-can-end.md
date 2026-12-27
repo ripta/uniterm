@@ -239,20 +239,23 @@ next focused or asks for something, and lists again then. Until then it does not
 set up at once on a dead drive would stick in the fresh helper, and its pane would then hold that helper for as long as
 it showed the folder.
 
+Four rules narrow this:
+
+1. After a watch's second crash without 10 seconds of running in between, the folder watches are set up one at a time and
+   not all at once, so the one that ends the helper can be found.
+2. A watch is given up, with a message, when its helper ends with it alone on it on such a second or later crash. It is
+   also given up after 8 crashes that no lookup explains, which takes healthy watches with a slow crasher.
+3. The focused pane's watch is set up again by itself after uniterm ends a helper, at once or 60 seconds after it last did
+   so, and not only when the pane is next focused.
+4. While a lookup sent again after a crash is unanswered, no new watch is set up in its helper for up to 8 seconds. A
+   watch then cannot end the helper and have the lookup fail in its place.
+
 Rejected: an error with a way to try again in each pane, since one crash of the local disk's helper would mark every
 local pane. Keeping watches in uniterm, since the start of a watch can block there.
 
-Amended 2026-12-25; see Decision Log.
+Amended 2026-12-27; see Decision Log.
 
-**Decided by:** user, 2026-12-25
-**Pending override:** four parts of this differ from the decision. After a watch's second crash without 10 seconds of
-running in between, set the folder watches up one at a time and not all at once, so the one that ends the helper can be
-found. Give a watch up, with a message, when its helper ends with it alone on it on such a second or later crash, or
-after 8 crashes that no lookup explains, which takes healthy watches with a slow crasher rather than it failing alone.
-Set the focused pane's watch up again by itself after uniterm ends a helper, at once or 60 seconds after it last did so,
-and not only when the pane is next focused. While a lookup sent again after a crash is unanswered, set up no new watch
-in its helper for up to 8 seconds, so a watch cannot end the helper and have the lookup fail in its place. Recommended
-by work-queue (UTERM-089 M4, run best guess).
+**Decided by:** user, 2026-12-27
 
 ### A listing shows its rows at once, and a link takes its kind when its drive answers
 
@@ -1742,6 +1745,9 @@ Amended 2026-12-25; see Decision Log.
   wait with no limit and no way to ask breaks the project's rule on retries. The failure says nothing of the rows, and
   an empty pane would lose them. With no rows yet, the failure shows with Try Again. Any other failure of a resumed
   load shows in place of the rows, as before.
+- 2026-12-27: "Panes recover by themselves when a helper goes away" takes four rules. The user accepted the pending
+  override. Before, every watch was set up again at once after a crash, only a lookup could be given up, a pane's watch
+  came back only when it was next focused, and nothing held a new watch back while a lookup was sent again.
 
 ## References
 
