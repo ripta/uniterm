@@ -20,8 +20,9 @@ SOURCES="Packages/UnitermKit/Sources"
 MODULES="DataViewerApplet ImageViewerApplet ImageViewerModel MapViewerApplet TextViewerApplet
   TextViewerModel WindowKit SourceAccess"
 
-# Prints the line of each call in a file that says no kind. Comments go and strings are emptied
-# first, so neither hides a call nor passes for one.
+# Prints the line of each call in a file that says no kind. Comments go and strings are emptied of
+# their text first, so neither hides a call nor passes for one. An interpolation is code, so it
+# stays.
 scan() {
   perl -0777 -e '
     my ($file) = @ARGV;
@@ -29,18 +30,58 @@ scan() {
     local $/;
     my $text = <$fh>;
 
-    $text =~ s{
+    my $token = qr{
         (?<string>
-            (?<long> \#* ) """ .*? """ \k<long>
-          | (?<raw> \#++ ) " .*? " \k<raw>
-          | " (?: \\. | [^"\\\n] )* " )
+            (?<long> \#++ )?+ """
+              (?: \\ (?(<long>) \k<long> ) (?<interp> \( (?: [^()"]++ | (?&interp) | (?&string) )*+ \) )
+                | (?! """ (?(<long>) \k<long> ) ) . )*+
+            """ (?(<long>) \k<long> )
+          | (?<raw> \#++ )
+              " (?: \\ \k<raw> (?&interp) | (?! " \k<raw> ) [^\n] )*+ " \k<raw>
+          | " (?: \\ (?&interp) | \\ . | [^"\\\n] )*+ " )
       | (?<comment>
             // [^\n]*
           | (?<block> /\* (?: (?&block) | (?! /\* | \*/ ) . )*+ \*/ ) )
-    }{
-      my $lines = ($& =~ tr/\n//);
-      (defined $+{string} ? q("") : " ") . ("\n" x $lines)
-    }gsex;
+    }sx;
+
+    # What is left of a string: its newlines, and the code of each interpolation.
+    sub emptied {
+      my ($string, $token) = @_;
+      my ($hashes) = $string =~ /^(#*)/;
+      my $kept = q("");
+
+      while ($string =~ /(\n) | \\ \Q$hashes\E (?= \( ) | \\ . /gsx) {
+        if (defined $1) { $kept .= "\n"; next; }
+        next if substr($&, 1) ne $hashes;
+
+        my ($depth, $from) = (0, pos($string));
+        while (pos($string) < length($string)) {
+          if ($string =~ /\G $token /gcx) { next; }
+          $string =~ /\G (.) /gcsx;
+          $depth++ if $1 eq "(";
+          $depth-- if $1 eq ")";
+          last if $depth == 0;
+        }
+
+        my $code = substr($string, $from, pos($string) - $from);
+        $kept .= " " . stripped($code, $token);
+      }
+
+      return $kept;
+    }
+
+    sub stripped {
+      my ($code, $token) = @_;
+
+      $code =~ s{$token}{
+        my ($whole, $string) = ($&, $+{string});
+        defined $string ? emptied($string, $token) : " " . ("\n" x ($whole =~ tr/\n//))
+      }ge;
+
+      return $code;
+    }
+
+    $text = stripped($text, $token);
 
     while ($text =~ /(?: \bfileURLWithPath | (?: \bURL | \.init ) \s* \( \s* filePath ) \s* : /gx) {
       my ($start, $end) = ($-[0], $+[0]);
@@ -126,6 +167,15 @@ self_test() {
   expect "an init with no kind" reject 'let a: URL = .init(fileURLWithPath: path)\n'
   expect "a call in a comment" accept '// URL(fileURLWithPath: path)\n'
   expect "a call in a string" accept 'let a = "URL(fileURLWithPath: path)"\n'
+  expect "a call inside an interpolation" reject 'let a = "at \\(URL(fileURLWithPath: path).path)"\n'
+  expect "a call with a string inside an interpolation" reject \
+    'let a = "\\(URL(fileURLWithPath: at("x")).path)"\n'
+  expect "a call inside a raw string's interpolation" reject \
+    'let a = #"\\#(URL(fileURLWithPath: path).path)"#\n'
+  expect "a kind inside an interpolation" accept \
+    'let a = "\\(URL(fileURLWithPath: path, isDirectory: false).path)"\n'
+  expect "a call a raw string only spells" accept \
+    'let a = #"\\(URL(fileURLWithPath: path))"#\n'
   expect "another filePath label" accept 'XCTFail("x", filePath: file)\n'
 
   rmdir "$scratch/$SOURCES/TextViewerModel"
