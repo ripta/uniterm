@@ -483,6 +483,11 @@ let package = Package(
       name: "AppletTestSupport", dependencies: ["AppletKit", "SourceAccess", "StatusKit"],
       path: "Tests/AppletTestSupport"),
     // What tests share to find a viewer's file on this Mac's disk, without a lookup helper.
+    //
+    // `SourceLookups.testing` takes a `SystemLookups` by default, and its caller builds that value.
+    // So a test target that calls it names LookupServing as well. Without the name, an incremental
+    // build kept the caller's old object when `SystemLookups` gained a property, and the tests
+    // crashed with signal 11.
     .target(
       name: "SourceTestSupport",
       dependencies: ["LookupPool", "LookupServing", "LookupWire", "SourceAccess"],
@@ -578,7 +583,7 @@ let package = Package(
     .testTarget(
       name: "DataViewerAppletTests",
       dependencies: [
-        "SourceTestSupport",
+        "SourceTestSupport", "LookupServing",
         "DirectoryTestSupport",
         "DataViewerApplet", "TableData", "AppletKit", "StatusKit", "Theme", "TableTestSupport",
         "AppletTestSupport", "SourceAccess", "LookupWire",
@@ -593,7 +598,7 @@ let package = Package(
     .testTarget(
       name: "MapViewerAppletTests",
       dependencies: [
-        "SourceTestSupport",
+        "SourceTestSupport", "LookupServing",
         "DirectoryTestSupport",
         "MapViewerApplet", "AtomicFile", "FileWatching", "GeoData", "AppletKit", "PlaceSearch",
         "SourceAccess", "StatusKit",
@@ -624,14 +629,14 @@ let package = Package(
     .testTarget(
       name: "ImageViewerModelTests",
       dependencies: [
-        "SourceTestSupport",
+        "SourceTestSupport", "LookupServing",
         "ImageViewerModel", "ImageWire", "SourceAccess", "ImageTestSupport", "AppletKit",
         "LookupWire",
       ]),
     .testTarget(
       name: "ImageViewerAppletTests",
       dependencies: [
-        "SourceTestSupport",
+        "SourceTestSupport", "LookupServing",
         "DirectoryTestSupport",
         "ImageViewerApplet", "ImageViewerModel", "ImageWire", "ImageDecoding", "ImageDecoderHelper",
         "HelperHost", "AppletKit",
@@ -668,7 +673,7 @@ let package = Package(
     .testTarget(
       name: "TextViewerAppletTests",
       dependencies: [
-        "SourceTestSupport",
+        "SourceTestSupport", "LookupServing",
         "DirectoryTestSupport",
         "TextViewerApplet", "TextViewerModel", "DocumentWire", "DocumentDecoderHelper",
         "HelperHost", "SourceAccess", "FileWatching",
