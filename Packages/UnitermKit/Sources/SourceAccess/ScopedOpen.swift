@@ -72,6 +72,9 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
   /// Which file a helper opened, set for a passed one.
   private let identity: FileIdentity?
 
+  /// The real path the helper gave for what it passed.
+  private let passedRealPath: String?
+
   package let scope: ReadScope
   package let protected: ProtectedLocations
 
@@ -88,6 +91,7 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
     passed = nil
     contentType = nil
     identity = nil
+    passedRealPath = nil
     self.kind = kind
     self.scope = scope
     self.protected = protected
@@ -96,9 +100,10 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
 
   /// Takes a file or folder that a lookup helper opened and passed.
   package init(
-    passed: LookupFile, kind: Kind, contentType: String?, identity: FileIdentity, scope: ReadScope,
-    protected: ProtectedLocations, roots: [ScopedOpen.Root]
+    passed: LookupFile, kind: Kind, contentType: String?, identity: FileIdentity, realPath: String?,
+    scope: ReadScope, protected: ProtectedLocations, roots: [ScopedOpen.Root]
   ) {
+    passedRealPath = realPath
     self.passed = passed
     descriptor = passed.withDescriptor { $0 }
     self.contentType = contentType
@@ -128,9 +133,12 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
   /// itself, and once the descriptor was handed over.
   public var checkedFile: CheckedFile? {
     lock.withLock {
-      guard case .file = kind, let passed, let identity else { return nil }
+      guard case .file(let info) = kind, let passed, let identity else { return nil }
 
-      return CheckedFile(file: passed, identity: identity)
+      return CheckedFile(
+        file: passed, identity: identity,
+        facts: CheckedFile.Facts(
+          size: info.size, modified: info.modified, realPath: passedRealPath))
     }
   }
 

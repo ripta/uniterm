@@ -88,8 +88,8 @@ extension RoutedOpener {
 
       return nil
 
-    case .refused:
-      source = SourceFile(file)
+    case .refused(let refusal):
+      source = SourceFile(file, without: RefusedSource(file: file, refusal: refusal))
       start = SourceStartDirectory.of(file, isFolder: false)
 
     case .found(let facts):

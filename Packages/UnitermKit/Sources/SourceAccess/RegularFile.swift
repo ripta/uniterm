@@ -82,16 +82,17 @@ public enum RegularFile {
   }
 
   /// Reads a checked file whole, under the same limit as a read by path.
-  public static func readAll(_ checked: CheckedFile, path: String, limit: Int) -> Result<
-    Data, FileReadError
-  > {
+  public static func readAll(
+    _ checked: CheckedFile, path: String, limit: Int, isCancelled: () -> Bool = { false }
+  ) -> Result<Data, FileReadError> {
     switch info(of: checked, path: path) {
     case .failure(let error):
       return .failure(.access(error))
 
     case .success(let info):
       return checked.file.withDescriptor {
-        read(descriptor: $0, path: path, size: info.size, limit: limit)
+        read(
+          descriptor: $0, path: path, size: info.size, limit: limit, isCancelled: isCancelled)
       }
     }
   }
@@ -114,9 +115,12 @@ public enum RegularFile {
   /// Reads an opened regular file from its start to its end, counting the bytes against `limit`. It
   /// reads at most `limit` plus one byte, so a file that grew or whose size lied costs no more than
   /// that. It moves no read position, since a passed descriptor shares its position with every copy.
-  public static func read(descriptor: Int32, path: String, size: Int, limit: Int) -> Result<
-    Data, FileReadError
-  > {
+  ///
+  /// `isCancelled` is asked between chunks. A read that it stops could not be checked, so nothing is
+  /// concluded from it.
+  public static func read(
+    descriptor: Int32, path: String, size: Int, limit: Int, isCancelled: () -> Bool = { false }
+  ) -> Result<Data, FileReadError> {
     guard size <= limit else {
       return .failure(.tooLarge(path: path, bytes: size, limit: limit))
     }
@@ -125,6 +129,10 @@ public enum RegularFile {
     var chunk = [UInt8](repeating: 0, count: 1 << 16)
 
     while true {
+      if isCancelled() {
+        return .failure(.access(.unchecked(path: path, reason: "The read was cancelled.")))
+      }
+
       // One byte past the limit is enough to know the file passes it. The sum stays in range for
       // a limit of `Int.max`.
       let wanted = min(chunk.count - 1, limit - data.count) + 1

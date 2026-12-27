@@ -114,8 +114,12 @@ public struct SourceLookups: Sendable {
 public struct SourceResolver: Sendable {
   private let lookups: SourceLookups
 
-  public init(lookups: SourceLookups) {
+  /// The turns that viewers' reads take, one set for the whole app.
+  public let reads: DriveReads
+
+  public init(lookups: SourceLookups, reads: DriveReads = .shared) {
     self.lookups = lookups
+    self.reads = reads
   }
 
   /// How a viewer watches the file it shows.

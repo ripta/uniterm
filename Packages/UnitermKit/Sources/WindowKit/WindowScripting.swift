@@ -1017,7 +1017,10 @@ public final class WindowScripting: ScriptWindowAPI {
 
     // The file the scoped open judged and opened, which is what a viewer or a preparation reads.
     let checked = opened.checkedFile
-    let handed = checked.map { SourceFile(file, checked: $0) } ?? SourceFile(file)
+    let unopened =
+      kind == .folder
+      ? SourceFile(file, without: RefusedSource.folder(file)) : SourceFile(file)
+    let handed = checked.map { SourceFile(file, checked: $0) } ?? unopened
 
     let outcome: FileOpenOutcome
 

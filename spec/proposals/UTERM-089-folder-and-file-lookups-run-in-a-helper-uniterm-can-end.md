@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-24
-**Updated:** 2026-12-26
+**Updated:** 2026-12-27
 
 ## Dependencies
 
@@ -1192,6 +1192,24 @@ Amended 2026-12-25; see Decision Log.
 - A saved tab file's read takes its turn here too.
 - Whether uniterm quits with a read stuck on a frozen SMB share is recorded.
 
+**As built:**
+
+- M9 is built in six parts. The first builds the limit: the queue that gives reads their turns. No viewer reads through
+  it yet, so a user sees no change, and no check above is met for a viewer.
+- A file's drive comes from the device number of its open file, matched with the first half of each mounted volume's
+  identifier. In a macOS 26.6.2 VM the two were equal on NFS, SMB, APFS, HFS+, ExFAT, and FAT. Only the mount point
+  `/` reports another number, the data volume's, as it also does on macOS 27.0. Both volumes are the startup disk.
+- In the same VM, each mount of an NFS export took a new device number. An APFS disk image attached again took its old
+  number, so such a mount shares the places of reads still stuck on it.
+- In the VM, with the server frozen, `fstat` of an open file blocked on NFS, mounted hard, and on SMB. The last `close`
+  of a descriptor blocked on SMB and not on NFS. `F_GETPATH` blocked on neither. Each was tried once on each mount, on
+  a file opened a few seconds before, or 75 seconds before on a second NFS mount with its attribute cache on.
+- So a reader uses the facts that the helper read as it opened the file. A checked file now carries them. A passed file
+  already closes on a queue that only closes use.
+- Reading a driver's package is not a viewer's read and stays outside M9.
+  [Reading a driver's package on a dead drive holds one of Swift's shared
+  threads](../bugs/20261227-reading-a-driver-package-on-a-dead-drive-holds-a-shared-thread.md) is filed.
+
 ### M10: The user's check
 
 **Status:** NOT STARTED
@@ -1663,6 +1681,20 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-27 (run best guess): a slideshow waits for the open under way, so it passes over no image of a slow drive.
 - 2026-12-27 (run best guess): the images of a program's run folder are found through the helpers, under a read scope of
   that folder. The folder must still be its own real path, as the walk in uniterm required.
+- 2026-12-27 (run best guess): each drive has 4 places for reads, and one of them never goes to a table load, a
+  prefetch, or a renewal. Three long table loads on a healthy drive then hold back no file that somebody opens.
+- 2026-12-27 (run best guess): a prefetch, a renewal, and a stopped load that runs again stand behind every file that
+  somebody opened, even when their tab is selected.
+- 2026-12-27 (run best guess): at most one table load that was stopped for low memory runs again at a time on each
+  drive. The limit was one for the whole app.
+- 2026-12-27 (run best guess): waiting for a place has no time limit. The tab can be closed, which withdraws the read,
+  and the read starts when a place comes free.
+- 2026-12-27 (run best guess): a file's drive is told by the device number of its open file. A device that no mounted
+  volume has, as after a forced unmount, is a drive of its own.
+- 2026-12-27 (run best guess): a file that is on another drive when it is looked up again waits in that drive's line
+  with the file held, so it cannot move twice. Looking it up again each time would need a bound, and a failure past it.
+- 2026-12-27 (run best guess): reads of controller and driver packages stay out of M9. The `uniterm` command reads a
+  controller's package in its own process. uniterm itself reads a driver's, and that is filed as a bug.
 
 ## References
 

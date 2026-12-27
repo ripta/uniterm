@@ -749,3 +749,33 @@ tab files come last.
 - 21 commits that had already landed dropped out, and so did one snip marker that had become redundant.
 - One conflict: both sides had added an entry at the same place in `spec/flaky-tests.md`. Both entries stay. "Wait for
   the wheel in the page's log in the browser scroll test" is the only commit whose content changed.
+- **Checks on the rebased tree:** `make lint` and `make check` pass. The full package run: Executed 9015 tests, with 49
+  tests skipped and 0 failures (0 unexpected) in 1232.088 (1232.748) seconds. The reach check over M8 named three UI
+  classes that had not run, `ExecPaneUITests`, `ScriptRunUITests`, and `WindowsUITests`. They ran with
+  `MapViewerUITests`, `TextViewerUITests`, `DataViewerUITests`, `FileExplorerUITests`, and `FileOpenUITests`: 134 tests,
+  no failures, no session outside the build.
+
+## M9
+
+M9 is built in six parts.
+
+### The limit
+
+- **What it does:** `DriveReads` gives reads of file contents 4 places for each drive. Each place has its own thread
+  queue, and returns only when its read has returned. No viewer uses it yet, so a user sees no change.
+- **Probe in the VM, with the server frozen:** a file's device number matches the mount table on NFS, SMB, APFS, HFS+,
+  ExFAT, and FAT. `fstat` blocks on NFS and SMB. The last `close` blocks on SMB. `F_GETPATH` returns at once. A new NFS
+  mount takes a new device number.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 9,044 tests,
+  49 skipped and no failures. No UI class ran, since nothing uses the queue. No helper or message changed.
+- **Review:** no way was found to lose a place, return one early, or run more than 4 reads on one drive. Fixed after it:
+  a source read again opened its file twice, a second take gave no file and no reason, a refused file lost its reason, a
+  cancelled look counted as unchecked, and the result of a cancelled read was let go on the main thread.
+- **Run best guesses:** one of the 4 places never goes to a table load, a prefetch, or a renewal. Waiting for a place
+  has no time limit. One load that was stopped for low memory runs again at a time on each drive, where it was one for
+  the whole app. A prefetch, a renewal, and such a load never go ahead of a view.
+- **Deviations:** no early return of a place is built, since nothing calls for it. A device that no mounted volume has
+  counts as a drive of its own.
+- **Limit left:** a share mounted again under the same device number would share its places with reads still stuck on
+  the old mount. NFS took a new number in the probe. A disk image on APFS took its old one.
+- **Filed:** a driver package on a drive that does not answer holds a shared thread. The fix needs a design call.

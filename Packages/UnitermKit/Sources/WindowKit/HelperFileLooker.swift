@@ -59,7 +59,13 @@ public enum HelperFileLooker {
   private static func checked(_ opened: LookupOpened) -> CheckedFile? {
     opened.file.map {
       CheckedFile(
-        file: $0, identity: FileIdentity(device: opened.info.device, inode: opened.info.inode))
+        file: $0, identity: FileIdentity(device: opened.info.device, inode: opened.info.inode),
+        facts: CheckedFile.Facts(
+          size: Int(clamping: opened.info.size),
+          modified: timespec(
+            tv_sec: Int(opened.info.modifiedSeconds),
+            tv_nsec: Int(opened.info.modifiedNanoseconds)),
+          realPath: opened.realPath?.text))
     }
   }
 

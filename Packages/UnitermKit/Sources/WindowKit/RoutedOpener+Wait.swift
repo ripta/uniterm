@@ -141,6 +141,19 @@ final class OpenContext {
   }
 }
 
+/// Why a routed file has a source with no file, for a reader that never opens by the path.
+struct RefusedSource: LocalizedError, Equatable {
+  let file: URL
+  let refusal: RouteRefusal
+
+  var errorDescription: String? { refusal.message(for: file) }
+
+  /// A folder is routed to a viewer that lists it, and has no file to read.
+  static func folder(_ file: URL) -> SourceAccessError {
+    .notARegularFile(path: file.path, kind: SourceAccessError.kind(of: S_IFDIR))
+  }
+}
+
 /// A file that waits, and its row in a window's banner.
 struct HeldLook {
   let look: PendingLook
@@ -170,7 +183,9 @@ extension RoutedOpener {
   /// What a viewer reads a routed file from: the file its look opened. A file the look could not
   /// keep is opened again when the viewer's read starts.
   func source(for file: URL, facts: FileFacts, shown: Bool = false) -> SourceFile {
-    guard facts.kind == .regularFile else { return SourceFile(file) }
+    guard facts.kind == .regularFile else {
+      return SourceFile(file, without: RefusedSource.folder(file))
+    }
 
     if let checked = facts.checked { return SourceFile(file, checked: checked) }
 
@@ -180,7 +195,8 @@ extension RoutedOpener {
       switch await look(file, again) {
       case .found(let found): return found.checked
       case .unchecked(let reason): throw SourceUncheckedError(file: file, reason: reason)
-      case .refused: return nil
+      case .refused(let refusal):
+        throw SourceNoFile(why: RefusedSource(file: file, refusal: refusal))
       }
     }
   }

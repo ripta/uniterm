@@ -594,7 +594,10 @@ let package = Package(
       ]),
     .testTarget(name: "AtomicFileTests", dependencies: ["AtomicFile"]),
     .testTarget(
-      name: "SourceAccessTests", dependencies: ["SourceTestSupport", "SourceAccess", "LookupWire"]),
+      name: "SourceAccessTests",
+      dependencies: [
+        "SourceTestSupport", "LookupServing", "LookupPool", "SourceAccess", "LookupWire",
+      ]),
     .testTarget(
       name: "FileWatchingTests", dependencies: ["FileWatching", "FileWatchingTestSupport"]),
     .testTarget(name: "GeoDataTests", dependencies: ["GeoData", "ThemeCore"]),

@@ -1,0 +1,620 @@
+import Darwin
+import Foundation
+import LookupWire
+import SourceTestSupport
+import Synchronization
+import XCTest
+
+@testable import SourceAccess
+
+/// A body held on its thread until a test lets it go, as a read of a drive that does not answer is.
+private final class Gate: Sendable {
+  private struct State {
+    var entered = 0
+    var running = 0
+    var peak = 0
+    var cancelled = 0
+  }
+
+  private let state = Mutex(State())
+  private let semaphore = DispatchSemaphore(value: 0)
+
+  var entered: Int { state.withLock { $0.entered } }
+  var running: Int { state.withLock { $0.running } }
+  var peak: Int { state.withLock { $0.peak } }
+
+  /// How many bodies were told, by the time they were let go, that their caller was gone.
+  var cancelled: Int { state.withLock { $0.cancelled } }
+
+  func hold(_ turn: ReadTurn) {
+    state.withLock { state in
+      state.entered += 1
+      state.running += 1
+      state.peak = max(state.peak, state.running)
+    }
+
+    semaphore.wait()
+    semaphore.signal()
+
+    state.withLock { state in
+      state.running -= 1
+
+      if turn.isCancelled { state.cancelled += 1 }
+    }
+  }
+
+  /// Lets every body through, those held now and those that come later.
+  func open() { semaphore.signal() }
+}
+
+/// Says which thread let it go.
+private final class Probe: Sendable {
+  private let freed: @Sendable (String) -> Void
+
+  init(_ freed: @escaping @Sendable (String) -> Void) { self.freed = freed }
+
+  deinit { freed(String(cString: __dispatch_queue_get_label(nil))) }
+}
+
+/// A value that several threads read and change.
+private final class Box<Value: Sendable>: Sendable {
+  private let held: Mutex<Value>
+
+  init(_ value: Value) { held = Mutex(value) }
+
+  var value: Value { held.withLock { $0 } }
+
+  @discardableResult
+  func change<Result: Sendable>(_ change: (inout Value) -> Result) -> Result {
+    held.withLock { change(&$0) }
+  }
+}
+
+/// A mount table that a test changes, with no server behind any of it.
+private final class Table: Sendable {
+  private let volumes: Mutex<[MountedVolume]>
+
+  init() {
+    volumes = Mutex([
+      Self.volume("/", identifier: 1 << 32 | 17, local: true),
+      Self.volume("/Volumes/a", identifier: 100 << 32 | 25),
+      Self.volume("/Volumes/b", identifier: 200 << 32 | 25),
+    ])
+  }
+
+  var value: [MountedVolume] { volumes.withLock { $0 } }
+
+  func mountAgain(_ path: String, identifier: UInt64) {
+    volumes.withLock { volumes in
+      volumes.removeAll { $0.mountPoint == Data(path.utf8) }
+      volumes.append(Self.volume(path, identifier: identifier))
+    }
+  }
+
+  private static func volume(_ path: String, identifier: UInt64, local: Bool = false)
+    -> MountedVolume
+  {
+    MountedVolume(
+      mountPoint: Data(path.utf8), source: Data("server:\(path)".utf8),
+      fileSystemType: local ? "apfs" : "nfs", identifier: identifier, isLocal: local)
+  }
+}
+
+/// The limit on reads for each drive. Every body that blocks does so at a gate that teardown opens,
+/// and every test ends with no place held and no read waiting.
+@MainActor
+final class DriveReadsTests: XCTestCase {
+  private static let driveA: UInt64 = 100
+  private static let driveB: UInt64 = 200
+
+  private let table = Table()
+  private lazy var reads = DriveReads(volumes: { [table] in table.value })
+
+  private var gates: [Gate] = []
+  private var tasks: [Task<Void, any Error>] = []
+  private var inode: UInt64 = 0
+
+  override func tearDown() async throws {
+    for gate in gates { gate.open() }
+
+    for task in tasks { _ = await task.result }
+
+    await settle("every place given back") { self.reads.held == 0 && self.reads.waiting == 0 }
+    gates = []
+    tasks = []
+  }
+
+  /// Catches one limit for the whole app, under which a dead drive holds back every file.
+  func testFourStuckReadsOnOneDriveHoldBackNoOtherDrive() async throws {
+    let stuck = gate()
+
+    for _ in 0..<4 { try start(on: Self.driveA, at: stuck) }
+
+    await settle("four bodies on A") { stuck.entered == 4 }
+
+    let healthy = gate()
+    healthy.open()
+    try start(on: Self.driveB, at: healthy)
+
+    await settle("the read of B") { healthy.entered == 1 }
+    XCTAssertEqual(stuck.running, 4)
+  }
+
+  /// Catches a fifth thread on a drive, and a closed tab whose read stays in the line.
+  func testAFifthReadWaitsAndCancellingItEmptiesTheLine() async throws {
+    let stuck = gate()
+
+    for _ in 0..<4 { try start(on: Self.driveA, at: stuck) }
+
+    await settle("four bodies") { stuck.entered == 4 }
+
+    let fifth = try start(on: Self.driveA, at: stuck)
+
+    await settle("the fifth in line") { self.reads.waiting == 1 }
+
+    fifth.cancel()
+
+    await assertCancelled(fifth)
+    XCTAssertEqual(reads.waiting, 0)
+    XCTAssertEqual(reads.held, 4)
+
+    stuck.open()
+    await settle("the places back") { self.reads.held == 0 }
+    XCTAssertEqual(stuck.entered, 4)
+  }
+
+  /// Catches a closed tab that waits for its stuck read, and one that frees the place of a thread
+  /// that is still in the kernel.
+  func testCancellingARunningReadAnswersAtOnceAndKeepsItsPlace() async throws {
+    let stuck = gate()
+    let read = try start(on: Self.driveA, at: stuck)
+
+    await settle("the body") { stuck.entered == 1 }
+    read.cancel()
+
+    await assertCancelled(read)
+    XCTAssertEqual(stuck.running, 1)
+    XCTAssertEqual(reads.held, 1)
+
+    stuck.open()
+    await settle("the place back") { self.reads.held == 0 }
+    XCTAssertEqual(stuck.cancelled, 1, "the body was not told to stop")
+  }
+
+  /// Catches a place freed by closing a tab, through which reopening it passes the limit.
+  func testClosingAndReopeningNeverPassesTheLimit() async throws {
+    let stuck = gate()
+
+    for round in 0..<20 {
+      let read = try start(on: Self.driveA, at: stuck)
+
+      await settle("round \(round)") { stuck.entered == min(round + 1, 4) && self.reads.held > 0 }
+
+      if round >= 4 { await settle("round \(round) in line") { self.reads.waiting == 1 } }
+
+      read.cancel()
+      await assertCancelled(read)
+    }
+
+    XCTAssertEqual(stuck.peak, 4)
+    XCTAssertEqual(stuck.entered, 4)
+    XCTAssertEqual(reads.held, 4)
+  }
+
+  /// Catches a line in the order of asking alone, which leaves the tab in view behind hidden ones,
+  /// and a save behind a tab.
+  func testAFreePlaceGoesToTheSaveThenTheSelectedTabThenTheOldest() async throws {
+    let held = (0..<4).map { _ in gate() }
+
+    for gate in held { try start(on: Self.driveA, at: gate) }
+
+    await settle("four bodies") { self.reads.held == 4 && held.allSatisfy { $0.entered == 1 } }
+
+    let order = Box<[String]>([])
+    let selected = Box(false)
+
+    let asked: [(String, ReadKind)] = [
+      ("older", .view), ("newer", .view), ("selected", .view), ("save", .beforeSave),
+    ]
+
+    for (number, (name, kind)) in asked.enumerated() {
+      let source = try source(on: Self.driveA)
+
+      run {
+        try await self.reads.read(
+          source, as: kind, isSelected: { name == "selected" && selected.value }
+        ) {
+          _, _ in order.change { $0.append(name) }
+        }
+      }
+
+      await settle("\(name) in line") { self.reads.waiting == number + 1 }
+    }
+
+    // Asked when a place comes free, not when the read joined the line.
+    selected.change { $0 = true }
+    held[0].open()
+
+    await settle("all four ran") { order.value.count == 4 }
+    XCTAssertEqual(order.value, ["save", "selected", "older", "newer"])
+  }
+
+  /// Catches three long table loads, a prefetch, or a renewal that takes the place a file someone
+  /// opens needs.
+  func testLoadsAndWorkAheadNeverTakeTheLastPlace() async throws {
+    let stuck = gate()
+
+    for kind in [ReadKind.tableLoad, .prefetch, .renewal] {
+      try start(on: Self.driveA, at: stuck, as: kind)
+    }
+
+    await settle("three bodies") { stuck.entered == 3 }
+
+    for kind in [ReadKind.tableLoad, .resumedTableLoad, .prefetch, .renewal] {
+      try start(on: Self.driveA, at: stuck, as: kind)
+    }
+
+    await settle("four in line") { self.reads.waiting == 4 }
+
+    let view = gate()
+    try start(on: Self.driveA, at: view, as: .view)
+
+    await settle("the fourth place") { view.entered == 1 }
+    XCTAssertEqual(stuck.entered, 3)
+    XCTAssertEqual(reads.waiting, 4)
+  }
+
+  /// Catches stopped loads that all come back at once when memory is free again.
+  func testOnlyOneStoppedLoadComesBackAtATimeOnADrive() async throws {
+    let first = gate()
+    let second = gate()
+
+    try start(on: Self.driveA, at: first, as: .resumedTableLoad)
+    await settle("the first") { first.entered == 1 }
+
+    try start(on: Self.driveA, at: second, as: .resumedTableLoad)
+    await settle("the second in line") { self.reads.waiting == 1 }
+
+    let other = gate()
+    try start(on: Self.driveB, at: other, as: .resumedTableLoad)
+    await settle("another drive's") { other.entered == 1 }
+    XCTAssertEqual(second.entered, 0)
+
+    first.open()
+    await settle("the second") { second.entered == 1 }
+  }
+
+  /// Catches places kept by the path or the source, under which a share that was mounted again
+  /// still waits for the reads stuck on the old mount.
+  ///
+  /// A mount's device number is the high half of its identifier, and each NFS mount takes a new one.
+  /// An attached disk image took its old number back. Such a mount has its old identifier, so it
+  /// shares the places of reads still stuck on it, and waits for them.
+  func testAShareMountedAgainHasFreePlaces() async throws {
+    let stuck = gate()
+
+    for _ in 0..<4 { try start(on: Self.driveA, at: stuck) }
+
+    await settle("four bodies") { stuck.entered == 4 }
+
+    let again = Self.driveA + 1
+    table.mountAgain("/Volumes/a", identifier: again << 32 | 25)
+
+    let fresh = gate()
+    fresh.open()
+    try start(on: again, at: fresh)
+
+    await settle("the read of the new mount") { fresh.entered == 1 }
+  }
+
+  /// Catches a file that changed drive while it waited and is read under the old drive's limit,
+  /// past the limit of the drive that holds it.
+  func testAFileOnAnotherDriveByItsSecondLookWaitsInThatLine() async throws {
+    let stuck = gate()
+
+    for _ in 0..<4 { try start(on: Self.driveB, at: stuck) }
+
+    await settle("four bodies on B") { stuck.entered == 4 }
+
+    let files = try [file(on: Self.driveA), file(on: Self.driveB)]
+    let looks = Box(0)
+    // No room to keep the first look's file, so the read looks again.
+    let source = SourceFile(URL(fileURLWithPath: "/dev/null"), budget: CheckedFileBudget(limit: 0))
+    {
+      _ in
+      files[
+        min(
+          looks.change {
+            $0 += 1
+            return $0
+          }, 2) - 1]
+    }
+    let seen = Box<UInt64?>(nil)
+
+    run {
+      try await self.reads.read(source, as: .view) { file, _ in
+        seen.change { $0 = file.identity.device }
+      }
+    }
+
+    await settle("the read in B's line") { self.reads.waiting == 1 }
+    XCTAssertEqual(looks.value, 2)
+    XCTAssertEqual(reads.held, 4, "a place on A is still held")
+
+    stuck.open()
+    await settle("the read") { seen.value != nil }
+    XCTAssertEqual(seen.value, Self.driveB)
+  }
+
+  /// Catches a place that a cancelled second look never gives back, and a withdrawn lookup taken
+  /// for a drive that does not answer. The first look and the one made with the place held.
+  func testCancellingALookEndsAsCancelledAndGivesThePlaceBack() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("file.txt", "four")
+
+    for call in [1, 2] {
+      let lookup = LookupGate()
+      // No room to keep the first look's file, so the read looks again.
+      let source = SourceFile(
+        file, rereading: .withdrawing(at: lookup, call: call),
+        budget: CheckedFileBudget(limit: 0))
+      let read = run { try await self.reads.read(source, as: .view) { _, _ in } }
+
+      let held = await reached(lookup)
+      XCTAssertTrue(held)
+      XCTAssertEqual(reads.held, call - 1)
+
+      read.cancel()
+      await assertCancelled(read)
+      await settle("no place held") { self.reads.held == 0 }
+      XCTAssertFalse(source.isUnanswered, "look \(call)")
+    }
+  }
+
+  /// Catches what a cancelled read made being let go on the main thread, where unmapping a file of
+  /// a dead drive would freeze the app.
+  func testALateResultIsLetGoOnThePlacesThread() async throws {
+    let stuck = gate()
+    let freed = Box<String?>(nil)
+    let source = try source(on: Self.driveA)
+    let read = run {
+      _ = try await self.reads.read(source, as: .view) { _, turn in
+        stuck.hold(turn)
+
+        return Probe { label in freed.change { $0 = label } }
+      }
+    }
+
+    await settle("the body") { stuck.entered == 1 }
+    read.cancel()
+    await assertCancelled(read)
+
+    stuck.open()
+    await settle("the place back") { self.reads.held == 0 }
+    XCTAssertEqual(freed.value, "uniterm.drive-read", "let go late, or on another thread")
+  }
+
+  /// Catches work ahead of need, or a load that was stopped, that passes a file somebody opened
+  /// because it asked first or says it is selected.
+  func testWorkAheadNeverOutranksAView() async throws {
+    let held = (0..<4).map { _ in gate() }
+
+    for gate in held { try start(on: Self.driveA, at: gate) }
+
+    await settle("four bodies") { held.allSatisfy { $0.entered == 1 } }
+
+    let order = Box<[String]>([])
+    let asked: [(String, ReadKind, Bool)] = [
+      ("prefetch", .prefetch, true), ("renewal", .renewal, true),
+      ("resumed", .resumedTableLoad, true), ("view", .view, false),
+    ]
+
+    for (number, (name, kind, isSelected)) in asked.enumerated() {
+      let source = try source(on: Self.driveA)
+
+      run {
+        try await self.reads.read(source, as: kind, isSelected: { isSelected }) { _, _ in
+          order.change { $0.append(name) }
+        }
+      }
+
+      await settle("\(name) in line") { self.reads.waiting == number + 1 }
+    }
+
+    held[0].open()
+
+    await settle("all four ran") { order.value.count == 4 }
+    XCTAssertEqual(order.value, ["view", "prefetch", "renewal", "resumed"])
+  }
+
+  /// Catches a read that runs on Swift's shared threads, on the global queue, or on the main thread.
+  func testABodyRunsOnAThreadOfItsDrivesOwn() async throws {
+    let source = try source(on: Self.driveA)
+    let label = try await reads.read(source, as: .view) { _, _ in
+      (String(cString: __dispatch_queue_get_label(nil)), Thread.isMainThread)
+    }
+
+    XCTAssertEqual(label.0, "uniterm.drive-read")
+    XCTAssertFalse(label.1)
+  }
+
+  /// Catches a place kept by a read that failed.
+  func testAReadThatThrowsGivesItsPlaceBack() async throws {
+    let source = try source(on: Self.driveA)
+
+    do {
+      try await reads.read(source, as: .view) { _, _ in throw CocoaError(.fileReadUnknown) }
+      XCTFail("the body's error did not come back")
+    } catch {
+      XCTAssertEqual((error as? CocoaError)?.code, .fileReadUnknown)
+    }
+
+    XCTAssertEqual(reads.held, 0)
+  }
+
+  /// Catches a read that goes on to the path when there is no checked file to read.
+  func testWithNoCheckedFileNoBodyRuns() async throws {
+    let url = URL(fileURLWithPath: "/dev/null")
+    let failing = SourceFile(url) { _ in throw SourceUncheckedError(file: url, reason: "Away.") }
+
+    for (source, reason) in [(SourceFile(url), nil), (failing, "Away.")] {
+      do {
+        try await reads.read(source, as: .view) { _, _ in XCTFail("a body ran") }
+        XCTFail("the read did not fail")
+      } catch {
+        let unchecked = try XCTUnwrap(error as? SourceUncheckedError)
+
+        if let reason { XCTAssertEqual(unchecked.reason, reason) }
+      }
+
+      XCTAssertEqual(reads.held, 0)
+    }
+  }
+
+  /// Catches the reason a source has no file being replaced by one that says nothing.
+  func testASourceThatKnowsWhyItHasNoFileSaysSo() async throws {
+    let url = URL(fileURLWithPath: "/nowhere/file.txt")
+    let why = SourceAccessError.missing(path: url.path)
+    let refusing = SourceFile(url) { _ in throw SourceNoFile(why: why) }
+
+    for source in [refusing, SourceFile(url, without: why)] {
+      do {
+        try await reads.read(source, as: .view) { _, _ in XCTFail("a body ran") }
+        XCTFail("the read did not fail")
+      } catch {
+        XCTAssertEqual(error as? SourceAccessError, why)
+      }
+
+      XCTAssertEqual(reads.held, 0)
+    }
+
+    // A viewer that reads by the path is told to, as before.
+    let taken = try await SourceFile(url) { _ in throw SourceNoFile(why: why) }.take()
+    XCTAssertNil(taken)
+  }
+
+  /// Catches a walk that opens its own files and takes no place on its folder's drive.
+  func testARunByIdentityTakesAPlaceOfThatDrive() async throws {
+    let stuck = gate()
+
+    for _ in 0..<4 { try start(on: Self.driveA, at: stuck) }
+
+    await settle("four bodies") { stuck.entered == 4 }
+
+    let walk = run {
+      try await self.reads.run(
+        onDriveOf: FileIdentity(device: Self.driveA, inode: 9), as: .view
+      ) { _ in }
+    }
+
+    await settle("the walk in line") { self.reads.waiting == 1 }
+
+    stuck.open()
+    try await walk.value
+  }
+
+  // MARK: Fixtures
+
+  private func gate() -> Gate {
+    let gate = Gate()
+    gates.append(gate)
+
+    return gate
+  }
+
+  private func file(on device: UInt64) throws -> CheckedFile {
+    let descriptor = Darwin.open("/dev/null", O_RDONLY)
+
+    try XCTSkipIf(descriptor < 0)
+    inode += 1
+
+    return CheckedFile(
+      file: LookupFile(descriptor: descriptor, device: device),
+      identity: FileIdentity(device: device, inode: inode))
+  }
+
+  private func source(on device: UInt64) throws -> SourceFile {
+    SourceFile(URL(fileURLWithPath: "/dev/null"), checked: try file(on: device))
+  }
+
+  @discardableResult
+  private func run(_ work: @escaping @MainActor () async throws -> Void) -> Task<Void, any Error> {
+    let task = Task { try await work() }
+    tasks.append(task)
+
+    return task
+  }
+
+  @discardableResult
+  private func start(on device: UInt64, at gate: Gate, as kind: ReadKind = .view) throws -> Task<
+    Void, any Error
+  > {
+    let source = try source(on: device)
+
+    return run { try await self.reads.read(source, as: kind) { _, turn in gate.hold(turn) } }
+  }
+
+  private func assertCancelled(
+    _ task: Task<Void, any Error>, file: StaticString = #filePath, line: UInt = #line
+  ) async {
+    // A read that does not answer would hang the test, so its gate's state is what fails first.
+    let answered = Box(false)
+    let watch = Task {
+      _ = await task.result
+      answered.change { $0 = true }
+    }
+
+    await settle("an answer", file: file, line: line) { answered.value }
+
+    guard answered.value else { return }
+
+    await watch.value
+
+    switch await task.result {
+    case .success: XCTFail("the read was not cancelled", file: file, line: line)
+    case .failure(let error):
+      XCTAssertTrue(error is CancellationError, "\(error)", file: file, line: line)
+    }
+  }
+
+  /// Yields until `condition` holds, and fails the test past a deadline.
+  private func settle(
+    _ what: String, file: StaticString = #filePath, line: UInt = #line,
+    _ condition: () -> Bool
+  ) async {
+    let deadline = ContinuousClock.now + .seconds(10)
+
+    while !condition() {
+      guard ContinuousClock.now < deadline else {
+        return XCTFail("timed out waiting for \(what)", file: file, line: line)
+      }
+
+      await Task.yield()
+    }
+  }
+}
+
+/// Which drive a file's device number names.
+final class LookupDriveKeyTests: XCTestCase {
+  /// Catches a match of `st_dev` with the mount table that does not hold on this Mac, under which
+  /// files of the startup disk would be drives of their own.
+  func testFilesOfTheStartupDiskAreOnTheStartupDisk() throws {
+    let volumes = try XCTUnwrap(MountTable.read())
+
+    for path in ["/", "/usr/bin/true", NSHomeDirectory(), NSTemporaryDirectory()] {
+      let identity = try XCTUnwrap(FileIdentity.at(path: path), path)
+
+      XCTAssertEqual(
+        LookupDriveKey.holding(device: identity.device, in: volumes), .startupDisk, path)
+    }
+  }
+
+  /// Catches a device with no mount, as after a forced unmount, that shares another drive's places.
+  func testADeviceWithNoMountIsADriveOfItsOwn() throws {
+    let volumes = try XCTUnwrap(MountTable.read())
+    let gone = LookupDriveKey.holding(device: 0x7fff_fff0, in: volumes)
+
+    XCTAssertNotEqual(gone, .startupDisk)
+    XCTAssertNotEqual(gone, LookupDriveKey.holding(device: 0x7fff_fff1, in: volumes))
+  }
+}

@@ -86,6 +86,28 @@ final class RegularFileTests: XCTestCase {
     XCTAssertEqual(try RegularFile.readAll(path: path, limit: .max).get().count, 100_000)
   }
 
+  /// Catches a read that goes on after its tab closed, which holds its drive's place for the whole
+  /// file, and a cancelled read whose part of a file is taken for the file.
+  func testACancelledReadStopsAtItsNextChunk() throws {
+    let path = try write("a", 300_000)
+    let opened = try RegularFile.open(path: path).get()
+
+    defer { close(opened.descriptor) }
+
+    var asked = 0
+    let result = RegularFile.read(
+      descriptor: opened.descriptor, path: path, size: 300_000, limit: 1 << 20
+    ) {
+      asked += 1
+
+      return asked > 1
+    }
+
+    guard case .failure(.access(.unchecked)) = result else { return XCTFail("\(result)") }
+
+    XCTAssertEqual(asked, 2)
+  }
+
   /// Catches a symlink to a device or a pipe that is read as a file.
   func testADeviceAndAPipeAreNotFiles() throws {
     let link = folder.appendingPathComponent("zero").path

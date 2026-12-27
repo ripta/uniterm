@@ -257,6 +257,31 @@ final class RoutedOpenerTests: XCTestCase {
 
   /// Catches a routed pane that lands in another window, replaces the anchor's source, or starts
   /// in the anchor's folder. The anchor reports another folder, and the file's folder wins.
+  func testASourceWithNoFileToReadKeepsWhy() async throws {
+    let fixture = try makeFixture()
+    let file = try fixture.textFile("a.txt")
+    let reads = DriveReads()
+
+    // The fixture's look of a shown path refuses it.
+    let refused = fixture.opener.source(
+      for: file, facts: FileFacts(kind: .regularFile, type: nil, targetExtension: "txt"),
+      shown: true)
+    let folder = fixture.opener.source(
+      for: fixture.directory, facts: FileFacts(kind: .folder, type: nil, targetExtension: ""))
+
+    for (source, why) in [
+      (refused, RouteRefusal.nothingThere.message(for: file)),
+      (folder, RefusedSource.folder(fixture.directory).localizedDescription),
+    ] {
+      do {
+        try await reads.read(source, as: .view) { _, _ in XCTFail("a body ran") }
+        XCTFail("the read did not fail")
+      } catch {
+        XCTAssertEqual(error.localizedDescription, why)
+      }
+    }
+  }
+
   func testARoutedFileSplitsBesideTheAnchorAndStartsInItsOwnFolder() async throws {
     let fixture = try makeFixture()
     let anchor = try fixture.anchoredWindow()
