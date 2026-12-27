@@ -73,9 +73,11 @@ fixed ones.
 
 ## Potential
 
-### `BrowserPageUITests.testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`, one key press taken twice
+### One key press taken twice, in any test that types into a terminal
 
-- Seen: 2026-12-27, once, in UI shard 0 on GetMac's paid Macs, in attempt 1 of #323, run 52040264186, job 160907897390.
+- Tests: `BrowserPageUITests.testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing` and
+  `ScreenshotReviewUITests.testADarkTerminalsScreenshotBesideItsPaneForReview`.
+- Seen: 2026-12-27, in UI shard 0 on GetMac's paid Macs, in attempt 1 of #323, run 52040264186, job 160907897390.
   #323 changes only CI. The test was the 42nd to run in its shard. The shard's selection was
   `BrowserBlockingUITests`, `BrowserFullscreenUITests`, `BrowserPageUITests`, `BrowserRemoteUITests`,
   `BrowserUITests`, `CanvasUITests`, `CommandMarksUITests`, `CommandPaletteUITests`.
@@ -85,8 +87,22 @@ fixed ones.
   uniterm took it off its queue twice, at 02:27:37.148 and 02:27:37.149, with the same event number and timestamp. The
   key up came once. No event went unconfirmed, and uniterm was frontmost.
 - It was the only key down taken twice within 20 ms, among 6,129 in this log and 3,901 in a kept log of shard 1.
+- Seen: 2026-12-27, in UI shard 2 on GetMac's paid Macs, in attempt 1 of #332, run 52175387026, job 161341394214. The
+  test failed with "the colored lines never printed". It typed `sh ${UT_SCRATCH}-colors.sh`, and `sh` ran with
+  `-colors.sh` as its options, as it does when the name has a letter too many.
+- Evidence: the kept log `ui-test-kept-log-shard-2.txt.gz`. `testmanagerd` sent the A's key down once, as event 27077.
+  uniterm took it twice, both at 22:16:47.913 and 0.4 ms apart, with the same event number and timestamp. The key up
+  came once. It was again the only key down taken twice within 20 ms, among 5,399.
+- Both sightings are the Shift-A in `UT_SCRATCH`. In both, macOS's `AutomationModeUI` process ended close by.
+  `testmanagerd` logged its end 7 ms before the second take in one, and 26 ms after it in the other. Whether that
+  matters is not known.
 - Cause: not known. No code in `App` or in `UnitermKit`'s sources posts an event back to the queue.
-- Next sighting: look for two `input-recording` lines with one `source_userdata`, a few milliseconds apart.
+- Next sighting: find the doubled letter's `key_taken_twice` line in the kept log, by its `source_userdata`. Debug
+  builds write it since the second sighting. A `key_posted` line with the same number means code in uniterm's process
+  put the event back through `postEvent`, and the `take=post` stack names it. With no `key_posted` line, compare the
+  `take=first` and `take=second` stacks. Two takes from the plain main loop then point outside uniterm's code.
+- Other repeats in the log are harmless. AppKit's menu loop posts back the keys it held when a menu closes, such as an
+  Escape's key up. A forced failure in the test VM logged those posts with their stacks.
 
 ### `BrowserInputTests.testAScrollReachesThePageAsATrustedWheelAndMovesThePage`
 

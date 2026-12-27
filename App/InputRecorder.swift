@@ -21,6 +21,7 @@
   final class RecordingApplication: UnitermApplication {
     private let logger = Logger(subsystem: "dev.uniterm.app", category: "input-recording")
     private let keyWindowRecorder = KeyWindowRecorder()
+    private let repeatRecorder = RepeatedKeyRecorder()
     private var started = false
 
     /// Makes this class the shared application and starts recording, when a UI test launch sets
@@ -50,9 +51,23 @@
 
       if started, dequeue, let event, Self.isRecorded(event.type) {
         record(event)
+
+        if Self.isKey(event.type), Self.isFromXCTest(event) {
+          repeatRecorder.took(event, mode: mode, mask: mask)
+        }
       }
 
       return event
+    }
+
+    /// An event put back on the queue comes off it again with the same number, so a post is one way
+    /// a key can be taken twice.
+    override func postEvent(_ event: NSEvent, atStart: Bool) {
+      if started, Self.isKey(event.type), Self.isFromXCTest(event) {
+        repeatRecorder.posted(event, atStart: atStart)
+      }
+
+      super.postEvent(event, atStart: atStart)
     }
 
     private func record(_ event: NSEvent) {
@@ -204,6 +219,81 @@
       case .scrollWheel: return "scrollWheel"
       default: return "type\(type.rawValue)"
       }
+    }
+  }
+
+  /// Records how a key event from XCTest came off the queue twice.
+  ///
+  /// The two takes share the event's number and timestamp, so the plain records cannot say where the
+  /// second came from. A post of the event between them means something in uniterm's process put it
+  /// back, as AppKit's menu loop does with the keys it held. A posted event comes off the queue as a
+  /// new object, so the object's identity says nothing.
+  ///
+  /// Only a repeat or a post writes to the log. A line for every key would add to the volume that
+  /// gets the app's log quarantined.
+  @MainActor
+  final class RepeatedKeyRecorder {
+    private struct Take {
+      let number: Int64
+      let type: NSEvent.EventType
+      let mode: RunLoop.Mode
+      let mask: NSEvent.EventTypeMask
+      let stack: [NSNumber]
+    }
+
+    /// The most key events seen between two takes of one is about 12.
+    private static let kept = 32
+
+    private let logger = Logger(subsystem: "dev.uniterm.app", category: "input-recording")
+    private var takes: [Take] = []
+
+    func took(_ event: NSEvent, mode: RunLoop.Mode, mask: NSEvent.EventTypeMask) {
+      let take = Take(
+        number: Self.number(of: event), type: event.type, mode: mode, mask: mask,
+        stack: Thread.callStackReturnAddresses)
+
+      if let first = takes.last(where: { $0.number == take.number && $0.type == take.type }) {
+        logger.log("key_taken_twice source_userdata=\(take.number)")
+        describe(first, as: "first")
+        describe(take, as: "second")
+      }
+
+      takes.append(take)
+
+      if takes.count > Self.kept { takes.removeFirst() }
+    }
+
+    func posted(_ event: NSEvent, atStart: Bool) {
+      let number = Self.number(of: event)
+
+      logger.log("key_posted source_userdata=\(number) at_start=\(atStart)")
+      logStack(Thread.callStackReturnAddresses, number: number, name: "post")
+    }
+
+    private func describe(_ take: Take, as name: String) {
+      logger.log(
+        "key_take source_userdata=\(take.number) take=\(name, privacy: .public) mode=\(take.mode.rawValue, privacy: .public) mask=0x\(String(take.mask.rawValue, radix: 16), privacy: .public)"
+      )
+      logStack(take.stack, number: take.number, name: name)
+    }
+
+    /// Each frame is a line of its own, since the log cuts a message at about 1,000 characters.
+    private func logStack(_ stack: [NSNumber], number: Int64, name: String) {
+      let addresses = stack.map { UnsafeMutableRawPointer(bitPattern: $0.uintValue) }
+      guard let symbols = backtrace_symbols(addresses, Int32(addresses.count)) else { return }
+      defer { free(symbols) }
+
+      for index in addresses.indices {
+        guard let symbol = symbols[index] else { continue }
+
+        logger.log(
+          "key_stack source_userdata=\(number) take=\(name, privacy: .public) \(String(cString: symbol), privacy: .public)"
+        )
+      }
+    }
+
+    private static func number(of event: NSEvent) -> Int64 {
+      event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
     }
   }
 
