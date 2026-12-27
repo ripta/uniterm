@@ -35,6 +35,14 @@ public enum FileReplacement {
     }
   }
 
+  /// A write that found a pipe, a socket, or a device at a target its caller could not read, and left
+  /// it as it was. Asking again about the same name cannot help, so it is not a `TargetChanged`.
+  public struct NotAFile: Error, LocalizedError, Equatable, Sendable {
+    public var errorDescription: String? {
+      "Something that is not a file is there, so nothing was replaced. Choose another name."
+    }
+  }
+
   /// A write that found something other than what it expected at its target, and left it as it was.
   public struct TargetChanged: Error, LocalizedError, Equatable, Sendable {
     /// True when the write expected nothing at the name.
@@ -99,6 +107,11 @@ public enum FileReplacement {
 
     fileprivate func isSameEntry(as other: Stamp) -> Bool {
       device == other.device && inode == other.inode
+    }
+
+    /// True for a pipe, a socket, or a device, none of which holds a file's bytes.
+    fileprivate var isSpecial: Bool {
+      [S_IFIFO, S_IFSOCK, S_IFCHR, S_IFBLK].contains { mode & UInt32(S_IFMT) == UInt32($0) }
     }
 
     /// True for a folder, a package among them. A link to a folder is not one.
@@ -235,9 +248,9 @@ public enum FileReplacement {
       return seen
 
     case .unreadable(let seen):
-      guard Stamp(at: url) == seen, (try? Data(contentsOf: url)) == nil else {
-        throw TargetChanged(appeared: false)
-      }
+      guard Stamp(at: url) == seen else { throw TargetChanged(appeared: false) }
+      guard !seen.isSpecial else { throw NotAFile() }
+      guard !reads(url) else { throw TargetChanged(appeared: false) }
 
       return seen
     }
@@ -267,7 +280,7 @@ public enum FileReplacement {
   /// True when `url` is a readable file of exactly `bytes`. It reads at most one byte more than
   /// they are, however large the file has grown.
   private static func holds(_ bytes: Data, _ url: URL) -> Bool {
-    guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+    guard let handle = openRegularFile(url) else { return false }
 
     defer { try? handle.close() }
 
@@ -286,6 +299,41 @@ public enum FileReplacement {
     }
 
     return found == bytes
+  }
+
+  /// True when `url` is a regular file that reads to its end.
+  private static func reads(_ url: URL) -> Bool {
+    guard let handle = openRegularFile(url) else { return false }
+
+    defer { try? handle.close() }
+
+    do {
+      while let chunk = try handle.read(upToCount: 1 << 16), !chunk.isEmpty {}
+    } catch {
+      return false
+    }
+
+    return true
+  }
+
+  /// The regular file at `url`, links followed, open for reading, or nil for anything else. The
+  /// open does not wait, since that of a pipe otherwise lasts until some program writes to it.
+  static func openRegularFile(_ url: URL) -> FileHandle? {
+    let descriptor = url.withUnsafeFileSystemRepresentation { path in
+      path.map { open($0, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC) } ?? -1
+    }
+
+    guard descriptor >= 0 else { return nil }
+
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    var status = stat()
+
+    guard fstat(descriptor, &status) == 0, status.st_mode & S_IFMT == S_IFREG else { return nil }
+
+    // A read that may not block fails for a file that is kept elsewhere and is fetched as it is read.
+    _ = fcntl(descriptor, F_SETFL, 0)
+
+    return handle
   }
 
   /// Moves the finished file to a name that must be free.
