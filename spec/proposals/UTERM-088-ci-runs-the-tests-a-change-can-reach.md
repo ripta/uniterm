@@ -560,6 +560,7 @@ The window is the first 14 finished nightly runs and the first 30 merged pull re
   gained a measurement window. One risk was added, on the open GetMac pull request.
 - 2026-12-26: No ADR candidate. Every decision here is about CI and how tests run, not the app's architecture.
 - 2026-12-26: The user accepted the proposal.
+- 2026-12-26: Scheduled as UTERM-088 M1-M3 and UTERM-088 M4 in queue.md.
 
 ## References
 
