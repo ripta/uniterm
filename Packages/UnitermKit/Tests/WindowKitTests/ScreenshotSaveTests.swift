@@ -1,5 +1,7 @@
 import AppKit
 import AppletKit
+import AppletTestSupport
+import AtomicFile
 import PaneModel
 import XCTest
 
@@ -154,23 +156,64 @@ final class ScreenshotSaveTests: XCTestCase {
     XCTAssertEqual((mode as? NSNumber)?.intValue, 0o640)
   }
 
-  /// Catches two saves to one path that report one result for both. Two panes save to the same new
-  /// file at once. Each save writes, none fails, and the file is one of the two images whole.
+  /// Catches a screenshot that replaces a file which appeared at its new name after the panel
+  /// closed.
+  func testAFileThatAppearsAtTheNewNameIsKeptAndTheAlertSaysSo() async throws {
+    _ = try addCapturing()
+    let target = folder.appendingPathComponent("appeared.png")
+    answer = { _ in target }
+    service.writeFile = { data, url, expected in
+      try? Data("another program's".utf8).write(to: url)
+
+      return await FileReplacement.write(data, to: url, over: expected)
+    }
+
+    controller.dispatch(.saveScreenshot)
+
+    let alerted = await waitUntil {
+      !self.alerts.isEmpty || self.texts().contains { $0.contains("appeared.png") }
+    }
+
+    XCTAssertTrue(alerted)
+    XCTAssertEqual(try Data(contentsOf: target), Data("another program's".utf8))
+    XCTAssertEqual(alerts.first?.message, "\u{201C}appeared.png\u{201D} was not saved.")
+    XCTAssertEqual(
+      alerts.first?.detail, "A file appeared there, so nothing was replaced. Save again.")
+    XCTAssertFalse(texts().contains { $0.contains("Saved") })
+  }
+
+  /// Catches two saves to one path that report one result for both, or a second that replaces the
+  /// first. Two panes save to the same new name, and neither write starts until both saves have
+  /// seen it free. One writes, the other says a file appeared, and the file is one image whole.
   func testTwoSavesToOnePathEachReportTheirOwnResult() async throws {
     let first = try addCapturing(.red, title: "One")
     let second = try addCapturing(.blue, title: "Two")
     _ = (first, second)
     let target = folder.appendingPathComponent("same.png")
+    let step = HeldStep()
+
     answer = { _ in target }
+    service.writeFile = { data, url, expected in
+      await step.wait()
+
+      return await FileReplacement.write(data, to: url, over: expected)
+    }
 
     controller.dispatch(.saveScreenshot)
     controller.paneArea.focus(
       controller.paneIDs.first { controller.paneArea.applet(for: $0) === first }!, keyboard: false)
     controller.dispatch(.saveScreenshot)
 
-    let both = await waitUntil { self.texts().filter { $0.contains("same.png") }.count == 2 }
-    XCTAssertTrue(both, "\(texts())")
-    XCTAssertTrue(alerts.isEmpty, "\(alerts)")
+    await step.entered(2)
+    await step.open()
+
+    let both = await waitUntil {
+      !self.alerts.isEmpty && self.texts().contains { $0.contains("same.png") }
+    }
+
+    XCTAssertTrue(both, "\(texts()) \(alerts)")
+    XCTAssertEqual(alerts.map(\.message), ["\u{201C}same.png\u{201D} was not saved."])
+    XCTAssertEqual(texts().filter { $0.contains("same.png") }.count, 1, "\(texts())")
 
     let pixel = pngPixel(try Data(contentsOf: target), 2, 2)
     XCTAssertTrue(

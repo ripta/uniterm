@@ -123,6 +123,47 @@ final class FolderListingTests: XCTestCase {
     XCTAssertEqual(log.entries.count, 7)
   }
 
+  /// Catches a row whose name is not valid UTF-8 taking the kind of the file its repaired name
+  /// names.
+  func testARowWithARepairedNameDoesNotTakeItsTwinsKind() throws {
+    let base = try makeRealFolder()
+    try makeDirectory(base + "/a\u{FFFD}.app")
+
+    let name = Array("a".utf8) + [0xFF] + Array(".app".utf8)
+    nonisolated(unsafe) let fake = UnsafeMutablePointer<dirent>.allocate(capacity: 1)
+    defer { fake.deallocate() }
+
+    fake.initialize(to: dirent())
+    fake.pointee.d_namlen = UInt16(name.count)
+    fake.pointee.d_type = UInt8(DT_DIR)
+    withUnsafeMutableBytes(of: &fake.pointee.d_name) { $0.copyBytes(from: name) }
+
+    let calls = Mutex(0)
+    var entries: [FolderEntry] = []
+
+    let failure = FolderReader.read(
+      base,
+      nextEntry: { _ in
+        calls.withLock {
+          $0 += 1
+          return $0 == 1
+        } ? fake : nil
+      },
+      status: { _, _, info, _ in
+        info.pointee = stat()
+        info.pointee.st_mode = S_IFDIR | 0o755
+        return 0
+      },
+      isCancelled: { false },
+      report: { event in
+        if case .entries(let batch) = event { entries += batch }
+      })
+
+    XCTAssertEqual(failure, 0)
+    XCTAssertEqual(entries.map(\.hasExactName), [false])
+    XCTAssertEqual(entries.map(\.isFolder), [true])
+  }
+
   /// Catches a read that fails part way and passes for a short folder.
   func testAReadThatFailsPartWayIsAFailure() async throws {
     let base = try makeRealFolder()

@@ -204,6 +204,14 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
       return
     }
 
+    // The page reads the document with U+FFFD in place of each byte that is not text. So in such a
+    // document, a name that holds one may be a repair that names another file.
+    guard !name.contains("\u{FFFD}") || String(validating: document.text, as: UTF8.self) != nil
+    else {
+      finish(id, status: 404)
+      return
+    }
+
     guard let kind = Self.imageKind(forName: name) else {
       finish(id, status: 404)
       return

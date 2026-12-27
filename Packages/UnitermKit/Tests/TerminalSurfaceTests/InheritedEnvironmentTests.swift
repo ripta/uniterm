@@ -102,3 +102,35 @@ final class InheritedEnvironmentTests: XCTestCase {
       differing.sorted(), [], "the snapshot and Foundation disagree on these variables")
   }
 }
+
+extension InheritedEnvironmentTests {
+  private func base(_ entries: [[UInt8]]) -> BaseEnvironment {
+    BaseEnvironment.decoding(entries: entries)
+  }
+
+  /// Catches a `PATH` folder whose bytes are not valid UTF-8 that reaches every shell under a
+  /// repaired name, where another folder of that name would be searched.
+  func testAPathEntryThatIsNotUTF8IsDropped() {
+    let bad = Array("PATH=/a".utf8) + [0xFF] + Array(":/b".utf8)
+
+    XCTAssertEqual(InheritedEnvironment.path(of: base([bad])), "/b")
+    XCTAssertNil(InheritedEnvironment.path(of: base([Array("PATH=/a".utf8) + [0xFF]])))
+  }
+
+  /// Catches a debug variable naming a folder that the app then reads by its repaired path.
+  func testADebugVariableThatIsNotUTF8IsDropped() {
+    let entries = [Array("UNITERM_A=/a".utf8) + [0xFF], Array("UNITERM_B=/b".utf8)]
+
+    XCTAssertEqual(InheritedEnvironment.debugVariables(in: base(entries)), ["UNITERM_B": "/b"])
+  }
+
+  /// Catches a `SHELL` that is run by its repaired path.
+  func testAShellThatIsNotUTF8IsNotRun() {
+    let entries = [
+      Array("TERM_PROGRAM=x".utf8), Array("SHELL=/synthetic/sh".utf8) + [0xFF],
+    ]
+
+    XCTAssertFalse(
+      ShellPick.forThisProcess(environment: base(entries)).hasPrefix("/synthetic/"))
+  }
+}

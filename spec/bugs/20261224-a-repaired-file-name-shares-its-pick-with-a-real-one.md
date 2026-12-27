@@ -1,6 +1,6 @@
 # A repaired file name shares its pick with a real one
 
-**Status:** open
+**Status:** fixed
 **Observed:** 2026-12-24
 
 ## Observed
@@ -25,3 +25,9 @@ choice of what identifies a row:
 - The name's raw bytes. Two entries in one folder never share them. This also gives later work on moves and renames an
   exact name to act on.
 - The name with a mark for "repaired". It is smaller, and two repaired names can still match each other.
+
+## Fixed
+
+A row is now picked by the bytes of its name on disk, so a repaired name never shares a pick with another entry. A test
+with an injected listing showed the fault before the fix: picking the repaired row picked the other too, and Return then
+opened the file that really has the name. So the effect was larger than the one described above.

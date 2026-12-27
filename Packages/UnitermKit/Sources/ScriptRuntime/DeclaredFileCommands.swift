@@ -3,6 +3,7 @@ import ControllerPackage
 import Darwin
 import Foundation
 import ScriptWire
+import SourceAccess
 
 /// `uniterm run` with a script file whose first form declares its powers.
 ///
@@ -119,13 +120,24 @@ enum DeclaredFileCommands {
   /// writes it, so a signed file run through a link still verifies.
   static func prepare(
     script: String, source: ScriptSource, declaration: String, allowed: [String],
-    arguments: [String]
+    arguments: [String], reading: RealPath.Reader = RealPath.system
   ) -> Result<Prepared, Failure> {
     if let text = unreadableKind(of: script, isRegularFile: source.isRegularFile) {
       return .failure(Failure(text: text, status: ScriptHelperMain.Exit.dataError))
     }
 
-    guard let resolved = realpath(script) else {
+    let resolved: String
+
+    switch RealPath.of(script, reading: reading) {
+    case .path(let found):
+      resolved = found
+
+    case .notUTF8:
+      let refusal = InputFile.notUTF8(script)
+
+      return .failure(Failure(text: refusal.text, status: refusal.status))
+
+    case .failed:
       return .failure(
         Failure(
           text: "cannot find the file \(script)", status: ScriptHelperMain.Exit.noInput))
@@ -170,6 +182,10 @@ enum DeclaredFileCommands {
       } catch {
         return .failure(Failure(text: "\(error)", status: ScriptHelperMain.Exit.noInput))
       }
+
+      if let warning = input?.warning {
+        _ = ScriptHelperMain.writeAll(Data((warning + "\n").utf8), to: STDERR_FILENO)
+      }
     }
 
     let signature: Data?
@@ -203,13 +219,5 @@ enum DeclaredFileCommands {
     }
 
     return nil
-  }
-
-  private static func realpath(_ path: String) -> String? {
-    guard let resolved = Darwin.realpath(path, nil) else { return nil }
-
-    defer { free(resolved) }
-
-    return String(cString: resolved)
   }
 }

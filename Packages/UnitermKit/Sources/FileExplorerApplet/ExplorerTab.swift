@@ -11,7 +11,7 @@ struct ExplorerNotice: Equatable {
   private let id = UUID()
 }
 
-/// A folder the tab left, and the names that were picked in it.
+/// A folder the tab left, and the rows that were picked in it, by their row keys.
 struct ExplorerPlace: Equatable {
   var path: String
   var picked: Set<[UInt8]>
@@ -35,7 +35,7 @@ final class ExplorerTab: ViewerTab {
 
   /// The most rows one drag carries. AppKit looks at each file on the main thread as the drag
   /// starts, and this many take it about 0.1 seconds.
-  static let dragLimit = 500
+  nonisolated static let dragLimit = 500
 
   /// How long after a look at a drag's files began the drag still waits for its answer. It is the
   /// lister's `dragPatience`.
@@ -85,8 +85,8 @@ final class ExplorerTab: ViewerTab {
   /// dead mount does.
   private(set) var isReadingAgain = false
 
-  /// The picked entries, by the bytes of their names. A name may be picked before its row has
-  /// arrived. It is dropped once a complete listing does not hold it.
+  /// The picked entries, by their row keys. A key may be picked before its row has arrived. It is
+  /// dropped once a complete listing does not hold it.
   private(set) var picked: Set<[UInt8]> = []
 
   /// The folders Back returns to, the latest last.
@@ -211,7 +211,7 @@ final class ExplorerTab: ViewerTab {
   var pickedEntries: [FolderEntry] {
     guard folder.state == .shown, let listing, !picked.isEmpty else { return [] }
 
-    return listing.entries.filter { picked.contains(Array($0.name.utf8)) }
+    return listing.entries.filter { picked.contains($0.rowKey) }
   }
 
   func pick(_ names: Set<[UInt8]>) {
@@ -232,9 +232,9 @@ final class ExplorerTab: ViewerTab {
     let names = StatusText.bounded(
       entries.map(\.name).joined(separator: ", "),
       maximumBytes: DirectoryWaitingView.maximumFolderBytes)
-    let why = entries.count == 1 ? "the name is" : "the names are"
+    let why = entries.count == 1 ? "the name has" : "the names have"
 
-    say("\(action), since \(why) not valid UTF-8: \(names)")
+    say("\(action), since \(why) invalid characters: \(names)")
   }
 
   func setInFront(_ inFront: Bool) {
@@ -254,60 +254,41 @@ final class ExplorerTab: ViewerTab {
     return FolderPath.appending(entry.name, to: realPath)
   }
 
-  /// True when a drag of `entries` may start. It says why one may not, and names the rows one
-  /// leaves behind, so a drag never carries part of a pick without a word.
+  /// Why a drag of `entries` may not start, or nil when it may. A drag goes whole or not at all,
+  /// and the status line says why one did not go.
   ///
   /// The files are looked at here, once the pointer has moved, so a press that is no drag starts
-  /// nothing. The main thread waits for them to answer, never longer than `patience`.
-  func allowsDrag(of entries: [FolderEntry]) -> Bool {
+  /// nothing. A drag refused for what is already known looks at none. The main thread waits for
+  /// them to answer, never longer than `patience`.
+  func refuseDrag(of entries: [FolderEntry]) -> DragRefusal? {
     if notice != nil { say(nil) }
 
+    guard let cause = dragRefusalCause(of: entries) else { return nil }
+
+    let refusal = DragRefusal(cause: cause, dragged: entries)
+    say(refusal.statusText)
+
+    return refusal
+  }
+
+  private func dragRefusalCause(of entries: [FolderEntry]) -> DragRefusal.Cause? {
     let name = StatusText.bounded(
       folder.title, maximumBytes: DirectoryWaitingView.maximumFolderBytes)
 
-    guard entries.count <= Self.dragLimit else {
-      say(
-        "Nothing was dragged. A drag carries at most \(Self.dragLimit) items, "
-          + "and this one had \(entries.count)")
-      return false
+    guard entries.count <= Self.dragLimit else { return .tooMany }
+    guard let realPath = folder.realPath else { return .unknownPath(folder: name) }
+    guard entries.allSatisfy(\.hasExactName) else { return .names }
+    guard let answered = answered([realPath] + entries.compactMap(dragPath)) else {
+      return .noPlace
     }
 
-    guard folder.realPath != nil else {
-      say("Nothing was dragged, since the real path of \(name) is not known")
-      return false
-    }
-
-    if let paths = checkedPaths(of: entries) {
-      guard let answered = answered(paths) else {
-        say("Nothing was dragged, since earlier drags still wait for files that do not answer")
-        return false
-      }
-
-      guard answered else {
-        say("Nothing was dragged, since \(name) has not answered in time")
-        return false
-      }
-    }
-
-    let leftOut = entries.filter { !$0.hasExactName }
-    sayLeftOut(leftOut, from: "Not dragged")
-
-    return leftOut.count < entries.count
+    return answered ? nil : .noAnswer(folder: name)
   }
 
   /// True once `paths` have answered. A look at them that is still out is waited for and not
   /// started again. Nil at once, with nothing started, when the app has no place for another look.
   private func answered(_ paths: [String]) -> Bool? {
     dragSlots.look(at: paths, answers: reachProbe)?.allAnswered(within: patience)
-  }
-
-  /// The folder's real path and then what a drag of `entries` carries, or nil when it carries none.
-  private func checkedPaths(of entries: [FolderEntry]) -> [String]? {
-    let paths = entries.compactMap(dragPath)
-
-    guard !paths.isEmpty, let realPath = folder.realPath else { return nil }
-
-    return [realPath] + paths
   }
 
   var canGoBack: Bool { !history.isEmpty }

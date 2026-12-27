@@ -145,3 +145,16 @@ final class ProcessInspectionTests: XCTestCase {
     XCTAssertNil(ProcessInspection.arguments(of: 999_999))
   }
 }
+
+final class ProcessPathDecodingTests: XCTestCase {
+  /// Catches an executable path that is repaired, and then compared or read as another file's.
+  func testAPathThatIsNotUTF8IsNoPath() {
+    XCTAssertNotNil(ProcessInspection.executablePath(of: getpid()))
+    XCTAssertEqual(
+      ProcessInspection.executablePath(of: getpid(), reading: { _ in Array("/bin/ls".utf8) }),
+      "/bin/ls")
+    XCTAssertNil(
+      ProcessInspection.executablePath(
+        of: getpid(), reading: { _ in Array("/bin/l".utf8) + [0xFF] }))
+  }
+}

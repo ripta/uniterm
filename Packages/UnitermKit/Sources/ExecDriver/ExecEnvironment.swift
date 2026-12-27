@@ -21,21 +21,23 @@ public struct ExecEnvironment: Sendable, Equatable {
   }
 
   /// The current user's, read from the user database and the session, never from the environment.
-  /// Nil when the user database has no entry for this user.
+  /// Nil when the user database has no entry for this user, or when its home or name is not valid
+  /// UTF-8.
   public static func current() -> ExecEnvironment? {
-    guard let entry = getpwuid(getuid()), let home = entry.pointee.pw_dir,
-      let name = entry.pointee.pw_name
+    guard let entry = getpwuid(getuid()),
+      let home = entry.pointee.pw_dir.flatMap({ String(validatingCString: $0) }),
+      let name = entry.pointee.pw_name.flatMap({ String(validatingCString: $0) })
     else { return nil }
 
     var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
     let length = confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count)
     let temporary =
       length > 0 && length <= buffer.count
-      ? String(decoding: buffer.prefix(length - 1).map { UInt8(bitPattern: $0) }, as: UTF8.self)
-      : "/tmp/"
+      ? String(
+        validating: buffer.prefix(length - 1).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+      : nil
 
-    return ExecEnvironment(
-      home: String(cString: home), user: String(cString: name), temporaryDirectory: temporary)
+    return ExecEnvironment(home: home, user: name, temporaryDirectory: temporary ?? "/tmp/")
   }
 
   public var base: [String: String] {

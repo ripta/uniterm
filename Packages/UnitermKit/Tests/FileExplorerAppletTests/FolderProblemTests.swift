@@ -118,3 +118,19 @@ private final class AskedPaths: Sendable {
     }
   }
 }
+
+extension FolderProblemTests {
+  /// Catches a setting named from a repaired real path, which is another path.
+  func testARealPathThatIsNotUTF8NamesNoSettingByItsRepair() throws {
+    let home = try makeRealFolder()
+
+    try FileManager.default.createDirectory(
+      atPath: "\(home)/Documents", withIntermediateDirectories: true)
+
+    let real = Array("\(home)/Documents/a".utf8) + [0xFF]
+
+    XCTAssertFalse(
+      FilesAndFolders.holds(
+        "\(home)/elsewhere", home: home, isLocal: { _ in true }, reading: { _ in real }))
+  }
+}

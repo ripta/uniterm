@@ -228,7 +228,7 @@ public final class FileExplorerApplet: Applet {
     view.onTakeFocus = { [weak tab] in tab?.refreshForFocus() }
     view.listing.onHoldChange = { [weak tab] held in tab?.setHeld(held) }
     view.listing.pathForDrag = { [weak tab] entry in tab?.dragPath(of: entry) }
-    view.listing.allowsDrag = { [weak tab] entries in tab?.allowsDrag(of: entries) ?? false }
+    view.listing.refusesDrag = { [weak tab] entries in tab?.refuseDrag(of: entries) }
     view.apply(palette)
     views[tab.id] = view
 
@@ -565,6 +565,8 @@ public final class FileExplorerApplet: Applet {
     container.tabBar.onNew = nil
 
     for tab in tabs { tab.close() }
+
+    for view in views.values { view.listing.closeRefusal() }
   }
 
   /// The description a pane saves, with the closed tabs that undo brings back beside it.

@@ -5,9 +5,9 @@ import XCTest
 /// What only the real app shows: the launcher's File Explorer row, the pane taking the directory of
 /// the shell it was split from, the listing's rows as the accessibility tree has them, a shell split
 /// from it starting there, a relaunch bringing the folder back, a browse by the keys, the menu,
-/// the path bar, and the tab bar, and a drag of rows to another pane. The package tests prove the
-/// states of the folder, what each row holds, what each pick opens, what each tab keeps, and the
-/// read-scope rules.
+/// the path bar, and the tab bar, a drag of rows to another pane, and a refused drag's popover. The
+/// package tests prove the states of the folder, what each row holds, what each pick opens, what
+/// each tab keeps, and the read-scope rules.
 @MainActor
 final class FileExplorerUITests: UnitermUITestCase {
   private static let look = "file-explorer-path-bar-and-message"
@@ -441,6 +441,92 @@ final class FileExplorerUITests: UnitermUITestCase {
     XCTAssertTrue(
       table.staticTexts["added"].appears(timeout: 20),
       "the listing stayed as it was, or the app is gone: \(app.state.rawValue)")
+  }
+
+  /// Catches a refused drag with no popover, or one that goes as the button is released, that
+  /// Escape does not close, that loses the pick, or that leaves the keyboard off the listing. It is
+  /// kept for a person to judge. The drag is one of too many files, the refusal a real disk allows.
+  func testARefusedDragShowsAPopoverInTheDarkThemeThatEscapeCloses() throws {
+    let refused = try refuseADragOfTooManyFiles(appearance: "Dark")
+    let (app, table, reason) = (refused.app, refused.table, refused.reason)
+
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(reason, timeout: 5), "Escape left the popover")
+
+    let second = table.tableRows.containing(NSPredicate(format: "value == %@", "file1")).firstMatch
+    XCTAssertTrue(second.isSelected, "closing the popover changed the pick")
+
+    // An arrow moves the pick only with the keyboard on the listing.
+    app.typeKey(.upArrow, modifierFlags: [])
+    XCTAssertTrue(pollUntil(timeout: 5) { !second.isSelected }, "the keyboard left the listing")
+  }
+
+  /// Catches a popover that becomes the key window, which leaves the menus with no pane to act on.
+  /// Close is then dead. It is in the light theme, and kept for a person to judge too.
+  func testARefusedDragShowsAPopoverInTheLightThemeThatLeavesCloseWorking() throws {
+    let refused = try refuseADragOfTooManyFiles(appearance: "Light")
+
+    refused.app.typeKey("w", modifierFlags: .command)
+
+    XCTAssertTrue(
+      refused.other.appears(timeout: 10), "Close did not close the tab while the popover showed")
+    XCTAssertTrue(waitUntilGone(refused.reason, timeout: 5), "the popover outlived its tab")
+  }
+
+  /// An explorer with a second tab, whose first tab refused a drag of too many files and shows the
+  /// popover that says so. `other` is the second tab's one row.
+  private func refuseADragOfTooManyFiles(appearance: String) throws -> (
+    app: XCUIApplication, table: XCUIElement, reason: XCUIElement, other: XCUIElement
+  ) {
+    let folder = try makeFolder()
+    let second = try makeFolder()
+    try Data().write(to: second.appendingPathComponent("other"))
+
+    // One more than a drag carries.
+    for index in 0...500 {
+      try Data().write(to: folder.appendingPathComponent("file\(index)"))
+    }
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":500},
+      "highWaterMark":1,"focusedPane":1,"tree":{"kind":"pane","id":1,"applet":{
+      "type":"file-explorer","version":1,
+      "payload":{"tabs":[{"folder":"\(folder.path)"},{"folder":"\(second.path)"}],
+      "selected":0}}}}]}
+      """)
+
+    let app = launchApp(arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    let window = mainWindow(in: app)
+    let explorer = window.descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+    chooseAppearance(appearance, in: app)
+
+    let table = explorer.tables["file-explorer-table"]
+    let top = table.staticTexts["file0"]
+    XCTAssertTrue(top.appears(timeout: 20), "no listing")
+    top.click()
+    app.typeKey("a", modifierFlags: .command)
+
+    // Dropped within the listing, since the refusal comes as soon as the pointer moves.
+    let start = top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.click(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 300, dy: 100)))
+
+    let title = app.staticTexts["file-explorer-drag-refusal-title"]
+    let reason = app.staticTexts["file-explorer-drag-refusal-reason"]
+    XCTAssertTrue(reason.appears(timeout: 10), "no popover once the button was released")
+    XCTAssertEqual(title.value as? String, "Nothing was dragged")
+    XCTAssertEqual(
+      reason.value as? String, "A drag carries at most 500 items, and this one had 501.")
+    XCTAssertFalse(app.buttons["file-explorer-drag-refusal-deselect"].exists)
+
+    settleForScreenshot()
+    try keepForReview(
+      window, withPopoverAround: reason, margin: 60, check: "file-explorer-drag-refusal",
+      name: appearance.lowercased())
+
+    return (app, table, reason, table.staticTexts["other"])
   }
 
   /// Catches a listing that does not follow its folder in the launched app: an entry added, written,

@@ -78,16 +78,19 @@ public final class OpenedFolder: @unchecked Sendable {
       supporting: types, batchSize: 256, isCancelled: { false },
       deliver: { images.append(contentsOf: $0) })
 
-    return result.map { FolderListing.sorted(images, by: sort) }
+    return result.map { _ in FolderListing.sorted(images, by: sort) }
   }
 
   /// Reads the folder and hands the images over in batches of up to `batchSize`, in the order the
   /// disk gives them. A scan of a large folder reports as it goes, so the caller can show an image
   /// before the scan ends. It stops early when `isCancelled` says so.
+  ///
+  /// An image whose name is not valid UTF-8 is not listed, since a repaired name can name another
+  /// file. The result counts those, so the caller can say so.
   public func scan(
     supporting types: SupportedImageTypes, batchSize: Int, isCancelled: () -> Bool,
-    deliver: ([ListedImage]) -> Void
-  ) -> Result<Void, SourceAccessError> {
+    entryBytes: (@Sendable ([UInt8]) -> [UInt8])? = nil, deliver: ([ListedImage]) -> Void
+  ) -> Result<Int, SourceAccessError> {
     let copy = dup(descriptor)
 
     guard copy >= 0, let stream = fdopendir(copy) else {
@@ -103,6 +106,7 @@ public final class OpenedFolder: @unchecked Sendable {
     rewinddir(stream)
 
     var batch: [ListedImage] = []
+    var leftOut = 0
 
     var failure: Int32 = 0
 
@@ -114,15 +118,20 @@ public final class OpenedFolder: @unchecked Sendable {
         break
       }
 
-      if isCancelled() { return .success(()) }
+      if isCancelled() { return .success(leftOut) }
 
-      let name = withUnsafePointer(to: &entry.pointee.d_name) {
-        $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) {
-          String(cString: $0)
-        }
+      var bytes = withUnsafeBytes(of: &entry.pointee.d_name) {
+        Array($0.prefix(Int(entry.pointee.d_namlen)))
       }
 
-      guard !name.hasPrefix("."), types.supports(fileName: name) else { continue }
+      if let entryBytes { bytes = entryBytes(bytes) }
+
+      guard bytes.first != UInt8(ascii: ".") else { continue }
+
+      let name = String(validating: bytes, as: UTF8.self)
+
+      // The extension alone says whether a name with no text is an image's.
+      guard types.supports(fileName: name ?? Self.standIn(for: bytes)) else { continue }
 
       var info = stat()
 
@@ -131,13 +140,23 @@ public final class OpenedFolder: @unchecked Sendable {
       // image by its name, and opening it later goes through the scope.
       let follows = scoped == nil
 
-      guard fstatat(descriptor, name, &info, follows ? 0 : AT_SYMLINK_NOFOLLOW) == 0 else {
-        continue
+      // The entry's own bytes name it here, so one with no text is judged as any other.
+      let found = withUnsafeBytes(of: &entry.pointee.d_name) {
+        fstatat(
+          descriptor, $0.baseAddress!.assumingMemoryBound(to: CChar.self), &info,
+          follows ? 0 : AT_SYMLINK_NOFOLLOW)
       }
+
+      guard found == 0 else { continue }
 
       let mode = info.st_mode & S_IFMT
 
       guard mode == S_IFREG || (!follows && mode == S_IFLNK) else { continue }
+
+      guard let name else {
+        leftOut += 1
+        continue
+      }
 
       batch.append(ListedImage(name: name, modified: Self.seconds(info.st_mtimespec)))
 
@@ -149,7 +168,18 @@ public final class OpenedFolder: @unchecked Sendable {
 
     if !batch.isEmpty { deliver(batch) }
 
-    return failure == 0 ? .success(()) : .failure(.posix(failure, path: path))
+    return failure == 0 ? .success(leftOut) : .failure(.posix(failure, path: path))
+  }
+
+  /// A name with the extension of `bytes`, for asking what kind of file they name. It names no file.
+  private static func standIn(for bytes: [UInt8]) -> String {
+    let parts = bytes.split(separator: UInt8(ascii: "."), omittingEmptySubsequences: false)
+
+    guard parts.count > 1, let last = parts.last,
+      let ext = String(validating: Array(last), as: UTF8.self)
+    else { return "" }
+
+    return "x." + ext
   }
 
   /// Opens the file named `name` in this folder. A name with a slash is refused.

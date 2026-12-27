@@ -236,11 +236,11 @@ final class DraggingOutTests: XCTestCase {
 
     XCTAssertEqual(pane.applet.currentDirectory, "/s")
     XCTAssertEqual(pane.names, ["d\u{FFFD}"])
-    XCTAssertEqual(status(pane), "Not opened, since the name is not valid UTF-8: d\u{FFFD}")
+    XCTAssertEqual(status(pane), "Not opened, since the name has invalid characters: d\u{FFFD}")
 
     pane.tab.refresh(.event)
     await pane.applet.settle()
-    XCTAssertEqual(status(pane), "Not opened, since the name is not valid UTF-8: d\u{FFFD}")
+    XCTAssertEqual(status(pane), "Not opened, since the name has invalid characters: d\u{FFFD}")
 
     pane.pick()
     XCTAssertEqual(status(pane), "1 item in s")
@@ -265,24 +265,7 @@ final class DraggingOutTests: XCTestCase {
     XCTAssertEqual(pane.host.openedFiles.map(\.path), ["/s/g"])
 
     XCTAssertEqual(
-      status(pane), "Not opened, since the names are not valid UTF-8: d\u{FFFD}, f\u{FFFD}")
-  }
-
-  /// Catches rows that stay behind a drag without a word.
-  func testADragNamesTheRowsItLeavesBehind() async {
-    let folders = FakeFolders(["/s": [repaired(.file("a\u{FFFD}")), .file("b")]])
-    let pane = pane(lister: watched(folders))
-    await pane.open()
-
-    pane.pick("a\u{FFFD}", "b")
-
-    XCTAssertTrue(drag(pane))
-    XCTAssertEqual(status(pane), "Not dragged, since the name is not valid UTF-8: a\u{FFFD}")
-
-    pane.pick("a\u{FFFD}")
-    pane.view.listing.pressBegan(row: 0, clicks: 1)
-    XCTAssertFalse(drag(pane))
-    XCTAssertEqual(status(pane), "Not dragged, since the name is not valid UTF-8: a\u{FFFD}")
+      status(pane), "Not opened, since the names have invalid characters: d\u{FFFD}, f\u{FFFD}")
   }
 
   /// Catches a drag from a folder whose real path is not known that does nothing without a word.
@@ -393,7 +376,7 @@ final class DraggingOutTests: XCTestCase {
       pane.view.listing.pressEnded()
     }
 
-    let open = "Not opened, since the name is not valid UTF-8: a\u{FFFD}"
+    let open = "Not opened, since the name has invalid characters: a\u{FFFD}"
     let dragged = "Nothing was dragged, since the real path of s is not known"
     XCTAssertEqual(said, [open, open, dragged, dragged])
   }
@@ -692,5 +675,41 @@ final class DraggingOutTests: XCTestCase {
     pane.view.listing.dragEnded()
     XCTAssertEqual(pane.names, ["two"])
     XCTAssertEqual(pane.applet.userFileSource, "/synthetic/two")
+  }
+}
+
+extension DraggingOutTests {
+  /// Catches a pick of a repaired row that also picks the entry which really has that name, and
+  /// then opens it.
+  func testARepairedRowDoesNotPickTheEntryThatReallyHasItsName() async throws {
+    var repaired = FolderEntry.file("a\u{FFFD}")
+    repaired.hasExactName = false
+    let pane = pane(lister: watched(FakeFolders(["/s": [repaired, .file("a\u{FFFD}")]])))
+    await pane.open()
+
+    let row = try XCTUnwrap(pane.view.listing.entries.firstIndex { !$0.hasExactName })
+    pane.table.selectRowIndexes([row], byExtendingSelection: false)
+
+    XCTAssertEqual(pane.tab.pickedEntries, [repaired])
+
+    try await pane.pressReturn()
+
+    XCTAssertTrue(pane.host.openedFiles.isEmpty, "\(pane.host.openedFiles)")
+  }
+
+  /// Catches a pick of one repaired row that also picks another whose name repairs to the same text.
+  func testTwoRowsRepairedToOneTextArePickedApart() async throws {
+    var first = FolderEntry.file("a\u{FFFD}")
+    first.hasExactName = false
+    first.repairedFrom = [UInt8(ascii: "a"), 0xFF]
+    var second = first
+    second.repairedFrom = [UInt8(ascii: "a"), 0xFE]
+
+    let pane = pane(lister: watched(FakeFolders(["/s": [first, second]])))
+    await pane.open()
+
+    pane.table.selectRowIndexes([0], byExtendingSelection: false)
+
+    XCTAssertEqual(pane.tab.pickedEntries.count, 1)
   }
 }

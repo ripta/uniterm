@@ -778,9 +778,10 @@ final class SaveWaitTests: XCTestCase {
         let write = phase == "write" ? step : HeldStep()
 
         if phase != "read-back" {
-          tab.writeFile = { bytes, url, mayReplace in
+          tab.writeFile = { bytes, url, expected, mayReplace in
             await write.wait()
-            return await FileReplacement.write(bytes, to: url, replacingIf: mayReplace)
+            return await FileReplacement.write(
+              bytes, to: url, over: expected, replacingIf: mayReplace)
           }
         }
 
@@ -837,11 +838,11 @@ final class SaveWaitTests: XCTestCase {
     let (map, _) = try await mapPane(controller)
     let step = HeldStep()
 
-    map.tabs[0].writeFile = { bytes, url, mayReplace in
+    map.tabs[0].writeFile = { bytes, url, expected, mayReplace in
       let allowed = mayReplace()
       await step.wait()
 
-      return await FileReplacement.write(bytes, to: url, replacingIf: { allowed })
+      return await FileReplacement.write(bytes, to: url, over: expected, replacingIf: { allowed })
     }
 
     let saving = Task { await map.tabs[0].save() }
@@ -887,9 +888,9 @@ final class SaveWaitTests: XCTestCase {
   private func holdWrite(_ tab: MapTab) -> HeldStep {
     let step = HeldStep()
 
-    tab.writeFile = { bytes, url, mayReplace in
+    tab.writeFile = { bytes, url, expected, mayReplace in
       await step.wait()
-      return await FileReplacement.write(bytes, to: url, replacingIf: mayReplace)
+      return await FileReplacement.write(bytes, to: url, over: expected, replacingIf: mayReplace)
     }
     addTeardownBlock { await step.open() }
 

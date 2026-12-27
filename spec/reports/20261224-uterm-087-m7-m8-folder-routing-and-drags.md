@@ -15,6 +15,8 @@ The row starts after "Finish the UTERM-087 M3-M6 row".
 
 ## Awaiting the user's ruling
 
+The user accepted items 1 and 2 on 2026-12-24, and answered item 3 the same day.
+
 1. **A drag can still hang the app when a network mount dies at the wrong moment.** macOS looks up each dragged file on
    the main thread, and no public way to hand over a file avoids that. uniterm first checks away from the main thread
    that the files answer. The main thread waits for that check, for at most 0.5 seconds. A mount that dies after the
@@ -25,6 +27,8 @@ The row starts after "Finish the UTERM-087 M3-M6 row".
 3. **A drag does not always carry every picked row.** The user decided that it does. A row whose name is not valid UTF-8
    stays behind, and a drag of more than 500 rows is refused. The pane says so each time. It is a pending override under
    "Several rows can be picked".
+
+   Answered 2026-12-24: a drag is all or nothing, with a popover that says why. See the Decision Log of UTERM-087.
 
 ## Check scope
 

@@ -251,7 +251,7 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     let session = try startShell()
     var directories: [String] = []
     session.onEvent = { event in
-      if case .workingDirectoryChanged(let path) = event { directories.append(path) }
+      if case .workingDirectoryChanged(let path?) = event { directories.append(path) }
     }
 
     try await waitUntil("the first prompt's working directory") { !directories.isEmpty }
@@ -287,7 +287,7 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     session.onEvent = { event in
       switch event {
       case .commandFinished(let code, _): finished.append(code)
-      case .workingDirectoryChanged(let path): directories.append(path)
+      case .workingDirectoryChanged(let path?): directories.append(path)
       default: break
       }
     }
@@ -486,7 +486,7 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     var directories: [String] = []
     let session = try startShell(replay: "EARLIER-ONE\nEARLIER-TWO\n")
     session.onEvent = { event in
-      if case .workingDirectoryChanged(let path) = event { directories.append(path) }
+      if case .workingDirectoryChanged(let path?) = event { directories.append(path) }
     }
 
     try await waitUntil("the first prompt's working directory") { !directories.isEmpty }
@@ -1797,7 +1797,7 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     session.onEvent = { event in
       switch event {
       case .remoteHostReported(let host): hosts.append(host)
-      case .workingDirectoryChanged(let path): directories.append(path)
+      case .workingDirectoryChanged(let path?): directories.append(path)
       default: break
       }
     }
@@ -1859,7 +1859,7 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     session.onEvent = { event in
       switch event {
       case .linkHovered(let text): hovers.append(text)
-      case .linkOpenRequested(let text): opens.append(text)
+      case .linkOpenRequested(let text?): opens.append(text)
       case .workingDirectoryChanged: directories += 1
       default: break
       }

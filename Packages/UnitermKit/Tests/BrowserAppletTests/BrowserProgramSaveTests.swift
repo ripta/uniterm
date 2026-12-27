@@ -309,7 +309,7 @@ final class BrowserProgramSaveTests: XCTestCase {
     let (started, startedSignal) = AsyncStream.makeStream(of: Void.self)
     let (release, releaseSignal) = AsyncStream.makeStream(of: Void.self)
 
-    harness.applet.tabSaving.write = { data, url in
+    harness.applet.tabSaving.write = { data, url, _ in
       startedSignal.yield()
 
       for await _ in release { break }

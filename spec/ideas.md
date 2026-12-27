@@ -764,9 +764,10 @@ closes. In the app's own process, a call stuck on a dead mount or behind a macOS
 it can outlive its pane, and up to 8 stuck calls of one kind make every later one wait. UTERM-087 accepts that as an
 ADR-05 P4 deviation, and ships that way until this is built.
 
-Not yet checked: whether macOS lets a helper be ended while it is stuck on a dead mount, and which app a permission
-prompt would name when a helper makes the call. ADR-10 sandboxes helpers, so a helper that lists any folder the user
-picks also needs an answer there.
+Probed on 2026-12-24, in `spec/reports/20261224-folder-helper-process-probes.md`. A killed helper goes away on a dead NFS
+mount. On a dead SMB mount it stays until the server answers, but the app can leave it behind. A permission prompt would
+name uniterm. The estimate is five milestones. ADR-10 sandboxes helpers, so a helper that lists any folder the user picks
+needs an answer there. Drag checks and the end of a folder watch could move to the helper too.
 
 ## Open plain text and source files in an applet
 

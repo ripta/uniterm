@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import ScriptWire
+import SourceAccess
 
 /// Whether this process is the command that ships inside a uniterm bundle.
 ///
@@ -13,28 +14,38 @@ enum ScriptCommandLocation {
     "This uniterm command is not the one inside the uniterm app. Reinstall the command from "
     + "uniterm's menu, \(CommandLineToolTitle.install)."
 
-  /// The path of the running executable with every link followed, or nil when the system will not
-  /// say.
-  static func currentExecutablePath() -> String? {
+  static let pathNotUTF8Message =
+    "uniterm's own path is not valid UTF-8, so it cannot check that this command is the one inside "
+    + "the app. Rename the folder with the name that is not, then reinstall the command from "
+    + "uniterm's menu, \(CommandLineToolTitle.install)."
+
+  /// The bytes of the running executable's path with every link followed, or nil when the system
+  /// will not say.
+  static func currentExecutableBytes() -> [UInt8]? {
     var size: UInt32 = 0
 
     _ = _NSGetExecutablePath(nil, &size)
 
     var buffer = [CChar](repeating: 0, count: Int(size))
 
-    guard _NSGetExecutablePath(&buffer, &size) == 0 else { return nil }
-
-    let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-
-    return realpath(String(decoding: bytes, as: UTF8.self))
-  }
-
-  static func realpath(_ path: String) -> String? {
-    guard let resolved = Darwin.realpath(path, nil) else { return nil }
+    guard _NSGetExecutablePath(&buffer, &size) == 0,
+      let resolved = Darwin.realpath(buffer, nil)
+    else { return nil }
 
     defer { free(resolved) }
 
-    return String(cString: resolved)
+    return UnsafeRawBufferPointer(start: resolved, count: strlen(resolved)).map { $0 }
+  }
+
+  static func currentExecutable() -> RealPath {
+    guard let bytes = currentExecutableBytes() else { return .failed(errno) }
+
+    return String(validating: bytes, as: UTF8.self).map(RealPath.path) ?? .notUTF8
+  }
+
+  /// Nil when `executable` is the bundle's own command. Otherwise the message to show.
+  static func refusal(for executable: RealPath) -> String? {
+    executable == .notUTF8 ? pathNotUTF8Message : refusal(forResolved: executable.value)
   }
 
   /// Nil when `path`, already resolved, is the bundle's own command. Otherwise the message to show.

@@ -95,7 +95,7 @@ final class ControllerRunTests: XCTestCase {
   /// `folder`, and collects what it wrote.
   private func run(
     _ executable: URL, _ arguments: [String], environment: [String: String] = [:],
-    in folder: URL? = nil
+    rawEnvironment: [[UInt8]] = [], in folder: URL? = nil
   ) async throws -> HelperRun {
     // The test runner sets dyld variables of its own. Leaving them out keeps each run to the
     // variables its test names. A test that wants one passes it in `environment`.
@@ -106,7 +106,8 @@ final class ControllerRunTests: XCTestCase {
     return try await ScriptFixtures.finish(
       try HelperHandle.spawn(
         executable: executable, arguments: arguments,
-        environment: inherited.merging(environment) { _, new in new }, directory: folder,
+        environment: inherited.merging(environment) { _, new in new },
+        rawEnvironment: rawEnvironment, directory: folder,
         deadlines: [HelperDeadline(after: .seconds(60), signal: SIGKILL)]))
   }
 
@@ -615,6 +616,19 @@ final class ControllerRunTests: XCTestCase {
     XCTAssertTrue(snapshot.path.hasPrefix(runs.path), snapshot.path)
 
     expect(await waitUntil { self.runFolders.isEmpty }, "the snapshot outlived its process")
+  }
+
+  /// Catches a command that hands the native entry a repaired environment, which can name another
+  /// file than the one the caller's variable names.
+  func testANativeEntryGetsAValueThatIsNotUTF8AsItsBytes() async throws {
+    let package = try nativePackage(try Data(contentsOf: nativeFixture))
+    let result = try await run(
+      try HardenedHelper.url(),
+      ["controller", "run", "--socket", host.instanceAddress, package.path],
+      rawEnvironment: [Array("UNITERM_TEST_RAW=a".utf8) + [0xFF]], in: work)
+
+    XCTAssertEqual(result.status, 0, result.standardError)
+    XCTAssertTrue(result.standardOutput.contains("raw: 61 ff\n"), result.standardOutput)
   }
 
   /// Catches the one-session rule turning away a native entry's later connections. Once the command

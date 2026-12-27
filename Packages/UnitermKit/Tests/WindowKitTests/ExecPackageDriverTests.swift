@@ -741,6 +741,22 @@ final class ExecPackageDriverTests: XCTestCase {
     permissions.decide(try XCTUnwrap(permissions.rows.first?.id), .deny)
   }
 
+  /// Catches a start folder whose real path is not valid UTF-8 being reported as not there.
+  func testAStartFolderWhoseRealPathIsNotUTF8IsRefusedForThatReason() throws {
+    let fixture = try makeFixture()
+    let package = try fixture.makePackage(
+      extra: [#""role": "driver""#, #""read-start-folder": true"#])
+    let runs = fixture.scratch.appendingPathComponent("unnamed-runs", isDirectory: true)
+
+    let outcome = MainWindowController.verifyPackage(
+      at: package.path, keys: [], directory: "/synthetic/folder", runsRoot: runs,
+      reading: { _ in Array("/synthetic/a".utf8) + [0xFF] })
+
+    guard case .failure(let failure) = outcome else { return XCTFail("the package was admitted") }
+
+    XCTAssertTrue(failure.text.contains("not valid UTF-8"), failure.text)
+  }
+
   /// Catches a driver that starts in a folder other than the one the review showed. The driver's
   /// own working directory is the resolved path of the declaration's directory.
   func testTheDriverStartsInTheFolderTheReviewShowed() async throws {

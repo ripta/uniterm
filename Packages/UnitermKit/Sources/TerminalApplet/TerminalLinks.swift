@@ -9,6 +9,9 @@ enum TerminalLinkRefusal: Equatable {
   /// printed, since the output may come from another host or from before a `cd`.
   case relative
 
+  /// The link, or the path it encodes, is not valid UTF-8, so no text stands for it.
+  case notUTF8
+
   /// A `file:` link that names a host other than this one.
   case otherHost
 
@@ -38,6 +41,9 @@ enum TerminalLinkRefusal: Equatable {
     case .relative:
       return
         "Not opened: a relative path may not name the file that printed it. Use an absolute path."
+
+    case .notUTF8:
+      return "Not opened: that link is not valid UTF-8."
 
     case .otherHost:
       return "Not opened: that link names another host."
@@ -141,6 +147,12 @@ enum TerminalLinkTarget: Equatable {
       components.fragment == nil, components.user == nil, components.password == nil,
       components.port == nil
     else { return .refused(.notPlain) }
+
+    // Escapes that decode to bytes that are not text leave `host` nil and `path` empty, so both are
+    // judged as they are written.
+    guard (components.percentEncodedHost ?? "").removingPercentEncoding != nil,
+      components.percentEncodedPath.removingPercentEncoding != nil
+    else { return .refused(.notUTF8) }
 
     let host = components.host ?? ""
 

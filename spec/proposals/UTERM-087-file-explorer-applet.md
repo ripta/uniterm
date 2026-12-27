@@ -38,13 +38,13 @@
   after the close, or never. That includes a listing behind a macOS permission prompt. uniterm cannot end the call, so
   it is neither bounded nor visible. Its answer is dropped. At most 8 calls of each kind can be parked at a time. The
   terminal's check of a directory behaves the same way for a call in the kernel. An explorer request still waiting for a
-  slot is withdrawn at the close and never starts, as is a folder check that Go to Home Folder replaces. Amended
+  slot is withdrawn at the close and never starts, as is a folder check that a later move replaces. Amended
   2026-12-24; see Decision Log.
 - ADR-05 P4, no carve-out: the end of a folder's watch runs after its pane has closed, and nothing waits for it or shows
   it. At most 8 ends run at once. Should 8 hang, later ends wait, and their streams stay open with their events ignored.
   No end was seen to hang: the probes ended streams on a dead NFS mount at once. No other kind of mount that stops
-  answering was probed. ADR-07 is met, since nothing waits on an end. The accepted entry above does not cover this. A run
-  best guess, waiting for the user's ruling. Amended 2026-12-24; see Decision Log.
+  answering was probed. ADR-07 is met, since nothing waits on an end. The accepted entry above does not cover this.
+  Accepted by the user for now, 2026-12-24. Amended 2026-12-24; see Decision Log.
 - ADR-07, no carve-out: eight explorer listings parked at once make every later explorer listing wait, in every explorer
   pane, until one returns. The explorer's folder checks have the same bound, so eight parked ones, as from the tabs of a
   restored pane on a mount that does not answer, make every later explorer folder check wait. No other applet is
@@ -63,15 +63,14 @@
   failure under one explorer is not held to its pane, as ADR-07 asks. What bounds the exposure is that only a drag the
   user makes brings these calls, on at most 500 rows whose files have each answered. None of that bounds how long the
   app is held. A receiver inside uniterm reads the files when the drag reaches it, which may be long after the check. No
-  mount that stopped answering was tried. A run best guess, waiting for the user's ruling. Amended 2026-12-24; see
-  Decision Log.
+  mount that stopped answering was tried. Accepted by the user, 2026-12-24. Amended 2026-12-24; see Decision Log.
 - ADR-05 P4 and ADR-07, no carve-out: a drag check stuck on a mount that does not answer holds its thread until the
   mount does, after its tab or pane has closed, with nothing that shows it. At most 4 drag checks are out at once in the
   whole app, a stuck one counts until it returns, and a check of the same paths as one still out starts no second one.
   While all 4 are stuck, every drag from an explorer is refused until one returns. The cap is what keeps the rest of the
   app unaffected. The checks run on a queue of their own, but a queue draws on the threads the whole app shares, so the
-  queue alone would not. They take none of the places of listings or folder checks. A run best guess, waiting for the
-  user's ruling. Amended 2026-12-24; see Decision Log.
+  queue alone would not. They take none of the places of listings or folder checks. Accepted by the user for now,
+  2026-12-24. Amended 2026-12-24; see Decision Log.
 
 ## Summary
 
@@ -416,19 +415,26 @@ changes" unmet for writes.
 Decision: the user picks several rows, with Shift and Cmd clicks as in any macOS list.
 
 - A drag, Move to Trash, and an open act on every picked row.
+- A drag is all or nothing. When any row it would carry cannot go, nothing is dragged, and a popover beside the row the
+  user tried to drag says why. Names with invalid characters are shown in it, with a Deselect Them button.
+- A drag of more than 500 rows, one whose files do not answer in time, one made while four checks of dragged files are
+  stuck, and one from a folder whose real path is not known use the same popover, with no button. The status line and
+  VoiceOver still say it.
 - Opening several files goes through the host's batch open, which asks before a large batch. Opening several folders
   opens each in a tab of its own.
 - Rename is available with exactly one row picked.
 
-Rationale: with one row, clearing ten files takes ten steps.
+Rationale: with one row, clearing ten files takes ten steps. A drag that carried part of a pick would look like a
+whole one. A name shown repaired may be another file's, and AppKit's look at each dragged file holds the main thread
+for as long as there are files, or for as long as their mount does not answer. A stuck check holds a thread the whole
+app shares. See "ADR Deviations".
 
-**Decided by:** user, 2026-12-22
-**Pending override:** leave out of a drag and an open a row whose name is not valid UTF-8, and name it in the status
-line. Refuse a drag of more than 500 rows whole, with a line that gives the limit. Refuse a drag whose files do not
-answer within 0.5 seconds, and refuse drags while four checks of dragged files are stuck, each with a line that says so.
-A name shown repaired may be another file's, and AppKit's look at each dragged file holds the main thread for as long as
-there are files, or for as long as their mount does not answer. A stuck check holds a thread the whole app shares. See
-"ADR Deviations". This ships now. Recommended by the implementer of M8 (run best guess).
+Amended 2026-12-24; see Decision Log.
+
+**Decided by:** user, 2026-12-24
+**Pending override:** leave out of an open a row whose name is not valid UTF-8, open the rest, and name it in the status
+line. A name shown repaired may be another file's. This ships now. Recommended by the implementer of M8 (run best
+guess).
 
 ### Undo reverses a move, copy, rename, or Move to Trash
 
@@ -1133,9 +1139,9 @@ What shipped:
 - A row dragged onto a viewer pane opens its file there
 - A row dropped on a pane that takes no files does nothing
 - A row dragged to another app arrives as its file
-- Every picked row travels in one drag, up to 500 rows. A drag of more is refused whole, with a line that gives the
-  limit. A row whose name is not valid UTF-8 stays behind and is named, and a folder whose real path is not known lets
-  nothing travel and says so
+- Every picked row travels in one drag, or none does. A drag of more than 500 rows, one with a name that is not valid
+  UTF-8, and one from a folder whose real path is not known carry nothing. A popover beside the pressed row says why,
+  and for bad names offers to take them out of the pick
 - Starting a drag runs no file-system call of uniterm's own on the main thread. AppKit asks the disk about each dragged
   file there, so a drag starts only once the files have answered a look off that thread, and at most 4 such looks are
   out at once in the app. See "ADR Deviations"
@@ -1153,8 +1159,21 @@ Amended 2026-12-24; see Decision Log.
   entry of the same name.
 - A drag from a picked row carries every picked row, and one from another row carries that row alone and leaves the
   pick. Pressing a row and moving now drags it, where it swept a selection before.
-- A row whose name is not valid UTF-8 is neither opened nor entered. The status line names what a drag or an open left
-  out, until the pick or the folder changes.
+- A row whose name is not valid UTF-8 is neither opened nor entered. The status line names what an open left out,
+  until the pick or the folder changes. It says such a name has invalid characters.
+- A refused drag shows a popover titled "Nothing was dragged", and the status line carries the same words. Only the
+  status line is announced, so VoiceOver reads the message once.
+- Run best guesses on the popover. It lists at most 5 names, each cut at 80 bytes, and counts the rest. Deselect Them
+  takes out every refused name, the counted ones too, found by their bytes. The button is left out when no row would be
+  left. An open words a name that is not valid UTF-8 as one with invalid characters, as a drag does.
+- The keyboard stays with the listing while the popover shows, so the pane's commands keep working. Escape there closes
+  the popover. Return there presses Deselect Them when there is a button, and otherwise opens the pick as always. The
+  button takes its first click.
+- The names are judged before any look at the files, so a drag refused for them starts no check.
+- The popover closes on Escape, a click elsewhere, a new press or drag, a change of the pick, and when its tab or pane
+  goes or is hidden, as a zoom of another pane hides it. A close for a tab or pane leaves the keyboard alone. It also
+  closes once the listing no longer holds every row of the refused drag, or learns a real path the popover said was
+  unknown. It stays through other changes of the folder, and follows its row.
 - A click on one of several picked rows picks it alone at its release. AppKit did so about half a second later, and a
   listing redrawn meanwhile cancelled it.
 - Another app is offered a copy and a move, and uniterm a copy only. Delete is never offered. uniterm changes no file
@@ -1189,10 +1208,13 @@ Amended 2026-12-24; see Decision Log.
 - A drag inside uniterm offers a copy only, and the text fields tried take nothing from it. The Questions field refused
   the drop. The browser's address field and the data viewer's filter field passed it to their pane, which opened the
   file. The find bars were not tried.
-- A UI test drags rows to a data viewer and to a terminal in one window, and another is refused a drag of 501 rows and then drops 500 on a data
-  viewer, whose new tabs show that the drag started.
-  They drag by coordinate, since a drag from one element to another released away from the target's middle. Neither
-  tries Escape, or a drag to another app.
+- A UI test drags rows to a data viewer and to a terminal in one window, and another is refused a drag of 501 rows and
+  then drops 500 on a data viewer, whose new tabs show that the drag started. They drag by coordinate, since a drag from
+  one element to another released away from the target's middle. Neither tries Escape during a drag, or a drag to
+  another app.
+- Two more UI tests see the popover of a refused drag stay up after the release, one in each appearance, and keep a
+  screenshot of it. One closes it with Escape. The other closes its tab with Cmd-W while the popover shows. No UI test
+  reaches the popover with names and its button, since a local disk refuses such names. Package tests do.
 - The package tests cannot start a drag. They do drive a click through the table's tracking, with the window ordered
   front far off screen and the release posted from a timer.
 - The Dock's Trash was not tried. uniterm offers it no delete. Whether it takes a file from a source that offers a move
@@ -1654,7 +1676,27 @@ Amended 2026-12-24; see Decision Log.
   as the reason that the rest of the app is unaffected.
 - 2026-12-24: ADR candidate (cuts across the system): uniterm never repairs a name or path and then judges or acts on
   the repaired text. It holds for the read scope, script input files, and the explorer's open and drag, and it replaces
-  repair that had shipped. Undecided. Found in UTERM-087 M8.
+  repair that had shipped. Written as ADR-19 on 2026-12-24, proposed, as part of a wider rule: uniterm acts on exactly
+  what was meant, or on nothing. Found in UTERM-087 M8.
+- 2026-12-24: The user accepted the ADR-07 and ADR-08 deviation for a drag, with the hang that is left when a mount dies
+  after the check.
+- 2026-12-24: The user approved new words in the accepted ADR-05 P4 entry on folder checks and listings. It said that a
+  waiting check is withdrawn when Go to Home Folder replaces it. Any later move replaces it.
+- 2026-12-24: The user decided that the ADR candidate on repaired names becomes an ADR, once the places outside the read
+  scope that still repair a name are fixed.
+- 2026-12-24: The user accepted for now the ADR-05 P4 entry on the end of a folder's watch, and the ADR-05 P4 and ADR-07
+  entry on a stuck drag check. A helper process that uniterm can end gets a proposal of its own.
+
+- 2026-12-24: Pending override answered by the user, on "Several rows can be picked". The text said "A drag, Move to
+  Trash, and an open act on every picked row." The override left a row whose name is not valid UTF-8 out of a drag,
+  named it in the status line, and dragged the rest. The user chose that a drag is all or nothing, with a popover that
+  says why, names with invalid characters shown in it with a Deselect Them button, and the same popover with no button
+  for more than 500 files, no answer in time, four checks stuck, and an unknown real path. The status line and
+  VoiceOver still say it. M8's checks and As built block now say so.
+- 2026-12-24 (run best guess): the popover has no button when no row would be left, and lists at most 5 names, counting
+  the others. An open words such a name as one with invalid characters too. M8's As built block records these.
+- 2026-12-24 (run best guess, override pending): the override's part on an open was not part of that answer, so it
+  stays under "Several rows can be picked". An open still leaves such a row out, opens the rest, and names it.
 
 ## References
 
@@ -1665,6 +1707,7 @@ Amended 2026-12-24; see Decision Log.
 - ADR-08: the main thread never waits on work whose duration uniterm does not bound
 - ADR-14: P8, one granted power never silently grants another
 - ADR-17: P1, the same action reads the same everywhere
+- ADR-19: uniterm acts on exactly what was meant, or on nothing
 - UTERM-050 "Motivation": the stalled-mount hazard a directory check carries
 - UTERM-062: the tab store and the closed-tab record the viewers share
 - UTERM-083 "The applet contract for saves under way": the contract this proposal widens

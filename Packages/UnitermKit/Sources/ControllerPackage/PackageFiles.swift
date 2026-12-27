@@ -107,9 +107,10 @@ enum PackageFiles {
   /// link or a file with a skipped name is held to the same rules as any other. Names compare as
   /// the volume holding each folder compares them, so `__PyCache__` is `__pycache__` on a volume
   /// that ignores case, and a different spelling of one Unicode name is the same name.
-  static func listTree(_ root: Int32, what: String, skipping: Set<String> = []) throws -> (
-    files: Set<String>, folders: Set<String>
-  ) {
+  static func listTree(
+    _ root: Int32, what: String, skipping: Set<String> = [],
+    entryBytes: ([UInt8]) -> [UInt8] = { $0 }
+  ) throws -> (files: Set<String>, folders: Set<String>) {
     var files = Set<String>()
     var folders = Set<String>()
     var count = 0
@@ -135,8 +136,17 @@ enum PackageFiles {
       let skipKeys = Set(skipping.map(comparison.key))
 
       while let entry = readdir(stream) {
-        let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
-          String(decoding: raw.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
+        let bytes = withUnsafeBytes(of: entry.pointee.d_name) {
+          Array($0.prefix(Int(entry.pointee.d_namlen)))
+        }
+        let raw = entryBytes(bytes)
+
+        guard let name = String(validating: raw, as: UTF8.self) else {
+          let shown = String(decoding: raw, as: UTF8.self)
+          let path = prefix.isEmpty ? shown : prefix + "/" + shown
+
+          throw ControllerPackageError.contents(
+            "\(what) holds \"\(path)\", whose name is not valid UTF-8. Rename or remove it.")
         }
 
         if name == "." || name == ".." { continue }

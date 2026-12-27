@@ -4,6 +4,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import ScriptWire
+import SourceAccess
 
 /// The command's controller modes: running a Janet or a native controller package, and signing
 /// one.
@@ -81,9 +82,21 @@ enum ControllerCommands {
   /// the SHA-256 of the descriptor this command sent, or the run does not start.
   private static func send(
     package: String, entry: ControllerBegin.Entry, capabilities: [String],
-    address: ScriptHelperMain.Address
+    address: ScriptHelperMain.Address, reading: RealPath.Reader = RealPath.system
   ) -> Result<Sent, Stopped> {
-    guard let resolved = realpath(package) else {
+    let resolved: String
+
+    switch RealPath.of(package, reading: reading) {
+    case .path(let found):
+      resolved = found
+
+    case .notUTF8:
+      let refusal = InputFile.notUTF8(package)
+
+      return .failure(
+        Stopped(status: ScriptHelperMain.fail(refusal.text, status: refusal.status)))
+
+    case .failed:
       return .failure(
         Stopped(
           status: ScriptHelperMain.fail(
@@ -125,11 +138,14 @@ enum ControllerCommands {
   /// `uniterm run` with a package: the Janet entry runs in this process's VM, once admitted.
   static func runJanet(
     package: String, allowed: [String], denied: UInt32, arguments: [String],
-    address: ScriptHelperMain.Address, environment: [String: String]
+    address: ScriptHelperMain.Address, environment: [String: String],
+    reading: RealPath.Reader = RealPath.system
   ) -> Int32 {
     let sent: Sent
 
-    switch send(package: package, entry: .janet, capabilities: allowed, address: address) {
+    switch send(
+      package: package, entry: .janet, capabilities: allowed, address: address, reading: reading)
+    {
     case .failure(let stopped): return stopped.status
     case .success(let made): sent = made
     }
@@ -254,14 +270,12 @@ enum ControllerCommands {
     sent.session.close()
 
     let entry = (snapshot as NSString).appendingPathComponent(descriptor.entryPath)
-    var child = environment.filter { loaderVariables(in: [$0.key: $0.value]).isEmpty }
-
-    child[ScriptHelperMain.addressVariable] = address.path
-
+    // The entry gets the environment as this process holds it, byte for byte. `environment` is
+    // the same variables as text, where a value that is not valid UTF-8 has been repaired.
     let argv = [entry] + Array(rest.dropFirst())
-    let envp = child.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+    let envp = childEntries(from: LoaderScrub.currentEntries(), address: address.path)
 
-    withCStringArray(argv) { argvPointers in
+    withCStringArray(argv.map { Array($0.utf8) }) { argvPointers in
       withCStringArray(envp) { envpPointers in
         _ = execve(entry, argvPointers, envpPointers)
       }
@@ -307,8 +321,22 @@ enum ControllerCommands {
   /// Signs a script file's exact bytes and writes the `.sig` beside the file the app will read. The
   /// app reads beside the resolved path, so a link is resolved first. A file that declares nothing
   /// or names no `:id` is refused, since the app would refuse its signature.
-  static func signFile(_ file: String, keyName: String, keys: any ControllerKeyStore) -> Int32 {
-    guard let resolved = realpath(file) else {
+  static func signFile(
+    _ file: String, keyName: String, keys: any ControllerKeyStore,
+    reading: RealPath.Reader = RealPath.system
+  ) -> Int32 {
+    let resolved: String
+
+    switch RealPath.of(file, reading: reading) {
+    case .path(let found):
+      resolved = found
+
+    case .notUTF8:
+      let refusal = InputFile.notUTF8(file)
+
+      return ScriptHelperMain.fail("cannot sign: \(refusal.text)", status: refusal.status)
+
+    case .failed:
       return ScriptHelperMain.fail(
         "cannot sign \(file): it does not exist", status: ScriptHelperMain.Exit.noInput)
     }
@@ -377,20 +405,43 @@ enum ControllerCommands {
     }
   }
 
-  private static func realpath(_ path: String) -> String? {
-    guard let resolved = Darwin.realpath(path, nil) else { return nil }
+  /// The environment a native entry starts with: the command's own entries without any loader
+  /// variable, and the address the command reached uniterm at.
+  static func childEntries(from entries: [[UInt8]], address: String) -> [[UInt8]] {
+    var child: [[UInt8]: [UInt8]] = [:]
 
-    defer { free(resolved) }
+    for entry in entries {
+      guard let equals = entry.firstIndex(of: UInt8(ascii: "=")) else { continue }
 
-    return String(cString: resolved)
+      let key = Array(entry[..<equals])
+
+      if key.starts(with: Array("DYLD_".utf8)) || child[key] != nil { continue }
+
+      child[key] = entry
+    }
+
+    let name = ScriptHelperMain.addressVariable
+
+    child[Array(name.utf8)] = Array("\(name)=\(address)".utf8)
+
+    return child.sorted { $0.key.lexicographicallyPrecedes($1.key) }.map(\.value)
   }
 
   static func withCStringArray(
-    _ strings: [String], _ body: (UnsafePointer<UnsafeMutablePointer<CChar>?>) -> Void
+    _ strings: [[UInt8]], _ body: (UnsafePointer<UnsafeMutablePointer<CChar>?>) -> Void
   ) {
-    let copies: [UnsafeMutablePointer<CChar>?] = strings.map { strdup($0) } + [nil]
+    let copies: [UnsafeMutablePointer<CChar>?] =
+      strings.map { bytes in
+        let copy = UnsafeMutablePointer<CChar>.allocate(capacity: bytes.count + 1)
 
-    defer { for copy in copies { free(copy) } }
+        for (index, byte) in bytes.enumerated() { copy[index] = CChar(bitPattern: byte) }
+
+        copy[bytes.count] = 0
+
+        return copy
+      } + [nil]
+
+    defer { for copy in copies { copy?.deallocate() } }
 
     copies.withUnsafeBufferPointer { body($0.baseAddress!) }
   }

@@ -6,7 +6,8 @@ import OSLog
 /// main actor.
 enum SurfaceNotice: Sendable {
   case title(String)
-  case workingDirectory(String)
+  /// Nil when the report names a folder whose path is not valid UTF-8.
+  case workingDirectory(String?)
   case processStarted(pid: Int64)
   case notification(title: String, body: String)
   case notificationDrops(count: UInt64)
@@ -17,9 +18,27 @@ enum SurfaceNotice: Sendable {
   case cellSize(width: UInt32, height: UInt32)
   case configChanged
   case linkHovered(String)
-  case linkOpenRequested(String)
+  /// Nil when the link is not valid UTF-8.
+  case linkOpenRequested(String?)
   case remoteHost(String)
   case exited
+}
+
+extension SurfaceNotice {
+  /// The folder the shell or a program in it reported. A path that is not valid UTF-8 names no
+  /// folder here, since a repaired one can name another.
+  static func reportedDirectory(_ pointer: UnsafePointer<CChar>) -> SurfaceNotice {
+    .workingDirectory(String(validatingCString: pointer))
+  }
+
+  /// The link a click asked to open. Its bytes carry an explicit length.
+  static func openLink(_ pointer: UnsafePointer<CChar>?, count: Int) -> SurfaceNotice {
+    guard let pointer, count > 0 else { return .linkOpenRequested("") }
+
+    let bytes = UnsafeRawBufferPointer(start: UnsafeRawPointer(pointer), count: count)
+
+    return .linkOpenRequested(String(validating: bytes, as: UTF8.self))
+  }
 }
 
 enum MouseShape: Sendable {
@@ -95,7 +114,7 @@ enum GhosttyCallbacks {
     case GHOSTTY_ACTION_PWD:
       guard let pwd = action.action.pwd.pwd else { return true }
 
-      notice = .workingDirectory(String(cString: pwd))
+      notice = .reportedDirectory(pwd)
 
     case GHOSTTY_ACTION_CHILD_STARTED:
       let pid = action.action.child_started.pid
@@ -119,7 +138,7 @@ enum GhosttyCallbacks {
       let raw = action.action.open_url
       Self.linkLog.debug(
         "open kind=\(raw.kind.rawValue, privacy: .public) length=\(raw.len, privacy: .public)")
-      notice = .linkOpenRequested(Self.string(raw.url, count: Int(raw.len)))
+      notice = .openLink(raw.url, count: Int(raw.len))
 
     case GHOSTTY_ACTION_DESKTOP_NOTIFICATION:
       let raw = action.action.desktop_notification

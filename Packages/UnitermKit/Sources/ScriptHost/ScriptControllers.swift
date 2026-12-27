@@ -318,16 +318,48 @@ extension ScriptHost {
       return .admitted(artifact, entryHash: nil, entryPath: nil, trust: trust)
     }
 
-    guard let entry = CodeIdentity.ofFile(at: snapshot.entryURL),
-      let path = realpath(snapshot.entryURL.path)
-    else {
+    let unsigned = "The native entry has no valid code signature, so uniterm cannot tell it runs."
+
+    guard let entry = CodeIdentity.ofFile(at: snapshot.entryURL) else {
       snapshot.remove()
 
-      return .refused(
-        "The native entry has no valid code signature, so uniterm cannot tell it runs.")
+      return .refused(unsigned)
     }
 
-    return .admitted(artifact, entryHash: entry.codeDirectoryHash, entryPath: path, trust: trust)
+    switch nativeEntryPath(snapshot.entryURL.path) {
+    case .failure(let refusal):
+      snapshot.remove()
+
+      return .refused(refusal.text)
+
+    case .success(let path):
+      return .admitted(artifact, entryHash: entry.codeDirectoryHash, entryPath: path, trust: trust)
+    }
+  }
+
+  struct NativeEntryRefusal: Error, Equatable {
+    let text: String
+  }
+
+  /// The real path a native entry must run from, which its running process is matched against.
+  nonisolated static func nativeEntryPath(
+    _ path: String, reading: RealPath.Reader = RealPath.system
+  ) -> Result<String, NativeEntryRefusal> {
+    switch RealPath.of(path, reading: reading) {
+    case .path(let resolved):
+      return .success(resolved)
+
+    case .notUTF8:
+      return .failure(
+        NativeEntryRefusal(
+          text: "The native entry's path is not valid UTF-8, so uniterm cannot tell it runs."))
+
+    case .failed(let code):
+      return .failure(
+        NativeEntryRefusal(
+          text: "uniterm cannot find the native entry, so cannot tell it runs: "
+            + String(cString: strerror(code))))
+    }
   }
 
   private func finishController(
@@ -649,7 +681,7 @@ extension ScriptHost {
       launch.generation == nil || launch.generation == token.pidVersion,
       let running = CodeIdentity.ofProcess(token: token, dynamicOnly: true),
       running.codeDirectoryHash == launch.entryHash,
-      let path = running.path.flatMap(realpath), path == launch.entryPath,
+      let path = running.path.flatMap({ RealPath.of($0).value }), path == launch.entryPath,
       connection.peerGenerationHolds
     else { return }
 
@@ -723,12 +755,4 @@ extension ScriptHost {
     pendingPackages = [:]
     controllerReviews = []
   }
-}
-
-private func realpath(_ path: String) -> String? {
-  guard let resolved = Darwin.realpath(path, nil) else { return nil }
-
-  defer { free(resolved) }
-
-  return String(cString: resolved)
 }

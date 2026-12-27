@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import AtomicFile
 import CanvasModel
 import StatusKit
 import UniformTypeIdentifiers
@@ -51,8 +52,13 @@ extension CanvasApplet {
     else { return }
 
     let name = "\u{201C}\(choice.url.lastPathComponent)\u{201D}"
+    let expected = await FileReplacement.seen(at: choice.url)
+
+    guard !isClosed else { return }
+
     let written = await CanvasSVGBuilds.writeFile(
-      scene, appearance: appearance, to: choice.url, measure: exporting.measure, onBuild: onBuild)
+      scene, appearance: appearance, to: choice.url, over: expected, measure: exporting.measure,
+      onBuild: onBuild)
 
     switch written {
     case .success:
@@ -60,6 +66,9 @@ extension CanvasApplet {
 
     case .failure(.cancelled):
       return
+
+    case .failure(.targetChanged(let found)):
+      tellExport(.error, "\(name) was not exported. \(found) Export again.")
 
     case .failure(let error):
       tellExport(
@@ -72,7 +81,7 @@ extension CanvasApplet {
   /// Why a write failed, as a sentence.
   private static func reason(_ error: CanvasSVGError) -> String {
     switch error {
-    case .writeFailed(let text): return text
+    case .writeFailed(let text), .targetChanged(let text): return text
     case .tooLarge, .cancelled: return error.message + "."
     }
   }

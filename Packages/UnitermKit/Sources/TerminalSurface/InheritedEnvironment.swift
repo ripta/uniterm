@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// The variables uniterm keeps out of every terminal's child, and out of libghostty's own copy of
 /// the environment.
@@ -12,6 +13,8 @@ import Foundation
 /// overwrites `TERM`, `COLORTERM`, `TERM_PROGRAM`, and `TERM_PROGRAM_VERSION` for every child, so
 /// those need no entry.
 public enum InheritedEnvironment {
+  private static let logger = Logger(subsystem: "dev.uniterm.app", category: "terminal")
+
   /// Variables that describe the process that started uniterm, not the user's session.
   ///
   /// - `MAKEFLAGS` and friends: a `make run` leaves them behind. A shell that runs `make` then
@@ -49,13 +52,25 @@ public enum InheritedEnvironment {
   /// parent's folder, which would put the parent's `uniterm` ahead of its own. Pass the base before
   /// `filter`, which removes `GHOSTTY_BIN_DIR`. Nil when the base has no `PATH`, or nothing is
   /// left of it.
+  ///
+  /// An entry that is not valid UTF-8 is left out too, since its repair can name another folder,
+  /// which every shell would then search.
   static func path(of base: BaseEnvironment) -> String? {
-    guard let path = base["PATH"] else { return nil }
+    guard let path = base.variables[Array("PATH".utf8)] else { return nil }
 
-    guard let inherited = base["GHOSTTY_BIN_DIR"], !inherited.isEmpty else { return path }
+    let inherited = base.variables[Array("GHOSTTY_BIN_DIR".utf8)] ?? []
+    var entries: [String] = []
 
-    let entries = path.split(separator: ":", omittingEmptySubsequences: false)
-      .filter { $0 != inherited }
+    for entry in path.split(separator: UInt8(ascii: ":"), omittingEmptySubsequences: false) {
+      if !inherited.isEmpty, entry.elementsEqual(inherited) { continue }
+
+      guard let text = String(validating: entry, as: UTF8.self) else {
+        logger.warning("left a PATH entry out, since it is not valid UTF-8")
+        continue
+      }
+
+      entries.append(text)
+    }
 
     return entries.isEmpty ? nil : entries.joined(separator: ":")
   }
@@ -65,8 +80,24 @@ public enum InheritedEnvironment {
     base.filter { !isScrubbed($0) }
   }
 
-  /// The `UNITERM_` variables of `base`, which the app reads as its debug knobs.
+  /// The `UNITERM_` variables of `base`, which the app reads as its debug knobs. One whose value is
+  /// not valid UTF-8 is left out, since several name a file or a folder.
   public static func debugVariables(in base: BaseEnvironment) -> [String: String] {
-    base.strings.filter { $0.key.hasPrefix("UNITERM_") }
+    var variables: [String: String] = [:]
+
+    for (name, value) in base.variables {
+      guard let name = String(validating: name, as: UTF8.self), name.hasPrefix("UNITERM_") else {
+        continue
+      }
+
+      guard let text = String(validating: value, as: UTF8.self) else {
+        logger.warning("ignored \(name, privacy: .public), since it is not valid UTF-8")
+        continue
+      }
+
+      variables[name] = text
+    }
+
+    return variables
   }
 }

@@ -44,6 +44,7 @@ enum CanvasSVGBuilds {
   /// the temporary file goes, so the target is left as it was.
   static func writeFile(
     _ scene: CanvasScene, appearance: ThemeFlavor, to url: URL,
+    over expected: FileReplacement.Expected,
     measure: @escaping @Sendable () -> any CanvasTextMeasuring, onBuild: (@Sendable () -> Void)?
   ) async -> Result<Void, CanvasSVGError> {
     let stop = CanvasExportStop()
@@ -55,7 +56,8 @@ enum CanvasSVGBuilds {
 
           continuation.resume(
             returning: writeSynchronously(
-              scene, appearance: appearance, to: url, measure: measure(), stop: stop))
+              scene, appearance: appearance, to: url, over: expected, measure: measure(),
+              stop: stop))
         }
       }
     } onCancel: {
@@ -65,11 +67,12 @@ enum CanvasSVGBuilds {
 
   private static func writeSynchronously(
     _ scene: CanvasScene, appearance: ThemeFlavor, to url: URL,
+    over expected: FileReplacement.Expected,
     measure: any CanvasTextMeasuring, stop: CanvasExportStop
   ) -> Result<Void, CanvasSVGError> {
     var failure: CanvasSVGError?
 
-    let written = FileReplacement.writeSynchronously(to: url) { handle in
+    let written = FileReplacement.writeSynchronously(to: url, over: expected) { handle in
       var output: any CanvasSVGOutput = CanvasSVGFileStream(handle: handle, stop: stop)
 
       do throws(CanvasSVGError) {
@@ -82,6 +85,9 @@ enum CanvasSVGBuilds {
 
     switch written {
     case .success: return .success(())
+    case .failure(let error as FileReplacement.TargetChanged):
+      return .failure(.targetChanged(error.localizedDescription))
+
     case .failure(let error): return .failure(failure ?? .writeFailed(error.localizedDescription))
     }
   }
