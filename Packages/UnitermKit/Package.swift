@@ -455,6 +455,7 @@ let package = Package(
     .testTarget(
       name: "AppletCatalogTests",
       dependencies: [
+        "SourceTestSupport",
         "DirectoryTestSupport", "LookupHelper", "LookupPool", "LookupTestSupport", "LookupWire",
         "AppletCatalog", "FileRouting", "AppletKit", "WindowKit", "BrowserApplet", "BrowserModel",
         "Preferences", "BrowserTestSupport", "TerminalApplet", "ReplApplet", "DataViewerApplet",
@@ -481,6 +482,11 @@ let package = Package(
     .target(
       name: "AppletTestSupport", dependencies: ["AppletKit", "SourceAccess", "StatusKit"],
       path: "Tests/AppletTestSupport"),
+    // What tests share to find a viewer's file on this Mac's disk, without a lookup helper.
+    .target(
+      name: "SourceTestSupport",
+      dependencies: ["LookupPool", "LookupServing", "LookupWire", "SourceAccess"],
+      path: "Tests/SourceTestSupport"),
     // Hosted slide, notes, and chart applets with real command and event schemas. The exec wire
     // and shared dispatch are tested against them, and a debug app can register them.
     .target(
@@ -572,12 +578,14 @@ let package = Package(
     .testTarget(
       name: "DataViewerAppletTests",
       dependencies: [
+        "SourceTestSupport",
         "DirectoryTestSupport",
         "DataViewerApplet", "TableData", "AppletKit", "StatusKit", "Theme", "TableTestSupport",
         "AppletTestSupport", "SourceAccess", "LookupWire",
       ]),
     .testTarget(name: "AtomicFileTests", dependencies: ["AtomicFile"]),
-    .testTarget(name: "SourceAccessTests", dependencies: ["SourceAccess", "LookupWire"]),
+    .testTarget(
+      name: "SourceAccessTests", dependencies: ["SourceTestSupport", "SourceAccess", "LookupWire"]),
     .testTarget(
       name: "FileWatchingTests", dependencies: ["FileWatching", "FileWatchingTestSupport"]),
     .testTarget(name: "GeoDataTests", dependencies: ["GeoData", "ThemeCore"]),
@@ -585,6 +593,7 @@ let package = Package(
     .testTarget(
       name: "MapViewerAppletTests",
       dependencies: [
+        "SourceTestSupport",
         "DirectoryTestSupport",
         "MapViewerApplet", "AtomicFile", "FileWatching", "GeoData", "AppletKit", "PlaceSearch",
         "SourceAccess", "StatusKit",
@@ -615,12 +624,14 @@ let package = Package(
     .testTarget(
       name: "ImageViewerModelTests",
       dependencies: [
+        "SourceTestSupport",
         "ImageViewerModel", "ImageWire", "SourceAccess", "ImageTestSupport", "AppletKit",
         "LookupWire",
       ]),
     .testTarget(
       name: "ImageViewerAppletTests",
       dependencies: [
+        "SourceTestSupport",
         "DirectoryTestSupport",
         "ImageViewerApplet", "ImageViewerModel", "ImageWire", "ImageDecoding", "ImageDecoderHelper",
         "HelperHost", "AppletKit",
@@ -657,6 +668,7 @@ let package = Package(
     .testTarget(
       name: "TextViewerAppletTests",
       dependencies: [
+        "SourceTestSupport",
         "DirectoryTestSupport",
         "TextViewerApplet", "TextViewerModel", "DocumentWire", "DocumentDecoderHelper",
         "HelperHost", "SourceAccess", "FileWatching",
@@ -730,6 +742,7 @@ let package = Package(
     .testTarget(
       name: "WindowKitTests",
       dependencies: [
+        "SourceTestSupport",
         "RoutingTestSupport", "DirectoryTestSupport", "LookupHelper", "LookupPool",
         "LookupTestSupport", "LookupWire",
         "WindowKit", "Theme", "Preferences", "StatusKit", "AppletKit", "PaneModel", "LayoutKit",

@@ -4,6 +4,7 @@ import AppletTestSupport
 import DirectoryTestSupport
 import GeoData
 import MapKit
+import SourceTestSupport
 import StatusKit
 import Theme
 import XCTest
@@ -30,7 +31,8 @@ final class MapViewerAppletTests: XCTestCase {
 
   private func restore(_ description: MapViewerDescription) throws -> MapViewerApplet {
     try MapViewerApplet(
-      restoring: description.appletDescription(), directories: DirectoryResolver.testing())
+      restoring: description.appletDescription(), directories: DirectoryResolver.testing(),
+      sources: .testing())
   }
 
   // MARK: Styles
@@ -39,7 +41,8 @@ final class MapViewerAppletTests: XCTestCase {
   /// does not tell the pane. Each style maps to its MapKit configuration, the status bar names it,
   /// and a repeat of the same style does not rewrite the layout.
   func testEachStyleCommandSwitchesTheMapAndIsDescribed() throws {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -81,7 +84,8 @@ final class MapViewerAppletTests: XCTestCase {
 
     let unknown = AppletDescription(
       type: "map-viewer", version: 1, payload: .object(["style": .string("terrain")]))
-    let applet = try MapViewerApplet(restoring: unknown, directories: DirectoryResolver.testing())
+    let applet = try MapViewerApplet(
+      restoring: unknown, directories: DirectoryResolver.testing(), sources: .testing())
 
     XCTAssertEqual(configurationName(applet), "standard")
   }
@@ -91,7 +95,8 @@ final class MapViewerAppletTests: XCTestCase {
   /// Catches a map that inherits its window's appearance, and a flavor that maps to the wrong
   /// look. Every flavor sets the map's own appearance, and a switch flips it with no relaunch.
   func testThePaletteSetsTheMapsAppearanceForEveryFlavor() {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     XCTAssertFalse(ThemeFlavor.allCases.isEmpty)
 
@@ -116,7 +121,8 @@ final class MapViewerAppletTests: XCTestCase {
   /// stored region that restores out of place. The delegate's settle is the only trigger, and a
   /// settle on the region already stored tells the pane nothing.
   func testASettledRegionIsDescribedOnceAndTellsThePane() throws {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -163,7 +169,8 @@ final class MapViewerAppletTests: XCTestCase {
   /// Catches a user move that never reaches the pane, and a settle reported twice. A move reports
   /// once, with the region the map shows, and a settle with no gesture before it reports nothing.
   func testAMoveByTheUserIsReportedOnce() throws {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -192,7 +199,8 @@ final class MapViewerAppletTests: XCTestCase {
   /// not saved. Zoom In halves the camera's distance and Zoom Out doubles it. The map's settle
   /// after each one is the user's move, so the layout records it.
   func testZoomCommandsStepTheCameraAndAreSaved() throws {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
     applet.content.animatesCommands = false
@@ -224,7 +232,8 @@ final class MapViewerAppletTests: XCTestCase {
   /// Catches a Face North that leaves the map turned, or one offered on a map that already faces
   /// north.
   func testFaceNorthTurnsTheMapBackAndIsOfferedOnlyWhenTurned() throws {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     applet.content.animatesCommands = false
     let north = try command("face-north")
 
@@ -252,7 +261,8 @@ final class MapViewerAppletTests: XCTestCase {
   func testSettlesWithNoGestureAreIgnored() throws {
     let stored = region(35, 139, 0.4)
     let restored = try restore(MapViewerDescription(region: stored))
-    let empty = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let empty = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     restored.host = host
     empty.host = host
@@ -279,7 +289,8 @@ final class MapViewerAppletTests: XCTestCase {
   /// such as Cmd-O, is a gesture the map does not act on. A resize after it must not save the
   /// layout, and neither must a region the pane sets itself, such as the fit after a file load.
   func testAGestureThatMovesNothingDoesNotClaimALaterProgrammaticSettle() throws {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -302,7 +313,8 @@ final class MapViewerAppletTests: XCTestCase {
   /// Catches a command key that counts as a map gesture. Cmd-O and Cmd-K reach the map while it
   /// has focus, and neither moves it. An arrow key does.
   func testACommandKeyIsNotAMapGesture() throws {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
       backing: .buffered, defer: false)
@@ -350,7 +362,8 @@ final class MapViewerAppletTests: XCTestCase {
   /// still describes.
   func testDescribeReadsMemoryOnlyAndRepeats() {
     let applet = MapViewerApplet(
-      startDirectory: "/uniterm-no-such-folder", directories: DirectoryResolver.testing())
+      startDirectory: "/uniterm-no-such-folder", directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     XCTAssertEqual(applet.describe(), applet.describe())
 
@@ -393,16 +406,21 @@ final class MapViewerAppletTests: XCTestCase {
     addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
 
     XCTAssertEqual(
-      MapViewerApplet(startDirectory: folder.path, directories: DirectoryResolver.testing())
-        .currentDirectory, folder.path)
+      MapViewerApplet(
+        startDirectory: folder.path, directories: DirectoryResolver.testing(), sources: .testing()
+      )
+      .currentDirectory, folder.path)
     XCTAssertEqual(
       MapViewerApplet(
-        startDirectory: folder.path + "/gone", directories: DirectoryResolver.testing()
+        startDirectory: folder.path + "/gone", directories: DirectoryResolver.testing(),
+        sources: .testing()
       ).currentDirectory, folder.path + "/gone"
     )
     XCTAssertNil(
-      MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
-        .currentDirectory)
+      MapViewerApplet(
+        startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing()
+      )
+      .currentDirectory)
 
     let reopened = try restore(MapViewerDescription(startDirectory: folder.path))
 
@@ -420,7 +438,8 @@ final class MapViewerAppletTests: XCTestCase {
   /// warning posted again on each of MapKit's failure reports. One warning goes to the status bar
   /// per outage, and a segment says so until the map loads. The next outage posts again.
   func testATileFailurePostsOnceAndShowsASegmentUntilTheMapLoads() {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -469,7 +488,8 @@ final class MapViewerAppletTests: XCTestCase {
 
   /// Catches an applet that claims to run something, which would make closing it ask first.
   func testTheMapIsNeverRunningSomethingAndClosesCleanly() {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     XCTAssertFalse(applet.isRunningSomething)
     XCTAssertEqual(applet.runningLabels, [])

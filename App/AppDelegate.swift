@@ -730,13 +730,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       MapViewerApplet.noteHeldWrite = MapWriteHoldTestHook.written(environment: debugEnvironment)
     #endif
 
+    let sources = HelperSourceResolver.resolver(over: lookupPool)
+
     let restorationList: [AppletRestoration] = [
       TerminalApplet.restoration(
         engine: engine, directories: directories, scrollbackStore: scrollbackStore),
-      DataViewerApplet.restoration(directories: directories, picker: picker),
-      MapViewerApplet.restoration(places: places, directories: directories, picker: picker),
-      ImageViewerApplet.restoration(directories: directories, picker: picker),
-      TextViewerApplet.restoration(directories: directories, picker: picker),
+      DataViewerApplet.restoration(directories: directories, sources: sources, picker: picker),
+      MapViewerApplet.restoration(
+        places: places, directories: directories, sources: sources, picker: picker),
+      ImageViewerApplet.restoration(directories: directories, sources: sources, picker: picker),
+      TextViewerApplet.restoration(directories: directories, sources: sources, picker: picker),
       BrowserApplet.restoration(dataStore: websiteData.store, services: browserServices),
       ReplApplet.restoration(engine: engine, services: replServices, directories: directories),
       QuestionsApplet.restoration(),
@@ -764,12 +767,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       case .dataViewer:
         return DataViewerApplet(
-          startDirectory: directory?.path, directories: directories, picker: picker)
+          startDirectory: directory?.path, directories: directories, sources: sources,
+          picker: picker)
 
       case .mapViewer(let region):
         return MapViewerApplet(
           startDirectory: directory?.path, region: region, places: places,
-          directories: directories, picker: picker)
+          directories: directories, sources: sources, picker: picker)
 
       case .browser:
         return BrowserApplet(dataStore: websiteData.store, services: browserServices)
@@ -780,11 +784,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       case .imageViewer:
         return ImageViewerApplet(
-          startDirectory: directory?.path, directories: directories, picker: picker)
+          startDirectory: directory?.path, directories: directories, sources: sources,
+          picker: picker)
 
       case .textViewer:
         return TextViewerApplet(
-          startDirectory: directory?.path, directories: directories, picker: picker)
+          startDirectory: directory?.path, directories: directories, sources: sources,
+          picker: picker)
 
       case .repl:
         return ReplApplet(engine: engine, services: replServices, directories: directories)
@@ -870,20 +876,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       },
       DataViewerDescription.typeID: { file, startDirectory in
         try DataViewerApplet.opening(
-          file, startDirectory: startDirectory, directories: directories, picker: picker)
+          file, startDirectory: startDirectory, directories: directories, sources: sources,
+          picker: picker)
       },
       MapViewerDescription.typeID: { file, startDirectory in
         MapViewerApplet.opening(
           file, startDirectory: startDirectory, places: places, directories: directories,
+          sources: sources,
           picker: picker)
       },
       ImageViewerDescription.typeID: { file, startDirectory in
         try ImageViewerApplet.opening(
-          file, startDirectory: startDirectory, directories: directories, picker: picker)
+          file, startDirectory: startDirectory, directories: directories, sources: sources,
+          picker: picker)
       },
       TextViewerDescription.typeID: { file, startDirectory in
         try TextViewerApplet.opening(
-          file, startDirectory: startDirectory, directories: directories, picker: picker)
+          file, startDirectory: startDirectory, directories: directories, sources: sources,
+          picker: picker)
       },
       FileExplorerApplet.typeDeclaration.typeID: { folder, _ in
         FileExplorerApplet(showing: folder.url.path, home: directories.home, lister: folderLister)

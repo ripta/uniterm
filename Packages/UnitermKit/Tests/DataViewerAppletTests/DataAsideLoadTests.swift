@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
+import SourceTestSupport
 import StatusKit
 import TableData
 import XCTest
@@ -160,7 +161,8 @@ final class DataAsideLoadTests: XCTestCase {
     let script = LoadScript()
     let budget = TableBudget(limit: 1 << 30, floor: floor, policy: policy)
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: budget, directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: budget, directories: DirectoryResolver.testing(),
+      sources: .testing())
     let host = RecordingHost()
 
     applet.host = host
@@ -561,7 +563,7 @@ final class DataAsideLoadTests: XCTestCase {
     let description = DataViewerDescription(startDirectory: scratch.url.path, path: old.path)
     let applet = try DataViewerApplet(
       restoring: description.appletDescription(), budget: makeBudget(),
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
 
     let host = RecordingHost()
 
@@ -632,7 +634,8 @@ final class DataAsideLoadTests: XCTestCase {
   func testASentFileCutOffNearItsEndKeepsTheOldTableAndTheFirstSentFile() async throws {
     let scratch = try Scratch(self)
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -704,7 +707,8 @@ final class DataAsideLoadTests: XCTestCase {
   func testAFailedSendBeforeAnyTableEndedSwapsBackToTheTableStillLoading() async throws {
     let scratch = try Scratch(self)
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     let host = RecordingHost()
     let script = LoadScript()
     let gate = script.holds("a.csv")

@@ -5,6 +5,7 @@ import DirectoryTestSupport
 import GeoData
 import LookupWire
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -33,7 +34,8 @@ final class MapTryAgainTests: XCTestCase {
       return nil
     }
     let applet = MapViewerApplet.opening(
-      source, startDirectory: scratch.url.path, directories: DirectoryResolver.testing())
+      source, startDirectory: scratch.url.path, directories: DirectoryResolver.testing(),
+      sources: .testing())
     let host = RecordingHost()
     applet.host = host
     applets.append(applet)
@@ -82,7 +84,8 @@ final class MapTryAgainTests: XCTestCase {
         if !again { throw SourceUncheckedError(file: file, reason: "The drive did not answer.") }
 
         return try CheckedFixture.open(file)
-      }, startDirectory: scratch.url.path, directories: DirectoryResolver.testing())
+      }, startDirectory: scratch.url.path, directories: DirectoryResolver.testing(),
+      sources: .testing())
     let host = RecordingHost()
     applet.host = host
     hosts.append(host)
@@ -193,7 +196,8 @@ final class MapTryAgainTests: XCTestCase {
     let second = try scratch.write(
       "second.geojson", GeoFixtures.collection([GeoFixtures.point("B", 2, 2)]))
     let budget = CheckedFileBudget()
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     applet.host = RecordingHost()
     applets.append(applet)
 

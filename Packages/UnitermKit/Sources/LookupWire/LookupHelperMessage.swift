@@ -27,7 +27,8 @@ public enum LookupHelperMessage: Equatable, Sendable {
   case changed(request: UInt64)
 
   case bookmark(request: UInt64, bookmark: Data)
-  case resolved(request: UInt64, path: LookupPath, isStale: Bool)
+  /// `isInTrash` is judged before the file is opened, since a Trash may not be opened at all.
+  case resolved(request: UInt64, path: LookupPath, isStale: Bool, isInTrash: Bool)
 
   /// The answer to `open` and `openHeld`. A regular file comes open beside this message, one
   /// descriptor for each. A folder comes with its facts and, for `openHeld` alone, open too.
@@ -132,10 +133,11 @@ public enum LookupHelperMessage: Equatable, Sendable {
         body.put(index)
       }
 
-    case .resolved(let request, let path, let isStale):
+    case .resolved(let request, let path, let isStale, let isInTrash):
       body.put(request)
       body.put(path: path)
       body.put(isStale ? UInt8(1) : UInt8(0))
+      body.put(isInTrash ? UInt8(1) : UInt8(0))
 
     case .failed(let request, let failure):
       body.put(request)
@@ -204,7 +206,8 @@ public enum LookupHelperMessage: Equatable, Sendable {
 
     case 9:
       message = .resolved(
-        request: try reader.u64(), path: try reader.path(), isStale: try reader.flag())
+        request: try reader.u64(), path: try reader.path(), isStale: try reader.flag(),
+        isInTrash: try reader.flag())
 
     case 10:
       let request = try reader.u64()

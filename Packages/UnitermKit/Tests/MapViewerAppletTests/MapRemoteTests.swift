@@ -6,6 +6,7 @@ import Foundation
 import GeoData
 import MapKit
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -97,7 +98,8 @@ final class MapRemoteTests: XCTestCase {
   private func pane(
     file: Bool = false
   ) -> (MapViewerApplet, RecordingHost, EventRecorder) {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     let recorder = EventRecorder()
 
@@ -184,7 +186,7 @@ final class MapRemoteTests: XCTestCase {
     XCTAssertEqual(applet.record.region, saved, "MapKit's report after the set was saved")
 
     let reopened = try MapViewerApplet(
-      restoring: applet.describe(), directories: DirectoryResolver.testing())
+      restoring: applet.describe(), directories: DirectoryResolver.testing(), sources: .testing())
 
     XCTAssertEqual(reopened.record.region, saved)
   }
@@ -250,7 +252,8 @@ final class MapRemoteTests: XCTestCase {
 
       XCTAssertNoThrow(try MapViewerDescription.decode(old), "count \(count)")
       XCTAssertNoThrow(
-        try MapViewerApplet(restoring: old, directories: DirectoryResolver.testing()))
+        try MapViewerApplet(
+          restoring: old, directories: DirectoryResolver.testing(), sources: .testing()))
     }
   }
 
@@ -272,7 +275,8 @@ final class MapRemoteTests: XCTestCase {
     let old = AppletDescription(
       type: described.type, version: described.version, payload: described.payload,
       undoState: AppletUndoState(JSONValue.object(fields)))
-    let reopened = try MapViewerApplet(restoring: old, directories: DirectoryResolver.testing())
+    let reopened = try MapViewerApplet(
+      restoring: old, directories: DirectoryResolver.testing(), sources: .testing())
 
     XCTAssertTrue(reopened.isDirty)
     XCTAssertEqual(reopened.document, applet.document)
@@ -636,7 +640,8 @@ final class MapRemoteTests: XCTestCase {
   /// Catches a refusal that tells a program to use open on an empty pane only. Open adds a tab
   /// beside the others, so the message says that and names send for replacing a tab's file.
   func testAProgramsTabOpenRefusalNamesOpenAndSend() {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let text = applet.programTabOpenRefusal
 
     XCTAssertTrue(text.contains("cannot add a blank tab"), text)

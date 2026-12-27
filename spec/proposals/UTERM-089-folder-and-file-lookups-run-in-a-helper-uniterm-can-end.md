@@ -996,7 +996,7 @@ Amended 2026-12-25; see Decision Log.
 
 ### M8: Viewers' watches, bookmarks, and folder listings
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 
 - A viewer's watch on a file on a dead drive holds no thread in uniterm, and its stop does not wait.
 - After a crash, a viewer's watch on its file returns at once. After uniterm ends a helper, it returns when the pane is
@@ -1004,6 +1004,40 @@ Amended 2026-12-25; see Decision Log.
 - Viewers' watches, bookmark lookups, and folder listings never take the places kept for a terminal's folder check.
 - A moved file is still found through its bookmark, and a map still tells a file in the Trash from one moved elsewhere.
 - The image viewer steps through a folder's images as before, and a dead drive delays no other folder's.
+
+**As built:**
+
+- M8 is built in four parts. The first moves a viewer's lookups of its stored path and bookmark, and its Trash check,
+  to the helper. Watches, the image viewer's folder listings, and the opens of the files themselves are still to move.
+- All four viewers find a file again through the helpers, and no viewer falls back to a lookup of its own. The message
+  version is 8.
+- The helper says whether what a bookmark found is in a Trash, and judges it before it opens the file. The read-only
+  profile needed no change. In a macOS 26.6.2 VM, under the shipped profile, the system called a file in the user's
+  Trash and one in a disk image's Trash contained in a Trash, and ordinary files not, with the same answers as without
+  the profile. That VM has System Integrity Protection off, so a Trash that macOS protects from the helper was not
+  tried. A file that the helper may not open is answered with the path the system gave.
+- A bookmark of a link names the link. The pool refuses an empty bookmark and one over 64 KiB, and the viewers treat
+  either as no bookmark.
+- A bookmark is asked of the drive of the volume it names, while something is mounted there. Otherwise the stored path
+  says which drive. That reading the volume from the bookmark asks no file system was not tried against a frozen share.
+- A viewer whose file could not be checked says why and offers Try Again, also for a restored tab. It keeps its stored
+  path and bookmark, and follows nothing.
+- A stored bookmark is kept unless it is known to name another file. When nothing says so and no new one can be made,
+  the stored one stays.
+- A lookup made by a viewer asks as a pane's, outside the places kept for a terminal's folder check. A map's renewal of
+  its bookmark waits in the background.
+- A map that finds its file in a Trash asks about the stored path's folder, to tell a move from a path that already led
+  there. When that folder could not be checked, the answer is "could not be checked".
+- A moved file is stored under the path the helper gave.
+- A lookup of a viewer is withdrawn when its load is replaced or its tab closes. A map also withdraws the lookups of
+  its change check and its bookmark renewal when another file takes the tab. The check itself goes on to that file.
+- A path that is there is shown at once. Its stored bookmark is looked at and renewed afterwards, so a bookmark that
+  names a dead drive holds no file back. A viewer waits for the bookmark before it shows a file only when the path is
+  missing, or when an image's path now holds a folder where it held a file, or the reverse.
+- A bookmark that the system cannot read leads nowhere. It is made again when the path is there, and a missing file is
+  reported as missing. A bookmark on a volume that is not mounted still could not be checked.
+- `make check` refuses a file URL built from a path without its kind in the viewers, WindowKit, and SourceAccess,
+  since the system then looks at the path to learn it.
 
 ### M9: Viewers' reads take turns for each drive
 
@@ -1380,6 +1414,23 @@ Amended 2026-12-25; see Decision Log.
   answered without being read.
 - 2026-12-26 (run best guess): a check that uniterm makes by itself never starts a program. The pane says "This folder
   answers again" and asks the user to choose Try Again.
+- 2026-12-26 (run best guess): a bookmark is asked of the drive of the volume it names, while that volume is mounted
+  where it was. A file on a share that was moved away from its stored path then does not tie up the helper of another
+  drive.
+- 2026-12-26 (run best guess): a file that the helper may not open still answers where its bookmark leads. A failed
+  answer would drop the stored bookmark of an unreadable file, and would call a file in a protected Trash missing.
+- 2026-12-26 (run best guess): a viewer's lookup asks as a pane's lookup, so it waits for an ended helper and takes no
+  place kept for a terminal. A renewal of a bookmark that nobody waits on runs in the background.
+- 2026-12-26 (run best guess): a reload of the text viewer is given the stored bookmark and does not follow it. It used
+  to be given none, which would have lost the stored bytes when the bookmark could not be checked. A Try Again after a
+  first load that could not be checked does follow it.
+- 2026-12-26 (run best guess): a Try Again that the user chooses skips the wait before a new helper. No check that a
+  viewer makes by itself does.
+- 2026-12-26 (run best guess): a viewer renews a stored bookmark after it shows the file, and waits for a new
+  bookmark only when it has none. Waiting would let the drive a bookmark names hold back a file on another drive. A new
+  bookmark is made on the path's own drive.
+- 2026-12-26 (run best guess): a bookmark that the system reports as corrupt answers `EILSEQ`, an answer about the
+  bookmark. Kept as "could not be checked", it would stay for good and offer a Try Again that cannot work.
 
 ## References
 

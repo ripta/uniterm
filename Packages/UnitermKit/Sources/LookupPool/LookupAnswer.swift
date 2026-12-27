@@ -29,8 +29,9 @@ public enum Lookup: Sendable {
   case watch(LookupPath, target: LookupWatchTarget)
   case makeBookmark(LookupPath)
 
-  /// The system finds the file wherever it now is, so only the caller can say which drive's helper
-  /// should ask. `hint` is where the file was, and nil asks the startup disk's helper.
+  /// The system finds the file wherever it now is, so the pool can only guess which drive's helper
+  /// should ask. It asks the drive of the volume the bookmark names, while that is mounted where it
+  /// was. Otherwise `hint`, where the file was, says which, and nil asks the startup disk's helper.
   case resolveBookmark(Data, hint: LookupPath?)
 
   /// Opens a regular file for reading, or says that the path is a folder.
@@ -93,7 +94,7 @@ public enum LookupValue: Sendable {
   case listed(at: LookupPath)
 
   case bookmark(Data)
-  case resolved(LookupPath, isStale: Bool)
+  case resolved(LookupPath, isStale: Bool, isInTrash: Bool)
   case opened(LookupOpened, at: LookupPath)
 
   /// A link stands on the path of a lookup that follows none. `at` is the link itself, and it is

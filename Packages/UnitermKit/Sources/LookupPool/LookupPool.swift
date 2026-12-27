@@ -139,6 +139,7 @@ public final class LookupWatchHandle: @unchecked Sendable {
 public final class LookupPool: @unchecked Sendable {
   private let starter: any LookupHelperStarting
   private let mounts: @Sendable () -> [MountedVolume]?
+  private let bookmarkVolume: @Sendable (Data) -> LookupPath?
   private let schedule: LookupSchedule
   private let limits: LookupPoolLimits
   private let delivery = DispatchQueue(label: "uniterm.lookup.pool.delivery")
@@ -157,9 +158,11 @@ public final class LookupPool: @unchecked Sendable {
     starter: any LookupHelperStarting = LookupHelperStarter(),
     mounts: @escaping @Sendable () -> [MountedVolume]? = { MountTable.read() },
     limits: LookupPoolLimits = LookupPoolLimits(),
-    schedule: @escaping LookupSchedule = LookupPool.systemSchedule
+    schedule: @escaping LookupSchedule = LookupPool.systemSchedule,
+    bookmarkVolume: @escaping @Sendable (Data) -> LookupPath? = LookupPool.systemBookmarkVolume
   ) {
     self.starter = starter
+    self.bookmarkVolume = bookmarkVolume
     self.mounts = mounts
     self.limits = limits
     self.schedule = schedule
@@ -238,8 +241,8 @@ public final class LookupPool: @unchecked Sendable {
   /// One answer, for a lookup that has one. A cancelled task withdraws it. A listing's entries and
   /// a watch's changes need `start`.
   public func answer(
-    _ lookup: Lookup, for asker: LookupAsker, links: LookupLinks = .follow,
-    skippingRestartWait: Bool = false
+    _ lookup: Lookup, for asker: LookupAsker, priority: LookupPriority = .normal,
+    links: LookupLinks = .follow, skippingRestartWait: Bool = false
   ) async -> LookupAnswer {
     let waiting = LookupWaiting()
 
@@ -248,7 +251,8 @@ public final class LookupPool: @unchecked Sendable {
         waiting.set(continuation)
 
         let ticket = start(
-          lookup, for: asker, links: links, skippingRestartWait: skippingRestartWait
+          lookup, for: asker, priority: priority, links: links,
+          skippingRestartWait: skippingRestartWait
         ) { event in
           if case .finished(let answer) = event { waiting.resume(answer) }
         }
@@ -345,9 +349,14 @@ public final class LookupPool: @unchecked Sendable {
   }
 
   private func followsLast(_ lookup: Lookup) -> Bool {
-    if case .info(_, let follows) = lookup { return follows }
+    switch lookup {
+    case .info(_, let follows): return follows
 
-    return true
+    // A bookmark of a link names the link.
+    case .makeBookmark: return false
+
+    default: return true
+    }
   }
 
   private func begin(_ request: Request) {
@@ -363,10 +372,23 @@ public final class LookupPool: @unchecked Sendable {
       }
     }
 
+    // The same holds for a bookmark, which comes from saved data.
+    if case .resolveBookmark(let data, _) = request.lookup {
+      if data.isEmpty || data.count > LookupProtocol.maxBookmarkBytes {
+        finish(request, .unchecked(.failed(data.isEmpty ? EINVAL : E2BIG)))
+        return
+      }
+    }
+
     let asked = path(of: request.lookup)
 
     if request.linkRule == .report, isUnfit(request.lookup, asked) {
       finish(request, .unchecked(.failed(EINVAL)))
+      return
+    }
+
+    if case .resolveBookmark(let data, _) = request.lookup, let volume = mountPoint(of: data) {
+      place(request, .answer, at: volume)
       return
     }
 
@@ -397,6 +419,24 @@ public final class LookupPool: @unchecked Sendable {
     } else {
       place(request, .answer, at: asked)
     }
+  }
+
+  /// The volume a bookmark names, when something is mounted there now. The drive of that volume is
+  /// asked, so a bookmark that leads to a dead drive does not tie up the helper of its old path.
+  private func mountPoint(of bookmark: Data) -> LookupPath? {
+    guard let volume = bookmarkVolume(bookmark), let volumes = mounts(),
+      volumes.contains(where: { $0.mountPoint == volume.bytes })
+    else { return nil }
+
+    return volume
+  }
+
+  /// The path of the volume a bookmark was made on, read from the bookmark itself, which asks no
+  /// file system.
+  public static let systemBookmarkVolume: @Sendable (Data) -> LookupPath? = { bookmark in
+    let stored = URL.resourceValues(forKeys: [.volumeURLKey], fromBookmarkData: bookmark)
+
+    return stored?.volume.flatMap { LookupPath($0.path) }
   }
 
   /// Whether a lookup that follows no link cannot be asked: a `..` is resolved against names that
@@ -1493,7 +1533,7 @@ public final class LookupPool: @unchecked Sendable {
       .folder(let request, _, _),
       .entries(let request, _),
       .listed(let request),
-      .watching(let request), .bookmark(let request, _), .resolved(let request, _, _),
+      .watching(let request), .bookmark(let request, _), .resolved(let request, _, _, _),
       .opened(let request, _), .linked(let request, _), .failed(let request, _),
       .withdrawn(let request):
       number = request
@@ -1637,8 +1677,8 @@ public final class LookupPool: @unchecked Sendable {
     case .bookmark(_, let data):
       finish(request, .yes(.bookmark(data)))
 
-    case .resolved(_, let path, let isStale):
-      finish(request, .yes(.resolved(path, isStale: isStale)))
+    case .resolved(_, let path, let isStale, let isInTrash):
+      finish(request, .yes(.resolved(path, isStale: isStale, isInTrash: isInTrash)))
 
     case .opened(_, let facts):
       if incoming.isUnchecked {

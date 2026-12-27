@@ -18,6 +18,7 @@ import ProcessTestSupport
 import ScriptHost
 import ScriptTestSupport
 import ScriptWire
+import SourceTestSupport
 import TextViewerApplet
 import XCTest
 
@@ -122,7 +123,8 @@ final class ExecPaneFixture {
 
       if case .textViewer = choice {
         return TextViewerApplet(
-          startDirectory: directory?.path, directories: DirectoryResolver.testing())
+          startDirectory: directory?.path, directories: DirectoryResolver.testing(),
+          sources: .testing())
       }
 
       if opensRealBrowser, case .browser = choice {
@@ -138,7 +140,8 @@ final class ExecPaneFixture {
       if nextIsNotes { return NotesFixture() }
 
       if nextIsMap {
-        return MapViewerApplet(startDirectory: directory?.path, directories: .testing())
+        return MapViewerApplet(
+          startDirectory: directory?.path, directories: .testing(), sources: .testing())
       }
 
       return nextIsFake ? FakeApplet() as any Applet : SlidesFixture()

@@ -262,7 +262,9 @@ extension TextTab {
   private func runFile(_ job: TextAside, _ file: URL, sentByProgram: Bool) async throws {
     let resolved: ResolvedSource
 
-    switch await SourceResolver.resolve(path: file.path, bookmark: nil) {
+    guard let sources = pane?.sources else { throw CancellationError() }
+
+    switch await sources.resolve(path: file.path, bookmark: nil) {
     case .failure(let error):
       try requireCurrent(job)
 

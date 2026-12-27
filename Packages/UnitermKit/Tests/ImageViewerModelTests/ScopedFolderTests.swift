@@ -1,5 +1,6 @@
 import ImageTestSupport
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import ImageViewerModel
@@ -82,15 +83,15 @@ final class ScopedFolderTests: XCTestCase {
 
   /// Catches a shown file whose folder is read for siblings outside the scope. A file in the scope
   /// loads with its folder scoped, and the load names the file's real path.
-  func testALoadedFileGetsAScopedFolder() throws {
+  func testALoadedFileGetsAScopedFolder() async throws {
     guard
       case .success(let opened) = ScopedOpen.open(
         path: folder.appendingPathComponent("a.png").path, in: scope)
     else { throw XCTSkip("the file did not open") }
 
-    let loaded = try SourceLoader.loadBlocking(
+    let loaded = try await SourceLoader.load(
       opened: opened, scope: scope, realPath: folder.appendingPathComponent("a.png").path,
-      sort: .name, types: SupportedImageTypes()
+      sort: .name, types: SupportedImageTypes(), sources: .testing()
     ).get()
 
     XCTAssertEqual(loaded.kind, .file)

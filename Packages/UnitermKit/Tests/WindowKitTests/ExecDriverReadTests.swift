@@ -12,6 +12,7 @@ import ScriptHost
 import ScriptTestSupport
 import ScriptWire
 import SourceAccess
+import SourceTestSupport
 import XCTest
 import os
 
@@ -1030,7 +1031,7 @@ final class ExecDriverReadTests: XCTestCase {
       ImageViewerApplet(
         startDirectory: start,
         settings: HelperSettings(location: HelperLocation(url: ImageFixtures.packageHelper())),
-        helperBudget: .shared, bitmapBudget: .shared, directories: .testing())
+        helperBudget: .shared, bitmapBudget: .shared, directories: .testing(), sources: .testing())
     }
   }
 
@@ -1198,7 +1199,8 @@ final class ExecDriverReadTests: XCTestCase {
         ImageViewerApplet(
           startDirectory: start,
           settings: HelperSettings(location: HelperLocation(url: ImageFixtures.packageHelper())),
-          helperBudget: .shared, bitmapBudget: .shared, scanPace: pace, directories: .testing())
+          helperBudget: .shared, bitmapBudget: .shared, scanPace: pace, directories: .testing(),
+          sources: .testing())
       })
 
     try await allow(anchor)

@@ -73,11 +73,17 @@ final class DataTab: ViewerTab {
     self.source = source
   }
 
+  /// Renews the bookmark of the tab's file once the file is shown.
+  let bookmarkRenewal = BookmarkRenewal()
+
+  /// True when the last load could not check the tab's path or bookmark.
+  var lookupUnanswered = false
+
   /// True when the file could not be looked at again, so the pane offers to try once more.
   var canTryAgain: Bool {
     guard shownRecord == nil, case .failed = primary.phase else { return false }
 
-    return source?.isUnanswered == true
+    return lookupUnanswered || source?.isUnanswered == true
   }
 
   var nested: NestedTable?

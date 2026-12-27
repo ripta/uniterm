@@ -12,6 +12,9 @@ public enum SourceAccessError: Error, Equatable, Sendable, LocalizedError {
   /// The file was moved from `path` to the Trash, which counts as removing it.
   case trashed(path: String)
 
+  /// Whether the file is there could not be found out, for the reason given.
+  case unchecked(path: String, reason: String)
+
   /// The system refused the read. A folder under Documents or Downloads needs the user's consent in
   /// System Settings, and the refusal surfaces as EACCES or EPERM.
   case permissionDenied(path: String)
@@ -25,6 +28,9 @@ public enum SourceAccessError: Error, Equatable, Sendable, LocalizedError {
 
     case .trashed(let path):
       return "\u{201C}\(Self.name(of: path))\u{201D} was moved to the Trash. It was at \(path)."
+
+    case .unchecked(let path, let reason):
+      return "\u{201C}\(Self.name(of: path))\u{201D} could not be checked. \(reason)"
 
     case .permissionDenied(let path):
       return

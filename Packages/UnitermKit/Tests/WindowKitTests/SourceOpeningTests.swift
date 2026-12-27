@@ -3,6 +3,7 @@ import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import DataViewerApplet
@@ -181,7 +182,8 @@ final class SourceOpeningTests: XCTestCase {
 
     let directories = DirectoryResolver.testing()
 
-    let data = DataViewerApplet(startDirectory: folder.path, directories: directories)
+    let data = DataViewerApplet(
+      startDirectory: folder.path, directories: directories, sources: .testing())
     try data.replaceSource(with: first, startDirectory: folder.path)
 
     let add = await SourceOpening.open(data, picker: scripted([second]))
@@ -195,7 +197,8 @@ final class SourceOpeningTests: XCTestCase {
     try Data("not an image".utf8).write(to: pictureOne)
     try Data("not an image".utf8).write(to: pictureTwo)
 
-    let image = ImageViewerApplet(startDirectory: folder.path, directories: directories)
+    let image = ImageViewerApplet(
+      startDirectory: folder.path, directories: directories, sources: .testing())
 
     await SourceOpening.open(image, picker: scripted([pictureOne]))?.value
     await SourceOpening.open(image, picker: scripted([pictureTwo]))?.value
@@ -209,14 +212,16 @@ final class SourceOpeningTests: XCTestCase {
     try Data("# one".utf8).write(to: noteOne)
     try Data("# two".utf8).write(to: noteTwo)
 
-    let text = TextViewerApplet(startDirectory: folder.path, directories: directories)
+    let text = TextViewerApplet(
+      startDirectory: folder.path, directories: directories, sources: .testing())
 
     await SourceOpening.open(text, picker: scripted([noteOne]))?.value
     await SourceOpening.open(text, picker: scripted([noteTwo]))?.value
 
     XCTAssertEqual(text.publishedTabs.all.count, 2)
 
-    let map = MapViewerApplet(startDirectory: folder.path, directories: directories)
+    let map = MapViewerApplet(
+      startDirectory: folder.path, directories: directories, sources: .testing())
 
     let geo = folder.appendingPathComponent("a.geojson")
     let geoTwo = folder.appendingPathComponent("b.geojson")

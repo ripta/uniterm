@@ -164,7 +164,10 @@ public final class LookupServer: @unchecked Sendable {
       return answer(request) { [self] _ in
         switch operations.resolveBookmark(bookmark) {
         case .success(let found):
-          return Reply(.resolved(request: request, path: found.path, isStale: found.isStale))
+          return Reply(
+            .resolved(
+              request: request, path: found.path, isStale: found.isStale,
+              isInTrash: found.isInTrash))
 
         case .failure(let failure):
           return Reply(.failed(request: request, failure: failure))

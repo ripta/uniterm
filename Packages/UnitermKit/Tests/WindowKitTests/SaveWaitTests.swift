@@ -6,6 +6,7 @@ import DefaultsTestSupport
 import DirectoryTestSupport
 import GeoData
 import Preferences
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -712,7 +713,9 @@ final class SaveWaitTests: XCTestCase {
 
   /// A window of a window set, with two map panes.
   private func mapWindow() throws -> (WindowSet, MainWindowController) {
-    let set = makeWindows { MapViewerApplet(startDirectory: nil, directories: .testing()) }
+    let set = makeWindows {
+      MapViewerApplet(startDirectory: nil, directories: .testing(), sources: .testing())
+    }
     let controller = try set.open()
 
     prepare(controller)

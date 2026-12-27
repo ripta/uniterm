@@ -7,6 +7,7 @@ import HelperHost
 import ImageTestSupport
 import ImageViewerModel
 import ImageWire
+import SourceTestSupport
 import UniformTypeIdentifiers
 import XCTest
 
@@ -229,7 +230,8 @@ final class PaneFactory {
     ImageViewerApplet(
       startDirectory: startDirectory ?? folder.path, settings: settings ?? Harness.settings(),
       helperBudget: helperBudget, bitmapBudget: bitmapBudget, scanPace: scanPace,
-      slideshowSleep: Self.sleep(sleeper), directories: DirectoryResolver.testing())
+      slideshowSleep: Self.sleep(sleeper), directories: DirectoryResolver.testing(),
+      sources: .testing())
   }
 
   func restored(
@@ -240,7 +242,8 @@ final class PaneFactory {
       restoring: record.appletDescription(), settings: Harness.settings(),
       helperBudget: ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20), scanPace: scanPace,
-      slideshowSleep: Self.sleep(sleeper), directories: DirectoryResolver.testing())
+      slideshowSleep: Self.sleep(sleeper), directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     return prepare(pane)
   }

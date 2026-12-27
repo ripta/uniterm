@@ -3,6 +3,7 @@ import AppletKit
 import DirectoryTestSupport
 import GeoData
 import PaneModel
+import SourceTestSupport
 import XCTest
 
 @testable import DataViewerApplet
@@ -91,20 +92,24 @@ final class EmptyViewerPaneTests: XCTestCase {
       makeChoice: { choice in
         switch choice {
         case .textViewer:
-          return TextViewerApplet(startDirectory: path, directories: directories, picker: picker)
+          return TextViewerApplet(
+            startDirectory: path, directories: directories, sources: .testing(), picker: picker)
         case .imageViewer:
-          return ImageViewerApplet(startDirectory: path, directories: directories, picker: picker)
+          return ImageViewerApplet(
+            startDirectory: path, directories: directories, sources: .testing(), picker: picker)
         case .dataViewer:
-          return DataViewerApplet(startDirectory: path, directories: directories, picker: picker)
+          return DataViewerApplet(
+            startDirectory: path, directories: directories, sources: .testing(), picker: picker)
         case .mapViewer(let region):
           return MapViewerApplet(
-            startDirectory: path, region: region, directories: directories, picker: picker)
+            startDirectory: path, region: region, directories: directories, sources: .testing(),
+            picker: picker)
         default:
           return nil
         }
       },
       restorers: AppletRestorers([
-        TextViewerApplet.restoration(directories: directories, picker: picker)
+        TextViewerApplet.restoration(directories: directories, sources: .testing(), picker: picker)
       ]))
 
     addTeardownBlock { @MainActor in
@@ -338,7 +343,8 @@ final class EmptyViewerPaneTests: XCTestCase {
       let made = try XCTUnwrap(fixture.controller.paneArea.applet(for: pane) as? TextViewerApplet)
 
       let reference = TextViewerApplet(
-        startDirectory: folder.path, directories: .testing(), picker: probe.picker)
+        startDirectory: folder.path, directories: .testing(), sources: .testing(),
+        picker: probe.picker)
       defer { reference.close() }
 
       reference.openPanelForNewTab()
@@ -383,7 +389,8 @@ final class EmptyViewerPaneTests: XCTestCase {
     let probe = PanelProbe()
     let fixture = try makeFixture(probe)
     let routed = TextViewerApplet(
-      startDirectory: folder.path, directories: .testing(), picker: probe.picker)
+      startDirectory: folder.path, directories: .testing(), sources: .testing(),
+      picker: probe.picker)
 
     XCTAssertNotNil(
       fixture.controller.placeRouted(routed, beside: fixture.controller.focusedPane))

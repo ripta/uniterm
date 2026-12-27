@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
+import SourceTestSupport
 import StatusKit
 import TableData
 import XCTest
@@ -27,7 +28,8 @@ final class DataViewerTabsTests: XCTestCase {
     let scratch = try Scratch(self)
     let script = LoadScript()
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     let host = RecordingHost()
 
     applet.host = host
@@ -86,7 +88,8 @@ final class DataViewerTabsTests: XCTestCase {
   func testEachOpenAddsATabAndTheFirstReplacesTheEmptyOne() async throws {
     let scratch = try Scratch(self)
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     let host = RecordingHost()
     applet.host = host
     let empty = applet.publishedTabs.first.id
@@ -262,7 +265,8 @@ final class DataViewerTabsTests: XCTestCase {
     let description = rig.applet.describe()
     let script = LoadScript()
     let restored = try DataViewerApplet(
-      restoring: description, budget: makeBudget(), directories: DirectoryResolver.testing())
+      restoring: description, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     restored.sessionLoader = script.loader
     restored.start(origin: .restore)
@@ -476,6 +480,7 @@ final class DataViewerTabsTests: XCTestCase {
     let picked = try scratch.write("picked.csv", "x\n1\n")
     let applet = DataViewerApplet(
       startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing(),
       picker: { _, _ in [picked] })
     let host = RecordingHost()
     applet.host = host
@@ -513,7 +518,8 @@ final class DataViewerTabsTests: XCTestCase {
     let scratch = try Scratch(self)
     let budget = TableBudget(limit: 1 << 30, floor: 0, policy: .stateGuard)
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: budget, directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: budget, directories: DirectoryResolver.testing(),
+      sources: .testing())
     let host = RecordingHost()
 
     applet.host = host
@@ -553,7 +559,8 @@ final class DataViewerTabsTests: XCTestCase {
     let script = LoadScript()
     let budget = makeBudget(policy: .eventFallback)
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: budget, directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: budget, directories: DirectoryResolver.testing(),
+      sources: .testing())
     let host = RecordingHost()
 
     applet.host = host

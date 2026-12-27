@@ -2,6 +2,7 @@ import AppletKit
 import DirectoryTestSupport
 import ImageTestSupport
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import ImageViewerApplet
@@ -34,7 +35,7 @@ final class ImageAutomaticRetryTests: XCTestCase {
     }
     let applet = try ImageViewerApplet.opening(
       source, startDirectory: file.deletingLastPathComponent().path,
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
     addTeardownBlock { @MainActor in applet.close() }
     let tab = applet.selected
 

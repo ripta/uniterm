@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
+import SourceTestSupport
 import StatusKit
 import TableData
 import XCTest
@@ -28,7 +29,7 @@ final class DataViewerAlertsTests: XCTestCase {
 
     let applet = try DataViewerApplet(
       restoring: description.appletDescription(), budget: budget,
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
 
     applet.host = host
 
@@ -63,7 +64,8 @@ final class DataViewerAlertsTests: XCTestCase {
     let file = try scratch.write("a.csv", "x\n1\n")
 
     let original = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     try original.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(original)
 
@@ -73,7 +75,8 @@ final class DataViewerAlertsTests: XCTestCase {
 
     let host = RecordingHost()
     let applet = try DataViewerApplet(
-      restoring: description, budget: makeBudget(), directories: DirectoryResolver.testing())
+      restoring: description, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     applet.host = host
     applet.start(origin: .restore)
     _ = await loaded(applet)
@@ -147,7 +150,8 @@ final class DataViewerAlertsTests: XCTestCase {
 
     let measuring = makeBudget()
     let first = DataViewerApplet(
-      startDirectory: nil, budget: measuring, directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: measuring, directories: DirectoryResolver.testing(),
+      sources: .testing())
     try first.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(first)
 
@@ -184,7 +188,8 @@ final class DataViewerAlertsTests: XCTestCase {
 
     let measuring = makeBudget()
     let first = DataViewerApplet(
-      startDirectory: nil, budget: measuring, directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: measuring, directories: DirectoryResolver.testing(),
+      sources: .testing())
     try first.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(first)
 
@@ -218,7 +223,8 @@ final class DataViewerAlertsTests: XCTestCase {
 
     let measuring = makeBudget()
     let first = DataViewerApplet(
-      startDirectory: nil, budget: measuring, directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: measuring, directories: DirectoryResolver.testing(),
+      sources: .testing())
     try first.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(first)
 

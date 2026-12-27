@@ -47,6 +47,9 @@ public final class ImageViewerApplet: Applet, SourceReplacing, TabAdding, Viewer
 
   public let directoryResolver: DirectoryResolver
 
+  /// Finds a tab's file again, through the lookup helpers in the app.
+  let sources: SourceResolver
+
   /// Required by the source-replacing contract. The pane never starts a swap, since every open
   /// adds a tab.
   public let sourceSwap = SourceSwap()
@@ -120,34 +123,39 @@ public final class ImageViewerApplet: Applet, SourceReplacing, TabAdding, Viewer
   /// An empty pane that starts in `startDirectory`. The directory is explicit, and the applet never
   /// reads it from another pane.
   public convenience init(
-    startDirectory: String?, directories: DirectoryResolver,
+    startDirectory: String?, directories: DirectoryResolver, sources: SourceResolver,
     picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     self.init(
       startDirectory: startDirectory, settings: HelperSettings(location: .bundledImageDecoder),
-      helperBudget: .shared, bitmapBudget: .shared, directories: directories, picker: picker)
+      helperBudget: .shared, bitmapBudget: .shared, directories: directories, sources: sources,
+      picker: picker)
   }
 
   /// Restores a pane from its description. The source is found and opened when the pane starts, so
   /// restoring touches nothing on disk. A description this build cannot read is refused.
   public convenience init(
     restoring description: AppletDescription, directories: DirectoryResolver,
+    sources: SourceResolver,
     picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
     try self.init(
       restoring: description, settings: HelperSettings(location: .bundledImageDecoder),
-      helperBudget: .shared, bitmapBudget: .shared, directories: directories, picker: picker)
+      helperBudget: .shared, bitmapBudget: .shared, directories: directories, sources: sources,
+      picker: picker)
   }
 
   convenience init(
     startDirectory: String?, settings: HelperSettings, helperBudget: ImageHelperBudget,
     bitmapBudget: ImageBitmapBudget, scanPace: ScanPace = ScanPace(),
     slideshowSleep: @escaping SlideshowSleep = ImageTab.realSleep,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     self.init(
       settings: settings, helperBudget: helperBudget, bitmapBudget: bitmapBudget,
       scanPace: scanPace, slideshowSleep: slideshowSleep, directories: directories,
+      sources: sources,
       picker: picker, selected: 0, closed: []
     ) { connection, numbers, lease in
       [
@@ -163,12 +171,13 @@ public final class ImageViewerApplet: Applet, SourceReplacing, TabAdding, Viewer
     helperBudget: ImageHelperBudget, bitmapBudget: ImageBitmapBudget,
     scanPace: ScanPace = ScanPace(),
     slideshowSleep: @escaping SlideshowSleep = ImageTab.realSleep,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
     self.init(
       restored: try ImageViewerPane(description), settings: settings, helperBudget: helperBudget,
       bitmapBudget: bitmapBudget, scanPace: scanPace, slideshowSleep: slideshowSleep,
-      directories: directories, picker: picker)
+      directories: directories, sources: sources, picker: picker)
   }
 
   /// The restore a launch uses. The value came from the step, which ran off the main thread. Only
@@ -179,11 +188,13 @@ public final class ImageViewerApplet: Applet, SourceReplacing, TabAdding, Viewer
     helperBudget: ImageHelperBudget = .shared, bitmapBudget: ImageBitmapBudget = .shared,
     scanPace: ScanPace = ScanPace(),
     slideshowSleep: @escaping SlideshowSleep = ImageTab.realSleep,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     self.init(
       settings: settings, helperBudget: helperBudget, bitmapBudget: bitmapBudget,
       scanPace: scanPace, slideshowSleep: slideshowSleep, directories: directories,
+      sources: sources,
       picker: picker, selected: pane.selected, closed: pane.closed
     ) { connection, numbers, lease in
       pane.tabs.map {
@@ -197,6 +208,7 @@ public final class ImageViewerApplet: Applet, SourceReplacing, TabAdding, Viewer
   private init(
     settings: HelperSettings, helperBudget: ImageHelperBudget, bitmapBudget: ImageBitmapBudget,
     scanPace: ScanPace, slideshowSleep: @escaping SlideshowSleep, directories: DirectoryResolver,
+    sources: SourceResolver,
     picker: @escaping OpenPicker, selected: Int, closed: [ImageViewerPane.ClosedTab],
     makeTabs: (ImageHelperConnection, HandleNumbers, ImageBitmapBudget.Lease) -> [ImageTab]
   ) {
@@ -207,6 +219,7 @@ public final class ImageViewerApplet: Applet, SourceReplacing, TabAdding, Viewer
 
     openPicker = picker
     directoryResolver = directories
+    self.sources = sources
     self.connection = connection
     self.bitmapBudget = bitmapBudget
     self.lease = lease
@@ -247,22 +260,25 @@ public final class ImageViewerApplet: Applet, SourceReplacing, TabAdding, Viewer
 
   /// The restore pair the app registers.
   public static func restoration(
-    directories: DirectoryResolver, picker: @escaping OpenPicker
+    directories: DirectoryResolver, sources: SourceResolver, picker: @escaping OpenPicker
   ) -> AppletRestoration {
     AppletRestoration(
       typeID: ImageViewerDescription.typeID,
       step: { try ImageViewerPane($0) },
-      build: { ImageViewerApplet(restored: $0, directories: directories, picker: picker) })
+      build: {
+        ImageViewerApplet(restored: $0, directories: directories, sources: sources, picker: picker)
+      })
   }
 
   /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
   /// opens `file` as its first tab, with no empty tab beside it.
   public static func opening(
     _ source: SourceFile, startDirectory: String, directories: DirectoryResolver,
+    sources: SourceResolver,
     picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws -> ImageViewerApplet {
     let applet = ImageViewerApplet(
-      startDirectory: startDirectory, directories: directories, picker: picker)
+      startDirectory: startDirectory, directories: directories, sources: sources, picker: picker)
     applet.selected.replace(with: source, startDirectory: startDirectory)
 
     return applet
@@ -270,11 +286,12 @@ public final class ImageViewerApplet: Applet, SourceReplacing, TabAdding, Viewer
 
   /// As above, for a file read by its path.
   public static func opening(
-    _ file: URL, startDirectory: String, directories: DirectoryResolver,
+    _ file: URL, startDirectory: String, directories: DirectoryResolver, sources: SourceResolver,
     picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws -> ImageViewerApplet {
     try opening(
-      SourceFile(file), startDirectory: startDirectory, directories: directories, picker: picker)
+      SourceFile(file), startDirectory: startDirectory, directories: directories, sources: sources,
+      picker: picker)
   }
 
   public var view: NSView { container }

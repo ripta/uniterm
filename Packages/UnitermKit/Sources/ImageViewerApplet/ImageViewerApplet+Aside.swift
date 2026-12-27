@@ -99,10 +99,14 @@ extension ImageTab {
   func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
     let sort = record.sort
     let supported = types
+    let sources = pane?.sources
 
     return startAside(file: file, startDirectory: startDirectory, handle: nil, grant: nil) {
-      await SourceLoader.load(
-        path: file.path, bookmark: nil, storedKind: nil, wanted: nil, sort: sort, types: supported)
+      guard let sources else { return .failure(.access(.missing(path: file.path))) }
+
+      return await SourceLoader.load(
+        path: file.path, bookmark: nil, storedKind: nil, wanted: nil, sort: sort, types: supported,
+        sources: sources)
     }
   }
 
@@ -123,13 +127,16 @@ extension ImageTab {
   ) {
     let sort = record.sort
     let supported = types
-    let file = URL(fileURLWithPath: realPath)
+    let file = URL(fileURLWithPath: realPath, isDirectory: opened.kind == .folder)
+
+    guard let sources = pane?.sources else { return }
 
     let load = startAside(
       file: file, startDirectory: record.startDirectory, handle: handle, grant: grant
     ) {
       await SourceLoader.load(
-        opened: opened, scope: scope, realPath: realPath, sort: sort, types: supported)
+        opened: opened, scope: scope, realPath: realPath, sort: sort, types: supported,
+        sources: sources)
     }
 
     Task { @MainActor [weak self] in

@@ -201,10 +201,26 @@ final class MapTab: ViewerTab {
   private(set) var bookmarking: Task<Void, Never>?
 
   /// How a renewal finds the file at the tab's path. A test holds one open.
-  var renewalResolver:
+  lazy var renewalResolver:
     @Sendable (String, Data?) async -> Result<ResolvedSource, SourceAccessError> = {
-      await SourceResolver.resolveOutsideTrash(path: $0, bookmark: $1)
+      [weak self] path, bookmark in
+      guard let sources = await self?.pane?.sources else { return .failure(.missing(path: path)) }
+
+      let ask = SourceAsk(isRenewal: true)
+      let resolved = await sources.resolve(
+        path: path, bookmark: bookmark, followsIntoTrash: false, ask: ask)
+
+      guard case .success(let source) = resolved, source.renewsBookmark else { return resolved }
+
+      return .success(
+        ResolvedSource(
+          file: source.file, bookmark: await sources.renewedBookmark(of: source, ask: ask),
+          movedFrom: nil))
     }
+
+  /// Set when the last load could not check the tab's path or bookmark, so the pane offers to try
+  /// again. It says whether that load was to fit the map to its pins.
+  private var unansweredFitsPins: Bool?
 
   private var changedOnDisk = false
 
@@ -268,6 +284,10 @@ final class MapTab: ViewerTab {
   /// The change check's read, while it runs. One read runs at a time, so a mount that never answers
   /// parks at most one read per pane.
   private(set) var checkingDisk: Task<Void, Never>?
+
+  /// The check's lookup of where the file went. It is a task of its own, so another file can
+  /// withdraw it while the check goes on to that file.
+  private var trashLookup: Task<Result<ResolvedSource, SourceAccessError>, Never>?
 
   /// Set when the file changes again during the check's read. The check then reads once more, so
   /// the newest file on disk is the one the pane compares.
@@ -528,7 +548,8 @@ final class MapTab: ViewerTab {
 
   /// True when the file could not be looked at again, so the map offers to try once more.
   var canTryAgain: Bool {
-    !closed && opening == nil && fileFailure != nil && currentSource?.isUnanswered == true
+    !closed && opening == nil && fileFailure != nil
+      && (unansweredFitsPins != nil || currentSource?.isUnanswered == true)
   }
 
   /// Asks for the file again, after its drive did not answer. Pins added since are asked about
@@ -559,12 +580,11 @@ final class MapTab: ViewerTab {
   }
 
   private func loadAgain() {
-    guard canTryAgain, let path = record.path,
-      let source = currentSource?.retried(atOnce: true)
-    else { return }
+    guard canTryAgain, let path = record.path else { return }
 
     open(
-      path: path, bookmark: record.bookmark, fitsPins: true, origin: .user, source: source)
+      path: path, bookmark: record.bookmark, fitsPins: unansweredFitsPins ?? true, origin: .user,
+      source: currentSource?.retried(atOnce: true), ask: SourceAsk(again: true))
   }
 
   /// Loads `file` beside the map. The old pins, the document, its edits, and its undo steps stay
@@ -651,12 +671,17 @@ final class MapTab: ViewerTab {
     let saves = savesStarted
     let source: ResolvedSource
 
-    switch await SourceResolver.resolve(path: file.path, bookmark: nil) {
-    case .failure(let error): throw error
-    case .success(let found): source = found
-    }
+    guard let sources = pane?.sources else { throw CancellationError() }
 
+    let found = await sources.resolve(path: file.path, bookmark: nil)
+
+    // A lookup of a replaced load was withdrawn, and its answer says nothing of the file.
     try requireCurrentAside(generation)
+
+    switch found {
+    case .failure(let error): throw error
+    case .success(let resolved): source = resolved
+    }
 
     let read: (layer: GeoFileLayer, bytes: Data)
 
@@ -708,6 +733,7 @@ final class MapTab: ViewerTab {
     opening?.cancel()
     opening = nil
     openGeneration += 1
+    withdrawFileLookups()
     resetFileState()
     forgetDocument()
 
@@ -739,10 +765,12 @@ final class MapTab: ViewerTab {
   }
 
   private func open(
-    path: String, bookmark: Data?, fitsPins: Bool, origin: LoadOrigin, source: SourceFile? = nil
+    path: String, bookmark: Data?, fitsPins: Bool, origin: LoadOrigin, source: SourceFile? = nil,
+    ask: SourceAsk = SourceAsk()
   ) {
     opening?.cancel()
     openGeneration += 1
+    withdrawFileLookups()
     resetFileState()
     forgetDocument()
     currentSource = source
@@ -752,19 +780,31 @@ final class MapTab: ViewerTab {
     let read = source.map { reader(of: $0) } ?? readDocument
 
     opening = Task { [weak self] in
-      var resolved = await SourceResolver.resolveOutsideTrash(path: path, bookmark: bookmark)
+      guard let sources = self?.pane?.sources else { return }
+
+      var resolved = await sources.resolve(
+        path: path, bookmark: bookmark, followsIntoTrash: false, ask: ask)
 
       // The file was handed over open, so a path that has lost it since still has it to show.
-      if case .failure = resolved, source?.isChecked == true {
+      if case .failure(let error) = resolved, source?.isChecked == true {
+        var kept: Data?
+
+        if case .unchecked = error { kept = bookmark }
+
         resolved = .success(
-          ResolvedSource(file: URL(fileURLWithPath: path), bookmark: nil, movedFrom: nil))
+          ResolvedSource(
+            file: URL(fileURLWithPath: path, isDirectory: false), bookmark: kept, movedFrom: nil))
       }
 
       guard let self, generation == self.openGeneration, !self.closed else { return }
 
       switch resolved {
       case .failure(let error):
-        self.failOpen(error.errorDescription, at: URL(fileURLWithPath: path), origin: origin)
+        if case .unchecked = error { self.unansweredFitsPins = fitsPins }
+
+        let file = URL(fileURLWithPath: path, isDirectory: false)
+
+        self.failOpen(error.errorDescription, at: file, origin: origin)
 
       case .success(let found):
         self.follow(found)
@@ -861,9 +901,17 @@ final class MapTab: ViewerTab {
 
   /// Forgets the file layer's pins, notices, and counts, as a load that replaces them starts by
   /// doing.
+  /// Withdraws the lookups made for the file the tab showed, since a stuck one keeps its helper and
+  /// a place there.
+  private func withdrawFileLookups() {
+    trashLookup?.cancel()
+    bookmarking?.cancel()
+  }
+
   private func resetFileState() {
     resolvedNotice = nil
     fileFailure = nil
+    unansweredFitsPins = nil
     fileNotices = []
     hiddenFromFile = 0
     fileTruncated = false
@@ -1104,6 +1152,7 @@ final class MapTab: ViewerTab {
 
   private func clearFileNow() {
     supersedeAside()
+    withdrawFileLookups()
     unsavedFromUndo = nil
     opening?.cancel()
     opening = nil
@@ -1111,6 +1160,7 @@ final class MapTab: ViewerTab {
     restoreWaitsForStart = false
     resolvedNotice = nil
     fileFailure = nil
+    unansweredFitsPins = nil
     fileNotices = []
     hiddenFromFile = 0
     fileTruncated = false
@@ -1145,6 +1195,8 @@ final class MapTab: ViewerTab {
     }
 
     listings.endAll(because: "the tab closed")
+    withdrawFileLookups()
+    checkingDisk?.cancel()
     endQuestion()
     aside?.cancel()
     openingFile = nil
@@ -2321,7 +2373,7 @@ extension MapTab {
   nonisolated static func readSavedFile(at path: String) async -> (url: URL, bytes: Data?) {
     await withCheckedContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async {
-        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        let url = URL(fileURLWithPath: path, isDirectory: false).resolvingSymlinksInPath()
 
         continuation.resume(returning: (url, try? Data(contentsOf: url)))
       }
@@ -2386,7 +2438,9 @@ extension MapTab {
     let read = readDocument
 
     opening = Task { [weak self] in
-      let resolved = await SourceResolver.resolveOutsideTrash(path: path, bookmark: bookmark)
+      guard let sources = self?.pane?.sources else { return }
+
+      let resolved = await sources.resolve(path: path, bookmark: bookmark, followsIntoTrash: false)
 
       guard let self, generation == self.openGeneration, !self.closed else { return }
 
@@ -2451,6 +2505,8 @@ extension MapTab {
     bookmarking?.cancel()
     record.bookmark = source.bookmark
 
+    if source.renewsBookmark { renewBookmark() }
+
     guard source.movedFrom != nil else { return }
 
     // Pins a closed tab carried go with their file, under whatever name it has now.
@@ -2504,11 +2560,16 @@ extension MapTab {
       var trashed: SourceAccessError?
 
       // Only the bookmark says where a file that left its path went.
-      if onDisk == nil, let bookmark = record.bookmark,
-        case .failure(let error) = await SourceResolver.resolveOutsideTrash(
-          path: path, bookmark: bookmark), case .trashed = error
+      if onDisk == nil, let bookmark = record.bookmark, let sources = pane?.sources,
+        generation == openGeneration, !closed
       {
-        trashed = error
+        let lookup = Task {
+          await sources.resolve(path: path, bookmark: bookmark, followsIntoTrash: false)
+        }
+
+        trashLookup = lookup
+
+        if case .failure(let error) = await lookup.value, case .trashed = error { trashed = error }
       }
 
       // Another file opened, the file was cleared, or the pane closed while the read ran. The

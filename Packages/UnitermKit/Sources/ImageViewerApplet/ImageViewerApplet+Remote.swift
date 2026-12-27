@@ -169,6 +169,10 @@ extension ImageTab {
   ) throws(AppletCommandError) -> AppletCommandReply {
     try requireRoom()
 
+    guard let sources = pane?.sources else {
+      throw AppletCommandError(.failed, "the pane is closing")
+    }
+
     supersedeAside()
 
     record = ImageViewerDescription(
@@ -181,7 +185,8 @@ extension ImageTab {
 
     startLoading(wanted: nil, origin: .user, reading: nil) {
       await SourceLoader.load(
-        opened: opened, scope: scope, realPath: realPath, sort: sort, types: supported)
+        opened: opened, scope: scope, realPath: realPath, sort: sort, types: supported,
+        sources: sources)
     }
 
     watchDrivenLoad(grant)

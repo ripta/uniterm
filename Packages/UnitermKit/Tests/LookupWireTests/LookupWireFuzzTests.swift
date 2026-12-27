@@ -50,7 +50,7 @@ final class LookupWireFuzzTests: XCTestCase {
           LookupEntry(name: Data([0xFF, 0x41]), kind: .link),
         ]
       ).frame(),
-      LookupHelperMessage.resolved(request: 3, path: path, isStale: false).frame(),
+      LookupHelperMessage.resolved(request: 3, path: path, isStale: false, isInTrash: true).frame(),
       LookupHelperMessage.failed(request: 4, failure: .posix(2)).frame(),
       LookupHelperMessage.withdrawn(request: 5).frame(),
       LookupAppMessage.open(request: 7, path: path).frame(),

@@ -233,10 +233,13 @@ final class Rig {
   let mounts = FakeMounts([.root, .data, .share, .other])
   let pool: LookupPool
 
-  init(limits: LookupPoolLimits = LookupPoolLimits()) {
+  init(
+    limits: LookupPoolLimits = LookupPoolLimits(),
+    bookmarkVolume: @escaping @Sendable (Data) -> LookupPath? = LookupPool.systemBookmarkVolume
+  ) {
     pool = LookupPool(
       starter: starter, mounts: { [mounts] in mounts.table }, limits: limits,
-      schedule: clock.schedule)
+      schedule: clock.schedule, bookmarkVolume: bookmarkVolume)
   }
 
   func ask(

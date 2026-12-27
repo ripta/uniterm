@@ -11,6 +11,7 @@ import PDFKit
 import PaneModel
 import Preferences
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import DataViewerApplet
@@ -55,10 +56,12 @@ final class ViewerRoutingFixture {
     let resolver = DirectoryResolver.testing()
     let factories: [String: AppletSourceFactory] = [
       "text": { file, start in
-        try TextViewerApplet.opening(file, startDirectory: start, directories: resolver)
+        try TextViewerApplet.opening(
+          file, startDirectory: start, directories: resolver, sources: .testing())
       },
       "data": { file, start in
-        try DataViewerApplet.opening(file, startDirectory: start, directories: resolver)
+        try DataViewerApplet.opening(
+          file, startDirectory: start, directories: resolver, sources: .testing())
       },
       "image": { file, start in
         // The helper built beside the tests, so a file that loads aside can be decoded.
@@ -66,13 +69,14 @@ final class ViewerRoutingFixture {
           startDirectory: start,
           settings: HelperSettings(
             location: HelperLocation(url: ImageFixtures.packageHelper())),
-          helperBudget: .shared, bitmapBudget: .shared, directories: resolver)
+          helperBudget: .shared, bitmapBudget: .shared, directories: resolver, sources: .testing())
         applet.selected.replace(with: file, startDirectory: start)
 
         return applet
       },
       "map": { file, start in
-        MapViewerApplet.opening(file, startDirectory: start, directories: resolver)
+        MapViewerApplet.opening(
+          file, startDirectory: start, directories: resolver, sources: .testing())
       },
     ]
 

@@ -6,6 +6,7 @@ import DirectoryTestSupport
 import GeoData
 import PaneModel
 import Preferences
+import SourceTestSupport
 import XCTest
 
 @testable import BrowserApplet
@@ -847,11 +848,11 @@ final class ClosePreparationTests: XCTestCase {
       appearance: AppearanceController(store: store), settings: store,
       restorers: AppletRestorers([
         MapViewerApplet.restoration(
-          places: .none, directories: .testing(), picker: { _, _ in [] })
+          places: .none, directories: .testing(), sources: .testing(), picker: { _, _ in [] })
       ]),
       directories: .testing(),
       makeApplet: { _, _ in
-        MapViewerApplet(startDirectory: nil, directories: .testing())
+        MapViewerApplet(startDirectory: nil, directories: .testing(), sources: .testing())
       })
 
     defer { controller.window?.close() }

@@ -44,6 +44,21 @@ public struct LookupOpenedFile: Sendable {
   }
 }
 
+/// Where a bookmark led.
+public struct LookupBookmarkTarget: Equatable, Sendable {
+  public var path: LookupPath
+  public var isStale: Bool
+
+  /// Whether what was found is in a Trash.
+  public var isInTrash: Bool
+
+  public init(path: LookupPath, isStale: Bool, isInTrash: Bool) {
+    self.path = path
+    self.isStale = isStale
+    self.isInTrash = isInTrash
+  }
+}
+
 /// The calls that look at the file system. Every one can block for as long as a server takes to
 /// answer. A test supplies its own, to record what was asked or to hold an answer back.
 public protocol LookupOperations: Sendable {
@@ -66,7 +81,7 @@ public protocol LookupOperations: Sendable {
 
   func makeBookmark(_ path: LookupPath) -> Result<Data, LookupFailure>
 
-  func resolveBookmark(_ bookmark: Data) -> Result<(path: LookupPath, isStale: Bool), LookupFailure>
+  func resolveBookmark(_ bookmark: Data) -> Result<LookupBookmarkTarget, LookupFailure>
 
   /// Opens a regular file for reading, and says what it is, from the open descriptor. A folder is
   /// answered with its facts and no descriptor. Anything else is refused, and never waited for.
@@ -109,6 +124,16 @@ public struct SystemLookups: LookupOperations {
     {
       fstatat($0, $1, $2, $3)
     }
+
+  /// Opens a resolved bookmark's file for events only, which needs no read access, and opens a
+  /// link as itself. A test refuses it, as a folder that the helper may not open would.
+  var openFound: @Sendable (URL) -> Result<Int32, LookupFailure> = { url in
+    let descriptor = url.withUnsafeFileSystemRepresentation { name in
+      name.map { Darwin.open($0, O_EVTONLY | O_SYMLINK | O_NONBLOCK | O_CLOEXEC) } ?? -1
+    }
+
+    return descriptor >= 0 ? .success(descriptor) : .failure(.posix(errno))
+  }
 
   public init() {}
 
@@ -305,8 +330,7 @@ public struct SystemLookups: LookupOperations {
   /// tells the two forms apart can name another file or none. So a bookmark is given out only once
   /// it leads back to the file it was made of.
   ///
-  /// A link on the way is refused. Making and checking a bookmark follows by its nature, though, so
-  /// for a path that ends in a link the system can look past it.
+  /// A link on the way is refused. A path that ends in a link gets a bookmark of the link.
   public func makeBookmark(_ path: LookupPath) -> Result<Data, LookupFailure> {
     guard path.text != nil else { return .failure(.posix(EILSEQ)) }
 
@@ -347,10 +371,9 @@ public struct SystemLookups: LookupOperations {
   /// any drive.
   ///
   /// The system names what it found in decomposed form, so the name is read back from the file
-  /// itself, as it is stored.
-  public func resolveBookmark(_ bookmark: Data)
-    -> Result<(path: LookupPath, isStale: Bool), LookupFailure>
-  {
+  /// itself, as it is stored. A file that may not be opened keeps the system's name, so uniterm
+  /// still learns where it is, and that it is in a Trash.
+  public func resolveBookmark(_ bookmark: Data) -> Result<LookupBookmarkTarget, LookupFailure> {
     var isStale = false
 
     let url: URL
@@ -368,25 +391,56 @@ public struct SystemLookups: LookupOperations {
           error as NSError, volume: stored?.volume?.path, mounts: mounts()))
     }
 
-    // Opened for events only, which needs no read access. A link is opened as itself.
-    let descriptor = url.withUnsafeFileSystemRepresentation { name in
-      name.map { Darwin.open($0, O_EVTONLY | O_SYMLINK | O_NONBLOCK | O_CLOEXEC) } ?? -1
+    // Judged before the open, which the system can refuse for a file in a Trash.
+    let isInTrash = Self.isInTrash(url)
+
+    switch openFound(url) {
+    case .success(let descriptor):
+      defer { Darwin.close(descriptor) }
+
+      guard let path = Self.path(of: descriptor) else {
+        return .failure(.posix(ENOENT))
+      }
+
+      return .success(LookupBookmarkTarget(path: path, isStale: isStale, isInTrash: isInTrash))
+
+    case .failure(.posix(let code)) where code == EACCES || code == EPERM:
+      guard let path = Self.path(of: url) else { return .failure(.posix(code)) }
+
+      return .success(LookupBookmarkTarget(path: path, isStale: isStale, isInTrash: isInTrash))
+
+    case .failure(let failure):
+      return .failure(failure)
+    }
+  }
+
+  /// The name is looked at first. It answers for a Trash the process may not read. The system is
+  /// then asked, which knows a Trash by any other name.
+  private static func isInTrash(_ url: URL) -> Bool {
+    if TrashNames.holds(url.pathComponents) { return true }
+
+    var relationship = FileManager.URLRelationship.other
+
+    do {
+      try FileManager.default.getRelationship(
+        &relationship, of: .trashDirectory, in: [], toItemAt: url)
+    } catch {
+      return false
     }
 
-    guard descriptor >= 0 else { return .failure(.posix(errno)) }
+    return relationship == .contains
+  }
 
-    defer { Darwin.close(descriptor) }
-
-    guard let path = Self.path(of: descriptor) else {
-      return .failure(.posix(ENOENT))
+  private static func path(of url: URL) -> LookupPath? {
+    url.withUnsafeFileSystemRepresentation { name in
+      name.flatMap { LookupPath(bytes: Data(bytes: $0, count: strlen($0))) }
     }
-
-    return .success((path, isStale))
   }
 
   /// What a bookmark that was not followed says about its file. Only "no such file" says that the
   /// file is not there, and not when its volume is not mounted, which the system reports the same
-  /// way. `EFTYPE` stands for a failure that says nothing about the file.
+  /// way. A bookmark that the system cannot read leads nowhere whatever any drive does, and
+  /// `EILSEQ` says so. `EFTYPE` stands for a failure that says nothing about the file.
   static func bookmarkFailure(
     _ error: NSError, volume: String?, mounts: [MountedVolume]?
   ) -> LookupFailure {
@@ -396,9 +450,13 @@ public struct SystemLookups: LookupOperations {
       return .posix(Int32(under.code))
     }
 
-    guard error.domain == NSCocoaErrorDomain,
-      error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError
-    else { return .posix(EFTYPE) }
+    guard error.domain == NSCocoaErrorDomain else { return .posix(EFTYPE) }
+
+    if error.code == NSFileReadCorruptFileError { return .posix(EILSEQ) }
+
+    guard error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError else {
+      return .posix(EFTYPE)
+    }
 
     if let volume, let mounts, !mounts.contains(where: { $0.mountPoint == Data(volume.utf8) }) {
       return .posix(ENXIO)

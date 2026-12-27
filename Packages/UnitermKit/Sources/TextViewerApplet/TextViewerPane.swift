@@ -51,6 +51,9 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
 
   public let directoryResolver: DirectoryResolver
 
+  /// Finds a tab's file again, through the lookup helpers in the app.
+  let sources: SourceResolver
+
   /// Required by the source-replacing contract. The pane never starts a swap, since every open
   /// adds a tab.
   public let sourceSwap = SourceSwap()
@@ -134,29 +137,34 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
   /// An empty pane that starts in `startDirectory`. The directory is explicit, and the applet never
   /// reads it from another pane.
   public convenience init(
-    startDirectory: String?, directories: DirectoryResolver,
+    startDirectory: String?, directories: DirectoryResolver, sources: SourceResolver,
     picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     self.init(
-      startDirectory: startDirectory, settings: .bundled, directories: directories, picker: picker)
+      startDirectory: startDirectory, settings: .bundled, directories: directories,
+      sources: sources, picker: picker)
   }
 
   /// Restores a pane from its description. The file is found and read when the pane starts, so
   /// restoring touches nothing on disk. A description this build cannot read is refused.
   public convenience init(
     restoring description: AppletDescription, directories: DirectoryResolver,
+    sources: SourceResolver,
     picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
     try self.init(
-      restoring: description, settings: .bundled, directories: directories, picker: picker)
+      restoring: description, settings: .bundled, directories: directories, sources: sources,
+      picker: picker)
   }
 
   convenience init(
     startDirectory: String?, settings: DocumentHelperSettings,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     self.init(
-      settings: settings, directories: directories, picker: picker, selected: 0, closed: []
+      settings: settings, directories: directories, sources: sources, picker: picker, selected: 0,
+      closed: []
     ) { remote, drawer in
       [
         TextTab(
@@ -167,10 +175,12 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
 
   convenience init(
     restoring description: AppletDescription, settings: DocumentHelperSettings,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
     self.init(
       restored: try TextViewerPane(description), settings: settings, directories: directories,
+      sources: sources,
       picker: picker)
   }
 
@@ -178,10 +188,12 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
   /// the selected tab reads its file when the pane starts.
   convenience init(
     restored pane: TextViewerPane, settings: DocumentHelperSettings,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     self.init(
-      settings: settings, directories: directories, picker: picker, selected: pane.selected,
+      settings: settings, directories: directories, sources: sources, picker: picker,
+      selected: pane.selected,
       closed: pane.closed
     ) { remote, drawer in
       pane.tabs.map {
@@ -191,7 +203,7 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
   }
 
   private init(
-    settings: DocumentHelperSettings, directories: DirectoryResolver,
+    settings: DocumentHelperSettings, directories: DirectoryResolver, sources: SourceResolver,
     picker: @escaping OpenPicker, selected: Int, closed: [TextViewerPane.ClosedTab],
     makeTabs: (TextViewerRemote, PageDrawer) -> [TextTab]
   ) {
@@ -201,6 +213,7 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
 
     openPicker = picker
     directoryResolver = directories
+    self.sources = sources
     self.settings = settings
     self.remote = remote
     pageDrawer = drawer
@@ -230,13 +243,15 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
 
   /// The restore pair the app registers.
   public static func restoration(
-    directories: DirectoryResolver, picker: @escaping OpenPicker
+    directories: DirectoryResolver, sources: SourceResolver, picker: @escaping OpenPicker
   ) -> AppletRestoration {
     AppletRestoration(
       typeID: TextViewerDescription.typeID,
       step: { try TextViewerPane($0) },
       build: {
-        TextViewerApplet(restored: $0, settings: .bundled, directories: directories, picker: picker)
+        TextViewerApplet(
+          restored: $0, settings: .bundled, directories: directories, sources: sources,
+          picker: picker)
       })
   }
 
@@ -244,10 +259,11 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
   /// opens `file` as its first tab, with no empty tab beside it.
   public static func opening(
     _ source: SourceFile, startDirectory: String, directories: DirectoryResolver,
+    sources: SourceResolver,
     picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws -> TextViewerApplet {
     let applet = TextViewerApplet(
-      startDirectory: startDirectory, directories: directories, picker: picker)
+      startDirectory: startDirectory, directories: directories, sources: sources, picker: picker)
     applet.replaceSource(reading: source, startDirectory: startDirectory)
 
     return applet
@@ -255,11 +271,12 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
 
   /// As above, for a file read by its path.
   public static func opening(
-    _ file: URL, startDirectory: String, directories: DirectoryResolver,
+    _ file: URL, startDirectory: String, directories: DirectoryResolver, sources: SourceResolver,
     picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws -> TextViewerApplet {
     try opening(
-      SourceFile(file), startDirectory: startDirectory, directories: directories, picker: picker)
+      SourceFile(file), startDirectory: startDirectory, directories: directories, sources: sources,
+      picker: picker)
   }
 
   public var view: NSView { container }

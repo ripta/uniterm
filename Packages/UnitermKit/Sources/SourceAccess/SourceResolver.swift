@@ -1,115 +1,278 @@
-import Darwin
 import Foundation
+import LookupWire
 
 /// The file a pane opens, and the bookmark that finds it again after a move.
 public struct ResolvedSource: Sendable, Equatable {
   public let file: URL
 
-  /// The bookmark to store. It names `file`.
+  /// The bookmark to store. It names `file`, unless the stored one is yet to be renewed or could
+  /// not be checked, or nothing said that it names another file and no new one could be made. It is
+  /// the stored one then.
   public let bookmark: Data?
 
   /// Set when the stored path was missing and the bookmark found the file elsewhere.
   public let movedFrom: String?
 
-  public init(file: URL, bookmark: Data?, movedFrom: String?) {
+  /// Set when `bookmark` is a stored one that nothing has looked at yet. The caller shows the file
+  /// first and then asks for `renewedBookmark`, since the bookmark may name a drive that does not
+  /// answer.
+  public let renewsBookmark: Bool
+
+  public init(file: URL, bookmark: Data?, movedFrom: String?, renewsBookmark: Bool = false) {
     self.file = file
     self.bookmark = bookmark
     self.movedFrom = movedFrom
+    self.renewsBookmark = renewsBookmark
   }
 }
 
-/// Turns a stored path and bookmark into the file to open. It touches the disk, so callers run it
-/// off the main thread.
+/// What a lookup of a path, with links followed, found.
+public enum SourcePathLook: Sendable, Equatable {
+  /// Something is there. `at` is the path with every link on it followed.
+  case there(FileIdentity, at: String, isFolder: Bool = false)
+
+  /// The file system's own answer, as its `errno`.
+  case refused(Int32)
+
+  /// It could not be checked, for the reason given. Nothing may be concluded about the path.
+  case unchecked(String)
+}
+
+/// Where a lookup of a bookmark led.
+public enum SourceBookmarkLook: Sendable, Equatable {
+  case found(String, isStale: Bool, isInTrash: Bool)
+
+  /// The system answered that the file cannot be followed.
+  case nowhere
+
+  case unchecked(String)
+}
+
+/// Who a lookup is for.
+public struct SourceAsk: Sendable, Equatable {
+  /// The user asked once more, so the lookup does not wait for a new helper after repeated crashes.
+  public var again: Bool
+
+  /// The lookup renews a stored bookmark, and nobody waits to see a file.
+  public var isRenewal: Bool
+
+  public init(again: Bool = false, isRenewal: Bool = false) {
+    self.again = again
+    self.isRenewal = isRenewal
+  }
+}
+
+/// The lookups a resolver makes. None runs on the caller's thread.
+public struct SourceLookups: Sendable {
+  /// What is at a path, with links followed.
+  public var look: @Sendable (String, SourceAsk) async -> SourcePathLook
+
+  /// Where a bookmark leads. The path says where the file was.
+  public var follow: @Sendable (Data, String, SourceAsk) async -> SourceBookmarkLook
+
+  /// A new bookmark of a path, of the link itself when it ends in one, or nil when none was made.
+  public var make: @Sendable (String, SourceAsk) async -> Data?
+
+  public init(
+    look: @escaping @Sendable (String, SourceAsk) async -> SourcePathLook,
+    follow: @escaping @Sendable (Data, String, SourceAsk) async -> SourceBookmarkLook,
+    make: @escaping @Sendable (String, SourceAsk) async -> Data?
+  ) {
+    self.look = look
+    self.follow = follow
+    self.make = make
+  }
+}
+
+/// Turns a stored path and bookmark into the file to open.
 ///
 /// The stored path wins while a path is there, because it is what the user named. A bookmark follows
 /// the file's identity, so it would show a backup that a renderer rotated away instead of the fresh
-/// file at the same path. The bookmark is used only when the path is missing, and it never mounts a
-/// volume or asks the user anything. The bookmark is made again whenever it does not name the file
-/// that opened, or when the system reports it stale.
+/// file at the same path. The bookmark is used only when the path is known to be missing, never when
+/// it could not be checked. Following it never mounts a volume or asks the user anything.
+///
+/// A path that is there is answered at once, with the stored bookmark as it is. Only a missing path,
+/// and a caller that asks what a bookmark names, wait for the bookmark before the answer.
+///
+/// A stored bookmark is kept byte for byte while it names the file that opened, or while that could
+/// not be checked. It is made again when it names another file, or when the system reports it stale,
+/// and dropped only when it is known to name another file and no new one could be made.
 ///
 /// A caller may refuse to follow a file into the Trash. A file moved there from elsewhere is then
 /// reported as trashed. A path that already named a file in the Trash is the user's choice, and is
 /// followed as any other.
-public enum SourceResolver {
-  @concurrent
-  public static func resolve(path: String, bookmark: Data?) async -> Result<
-    ResolvedSource, SourceAccessError
-  > {
-    resolveBlocking(path: path, bookmark: bookmark)
+public struct SourceResolver: Sendable {
+  private let lookups: SourceLookups
+
+  public init(lookups: SourceLookups) {
+    self.lookups = lookups
   }
 
-  /// As `resolve`, for a caller that does not follow a file into the Trash. The disk work runs on a
-  /// thread of its own, off Swift's shared pool, since a mount may never answer.
-  public static func resolveOutsideTrash(path: String, bookmark: Data?) async -> Result<
-    ResolvedSource, SourceAccessError
-  > {
-    await withCheckedContinuation { continuation in
-      DispatchQueue.global(qos: .userInitiated).async {
-        continuation.resume(
-          returning: resolveBlocking(path: path, bookmark: bookmark, followsIntoTrash: false))
+  /// With `followsBookmark` false, a missing path is missing, and the bookmark only says which
+  /// bytes to keep.
+  public func resolve(
+    path: String, bookmark: Data?, followsBookmark: Bool = true, followsIntoTrash: Bool = true,
+    ask: SourceAsk = SourceAsk()
+  ) async -> Result<ResolvedSource, SourceAccessError> {
+    let stored = Self.usable(bookmark)
+
+    switch await lookups.look(path, ask) {
+    case .unchecked(let reason):
+      return .failure(.unchecked(path: path, reason: reason))
+
+    case .there(_, _, let isFolder):
+      let file = URL(fileURLWithPath: path, isDirectory: isFolder)
+
+      if let stored {
+        return .success(
+          ResolvedSource(file: file, bookmark: stored, movedFrom: nil, renewsBookmark: true))
       }
+
+      let made = await lookups.make(path, ask)
+
+      return .success(ResolvedSource(file: file, bookmark: made, movedFrom: nil))
+
+    case .refused(let code):
+      guard code == ENOENT || code == ENOTDIR, followsBookmark, let stored else {
+        return .failure(.posix(code, path: path))
+      }
+
+      return await followed(stored, from: path, followsIntoTrash: followsIntoTrash, ask: ask)
     }
   }
 
-  public static func resolveBlocking(path: String, bookmark: Data?, followsIntoTrash: Bool = true)
-    -> Result<ResolvedSource, SourceAccessError>
-  {
-    var info = stat()
+  /// The bookmark to store for a file that was answered before its stored bookmark was looked at.
+  /// It is the stored one when the path or the bookmark cannot be checked now.
+  public func renewedBookmark(
+    of source: ResolvedSource, ask: SourceAsk = SourceAsk(isRenewal: true)
+  ) async -> Data? {
+    guard source.renewsBookmark, let stored = Self.usable(source.bookmark) else {
+      return source.bookmark
+    }
 
-    if stat(path, &info) == 0 {
-      let url = URL(fileURLWithPath: path)
+    let path = source.file.path
+
+    guard case .there(let identity, _, _) = await lookups.look(path, ask) else { return stored }
+
+    return await refreshed(stored, of: path, identity: identity, ask: ask)
+  }
+
+  /// Where a bookmark leads, when that is somewhere else than `path`. For a path that now holds
+  /// something other than what was stored there.
+  public func target(
+    of bookmark: Data?, otherThan path: String, ask: SourceAsk = SourceAsk()
+  ) async -> Result<String?, SourceAccessError> {
+    guard let stored = Self.usable(bookmark) else { return .success(nil) }
+
+    switch await lookups.follow(stored, path, ask) {
+    case .found(let found, _, _): return .success(found == path ? nil : found)
+    case .nowhere: return .success(nil)
+    case .unchecked(let reason): return .failure(.unchecked(path: path, reason: reason))
+    }
+  }
+
+  /// A bookmark that the helper would not take says nothing, so it counts as none.
+  private static func usable(_ bookmark: Data?) -> Data? {
+    guard let bookmark, !bookmark.isEmpty, bookmark.count <= LookupProtocol.maxBookmarkBytes
+    else { return nil }
+
+    return bookmark
+  }
+
+  /// The file a bookmark finds, for a path that is missing.
+  private func followed(
+    _ stored: Data, from path: String, followsIntoTrash: Bool, ask: SourceAsk
+  ) async -> Result<ResolvedSource, SourceAccessError> {
+    let found = await lookups.follow(stored, path, ask)
+    let moved: String
+
+    switch found {
+    case .unchecked(let reason):
+      return .failure(.unchecked(path: path, reason: reason))
+
+    case .nowhere:
+      return .failure(.missing(path: path))
+
+    case .found(let at, _, let isInTrash):
+      moved = at
+
+      // Judged before the file is looked at, since the system may not let anyone look into a Trash.
+      if !followsIntoTrash, isInTrash {
+        switch await namesTrash(path, ask: ask) {
+        case .success(true): break
+        case .success(false): return .failure(.trashed(path: path))
+        case .failure(let error): return .failure(error)
+        }
+      }
+    }
+
+    switch await lookups.look(moved, ask) {
+    case .unchecked(let reason):
+      return .failure(.unchecked(path: path, reason: reason))
+
+    case .refused:
+      return .failure(.missing(path: path))
+
+    case .there(let identity, _, let isFolder):
+      let kept = await refreshed(stored, of: moved, identity: identity, ask: ask, following: found)
+
       return .success(
         ResolvedSource(
-          file: url, bookmark: refreshedBookmark(for: url, identity: info, stored: bookmark),
-          movedFrom: nil))
+          file: URL(fileURLWithPath: moved, isDirectory: isFolder), bookmark: kept,
+          movedFrom: moved))
     }
-
-    let code = errno
-
-    guard code == ENOENT || code == ENOTDIR, let bookmark else {
-      return .failure(.posix(code, path: path))
-    }
-
-    var stale = false
-
-    guard
-      let moved = try? URL(
-        resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil,
-        bookmarkDataIsStale: &stale)
-    else {
-      return .failure(.missing(path: path))
-    }
-
-    // Asked before the file is looked at, since the system may not let the process look into a
-    // Trash.
-    if !followsIntoTrash, TrashLocation.holds(moved), !TrashLocation.holds(namedBy: path) {
-      return .failure(.trashed(path: path))
-    }
-
-    guard stat(moved.path, &info) == 0 else { return .failure(.missing(path: path)) }
-
-    return .success(
-      ResolvedSource(
-        file: moved, bookmark: refreshedBookmark(for: moved, identity: info, stored: bookmark),
-        movedFrom: moved.path))
   }
 
-  /// The stored bookmark if it names the file at `identity` and is not stale. A new one otherwise.
-  private static func refreshedBookmark(for url: URL, identity: stat, stored: Data?) -> Data? {
-    if let stored {
-      var stale = false
-      var other = stat()
+  /// Whether the file `path` names is in a Trash, by its own names or through a link to its folder.
+  /// The file need not be there.
+  private func namesTrash(_ path: String, ask: SourceAsk) async -> Result<Bool, SourceAccessError> {
+    if TrashLocation.holds(path) { return .success(true) }
 
-      if let named = try? URL(
-        resolvingBookmarkData: stored, options: [.withoutUI, .withoutMounting], relativeTo: nil,
-        bookmarkDataIsStale: &stale),
-        !stale, stat(named.path, &other) == 0, other.st_dev == identity.st_dev,
-        other.st_ino == identity.st_ino
-      {
-        return stored
-      }
+    switch await lookups.look((path as NSString).deletingLastPathComponent, ask) {
+    case .there(_, let folder, _): return .success(TrashLocation.holds(folder))
+    case .refused: return .success(false)
+    case .unchecked(let reason): return .failure(.unchecked(path: path, reason: reason))
+    }
+  }
+
+  /// The bookmark to store for the file at `path`, which is `identity`. `following` is where
+  /// `stored` leads, when that is known already.
+  private func refreshed(
+    _ stored: Data, of path: String, identity: FileIdentity, ask: SourceAsk,
+    following: SourceBookmarkLook? = nil
+  ) async -> Data? {
+    let found: SourceBookmarkLook
+
+    if let following {
+      found = following
+    } else {
+      found = await lookups.follow(stored, path, ask)
     }
 
-    return try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+    switch found {
+    case .unchecked:
+      return stored
+
+    // Nothing says that it names another file, so it stays unless a new one can be made.
+    case .nowhere:
+      return await lookups.make(path, ask) ?? stored
+
+    case .found(let named, let isStale, _):
+      switch await lookups.look(named, ask) {
+      case .unchecked:
+        return stored
+
+      case .there(let other, _, _) where other == identity:
+        guard isStale else { return stored }
+
+        return await lookups.make(path, ask) ?? stored
+
+      case .refused(let code) where code != ENOENT && code != ENOTDIR:
+        return await lookups.make(path, ask) ?? stored
+
+      case .there, .refused:
+        return await lookups.make(path, ask)
+      }
+    }
   }
 }

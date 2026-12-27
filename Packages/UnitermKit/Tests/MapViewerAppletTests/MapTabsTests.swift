@@ -4,6 +4,7 @@ import AppletTestSupport
 import DirectoryTestSupport
 import Foundation
 import GeoData
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -39,7 +40,8 @@ final class MapTabsTests: XCTestCase {
     _ names: [String], places: PlaceServices = PlaceServices(), origin: StartOrigin = .user
   ) async throws -> (MapViewerApplet, RecordingHost) {
     let pane = MapViewerApplet(
-      startDirectory: nil, places: places, directories: DirectoryResolver.testing())
+      startDirectory: nil, places: places, directories: DirectoryResolver.testing(),
+      sources: .testing())
     let host = RecordingHost()
 
     pane.host = host
@@ -417,7 +419,8 @@ final class MapTabsTests: XCTestCase {
 
     let saved = AppletDescription(
       type: written.type, version: written.version, payload: .object(fields))
-    let restored = try MapViewerApplet(restoring: saved, directories: DirectoryResolver.testing())
+    let restored = try MapViewerApplet(
+      restoring: saved, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
 
     restored.host = host
@@ -442,7 +445,8 @@ final class MapTabsTests: XCTestCase {
   func testAnOlderOneTabDescriptionRestoresOneTab() async throws {
     let (pane, _) = try await rig(["a.geojson"])
     let restored = try MapViewerApplet(
-      restoring: pane.savedDescription(), directories: DirectoryResolver.testing())
+      restoring: pane.savedDescription(), directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     panes.append(restored)
 
@@ -454,7 +458,8 @@ final class MapTabsTests: XCTestCase {
   /// Catches a drop of many files that reads them all at once. At most the gate's limit read, and
   /// the rest wait for a slot.
   func testADropOfManyFilesReadsAtMostFourAtOnce() async throws {
-    let pane = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let pane = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     let script = ReadScript()
     let names = (0..<6).map { "f\($0).geojson" }
@@ -497,7 +502,8 @@ final class MapTabsTests: XCTestCase {
   private func fullGate() async throws -> (
     pane: MapViewerApplet, script: ReadScript, holds: [ReadHold], waiter: MapTab
   ) {
-    let pane = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let pane = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     let script = ReadScript()
     let names = (0..<5).map { "held\($0).geojson" }

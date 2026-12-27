@@ -80,7 +80,8 @@ public enum SourceLoader {
   @concurrent
   public static func load(
     path: String, bookmark: Data?, storedKind: SourceKind?, wanted: WantedImage?,
-    sort: ImageSort, types: SupportedImageTypes, source: SourceFile? = nil
+    sort: ImageSort, types: SupportedImageTypes, source: SourceFile? = nil,
+    sources: SourceResolver, ask: SourceAsk = SourceAsk()
   ) async -> Result<LoadedSource, SourceLoadFailure> {
     let checked: CheckedFile?
 
@@ -90,9 +91,77 @@ public enum SourceLoader {
       return .failure(.unchecked(error.localizedDescription))
     }
 
-    return loadBlocking(
-      path: path, bookmark: bookmark, storedKind: storedKind, wanted: wanted, sort: sort,
-      types: types, checked: checked)
+    var resolved: ResolvedSource
+
+    switch await sources.resolve(path: path, bookmark: bookmark, ask: ask) {
+    case .success(let found):
+      resolved = found
+
+    // The file was handed over open, so a path that has lost it since still has it to show.
+    case .failure(let error) where checked != nil:
+      var kept: Data?
+
+      if case .unchecked = error { kept = bookmark }
+
+      let file = URL(fileURLWithPath: path, isDirectory: storedKind == .folder)
+
+      resolved = ResolvedSource(file: file, bookmark: kept, movedFrom: nil)
+
+    case .failure(.unchecked(let at, let reason)):
+      return .failure(failure(.unchecked(path: at, reason: reason)))
+
+    case .failure(let error):
+      guard storedKind == .file, let candidate = sibling(of: path, wanted: wanted) else {
+        return .failure(.access(error))
+      }
+
+      switch await sources.resolve(path: candidate, bookmark: nil, ask: ask) {
+      case .success(let found):
+        resolved = ResolvedSource(file: found.file, bookmark: found.bookmark, movedFrom: candidate)
+
+      case .failure(.unchecked(let at, let reason)):
+        return .failure(failure(.unchecked(path: at, reason: reason)))
+
+      case .failure:
+        return .failure(.access(error))
+      }
+    }
+
+    var opened: OpenedSource
+
+    switch checked.map({ SourceOpener.open($0, path: resolved.file.path) })
+      ?? SourceOpener.open(path: resolved.file.path)
+    {
+    case .success(let source): opened = source
+    case .failure(let error): return .failure(.access(error))
+    }
+
+    if let storedKind, kind(of: opened) != storedKind {
+      let target = await sources.target(of: bookmark, otherThan: resolved.file.path, ask: ask)
+
+      if case .failure(let error) = target { return .failure(failure(error)) }
+
+      guard case .success(let moved?) = target,
+        case .success(let source) = SourceOpener.open(path: moved),
+        kind(of: source) == storedKind
+      else {
+        return .failure(.kindChanged(path: path, expected: storedKind))
+      }
+
+      opened = source
+      resolved = ResolvedSource(
+        file: URL(fileURLWithPath: moved, isDirectory: storedKind == .folder), bookmark: bookmark,
+        movedFrom: moved)
+    }
+
+    return loaded(opened, resolved: resolved, wanted: wanted, types: types, checked: checked)
+  }
+
+  /// A lookup that could not be made is told apart, since asking again may answer it.
+  private static func failure(_ error: SourceAccessError) -> SourceLoadFailure {
+    if case .unchecked = error { return .unchecked(error.localizedDescription) }
+
+    return .access(error)
   }
 
   /// Loads a source a controller named, which the host already opened inside the controller's read
@@ -104,22 +173,16 @@ public enum SourceLoader {
   @concurrent
   public static func load(
     opened: OpenedPath, scope: ReadScope, realPath: String, sort: ImageSort,
-    types: SupportedImageTypes
+    types: SupportedImageTypes, sources: SourceResolver
   ) async -> Result<LoadedSource, SourceLoadFailure> {
-    loadBlocking(opened: opened, scope: scope, realPath: realPath, sort: sort, types: types)
-  }
-
-  public static func loadBlocking(
-    opened: OpenedPath, scope: ReadScope, realPath: String, sort: ImageSort,
-    types: SupportedImageTypes
-  ) -> Result<LoadedSource, SourceLoadFailure> {
     let resolved: ResolvedSource
 
-    if case .success(let found) = SourceResolver.resolveBlocking(path: realPath, bookmark: nil) {
+    if case .success(let found) = await sources.resolve(path: realPath, bookmark: nil) {
       resolved = found
     } else {
       resolved = ResolvedSource(
-        file: URL(fileURLWithPath: realPath), bookmark: nil, movedFrom: nil)
+        file: URL(fileURLWithPath: realPath, isDirectory: opened.kind == .folder), bookmark: nil,
+        movedFrom: nil)
     }
 
     switch opened.kind {
@@ -169,50 +232,10 @@ public enum SourceLoader {
     folder.openFile(named: name)
   }
 
-  public static func loadBlocking(
-    path: String, bookmark: Data?, storedKind: SourceKind?, wanted: WantedImage?,
-    sort: ImageSort, types: SupportedImageTypes, checked: CheckedFile? = nil
+  private static func loaded(
+    _ opened: OpenedSource, resolved: ResolvedSource, wanted: WantedImage?,
+    types: SupportedImageTypes, checked: CheckedFile?
   ) -> Result<LoadedSource, SourceLoadFailure> {
-    var resolved: ResolvedSource
-
-    switch SourceResolver.resolveBlocking(path: path, bookmark: bookmark) {
-    case .success(let found):
-      resolved = found
-
-    // The file was handed over open, so a path that has lost it since still has it to show.
-    case .failure where checked != nil:
-      resolved = ResolvedSource(
-        file: URL(fileURLWithPath: path), bookmark: nil, movedFrom: nil)
-
-    case .failure(let error):
-      guard storedKind == .file, let sibling = siblingInOldFolder(of: path, wanted: wanted) else {
-        return .failure(.access(error))
-      }
-
-      resolved = sibling
-    }
-
-    var opened: OpenedSource
-
-    switch checked.map({ SourceOpener.open($0, path: resolved.file.path) })
-      ?? SourceOpener.open(path: resolved.file.path)
-    {
-    case .success(let source): opened = source
-    case .failure(let error): return .failure(.access(error))
-    }
-
-    if let storedKind, kind(of: opened) != storedKind {
-      guard let moved = bookmarkTarget(bookmark, differentFrom: resolved.file.path),
-        case .success(let source) = SourceOpener.open(path: moved.path),
-        kind(of: source) == storedKind
-      else {
-        return .failure(.kindChanged(path: path, expected: storedKind))
-      }
-
-      opened = source
-      resolved = ResolvedSource(file: moved, bookmark: bookmark, movedFrom: moved.path)
-    }
-
     switch opened {
     case .file(let file):
       guard types.supports(fileName: file.name) else {
@@ -277,20 +300,13 @@ public enum SourceLoader {
         resolved: resolved, kind: .file, folder: folder, folderNotListed: false, image: image))
   }
 
-  /// The wanted image in the folder the stored path used to be in, when the stored file and its
-  /// bookmark are both gone. The result names that image as where the source moved to.
-  private static func siblingInOldFolder(of path: String, wanted: WantedImage?)
-    -> ResolvedSource?
-  {
+  /// Where the wanted image would be in the folder the stored path used to be in, for when the
+  /// stored file and its bookmark are both gone.
+  private static func sibling(of path: String, wanted: WantedImage?) -> String? {
     guard let wanted, !wanted.name.contains("/"), !wanted.name.isEmpty else { return nil }
 
-    let candidate = ((path as NSString).deletingLastPathComponent as NSString)
+    return ((path as NSString).deletingLastPathComponent as NSString)
       .appendingPathComponent(wanted.name)
-
-    guard case .success(let found) = SourceResolver.resolveBlocking(path: candidate, bookmark: nil)
-    else { return nil }
-
-    return ResolvedSource(file: found.file, bookmark: found.bookmark, movedFrom: candidate)
   }
 
   private static func kind(of source: OpenedSource) -> SourceKind {
@@ -298,20 +314,5 @@ public enum SourceLoader {
     case .file: return .file
     case .folder: return .folder
     }
-  }
-
-  private static func bookmarkTarget(_ bookmark: Data?, differentFrom path: String) -> URL? {
-    guard let bookmark else { return nil }
-
-    var stale = false
-
-    guard
-      let url = try? URL(
-        resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil,
-        bookmarkDataIsStale: &stale),
-      url.path != path
-    else { return nil }
-
-    return url
   }
 }

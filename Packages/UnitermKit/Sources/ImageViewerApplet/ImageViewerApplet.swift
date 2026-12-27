@@ -67,6 +67,14 @@ final class ImageTab: ViewerTab {
 
   /// What the current load reads its file from, when it was handed one.
   private(set) var currentSource: SourceFile?
+
+  /// Renews the bookmark of the tab's file once the image is shown.
+  private let bookmarkRenewal = BookmarkRenewal()
+
+  /// Set when the last load could not check the tab's path or bookmark, so the pane offers to try
+  /// again.
+  private var lookupUnanswered = false
+
   var loadGeneration = 0
 
   /// The file loading beside the one on screen, and the load that waits for it. A later load
@@ -389,30 +397,34 @@ final class ImageTab: ViewerTab {
   /// Opens a source by path, as the user named it or a restore stored it.
   func begin(
     path: String, bookmark: Data?, wanted: WantedImage?, origin: LoadOrigin,
-    source: SourceFile? = nil
+    source: SourceFile? = nil, ask: SourceAsk = SourceAsk()
   ) {
     let storedKind = record.kind
     let sort = record.sort
     let supported = types
 
+    guard let sources = pane?.sources else { return }
+
     startLoading(wanted: wanted, origin: origin, reading: source) {
       await SourceLoader.load(
         path: path, bookmark: bookmark, storedKind: storedKind, wanted: wanted, sort: sort,
-        types: supported, source: source)
+        types: supported, source: source, sources: sources, ask: ask)
     }
   }
 
   /// Asks again for a file that could not be looked at again, through a helper, and at once when
   /// the user asked. False when that is not why the tab shows none.
   func tryAgain(atOnce: Bool) -> Bool {
-    guard let path = record.path, let source = currentSource?.retried(atOnce: atOnce) else {
-      return false
-    }
+    guard let path = record.path else { return false }
+
+    let source = currentSource?.retried(atOnce: atOnce)
+
+    guard source != nil || lookupUnanswered else { return false }
 
     begin(
       path: path, bookmark: record.bookmark,
       wanted: record.current.map { WantedImage(name: $0, modified: record.currentModified) },
-      origin: .user, source: source)
+      origin: .user, source: source, ask: SourceAsk(again: atOnce))
 
     return true
   }
@@ -448,7 +460,9 @@ final class ImageTab: ViewerTab {
   ) {
     exitZoom()
     loading?.cancel()
+    bookmarkRenewal.cancel()
     currentSource = source
+    lookupUnanswered = false
     loadGeneration += 1
     loadOrigin = origin
     drivenLoad = nil
@@ -486,6 +500,8 @@ final class ImageTab: ViewerTab {
       // A drive that did not answer may answer the next time.
       if case .unchecked = failure { offersRetry = true }
 
+      lookupUnanswered = offersRetry
+
       phase = .problem(
         PaneMessage(
           text: failure.localizedDescription, offersOpen: true, offersRetry: offersRetry))
@@ -498,11 +514,23 @@ final class ImageTab: ViewerTab {
     }
   }
 
+  private func renewBookmark(of source: ResolvedSource) {
+    guard let sources = pane?.sources else { return }
+
+    bookmarkRenewal.start(source, using: sources) { [weak self] renewed in
+      guard let self, !closed, record.bookmark == source.bookmark else { return }
+
+      record.bookmark = renewed
+      refresh()
+    }
+  }
+
   /// Takes a source that has loaded. The image, when it is known now, shows at once: from `decoded`
   /// when an aside load already decoded it, and through the helper otherwise.
   func adopt(_ loaded: LoadedSource, image: OpenedImageFile?, decoded: Shot?) {
     record.bookmark = loaded.resolved.bookmark
     record.kind = loaded.kind
+    renewBookmark(of: loaded.resolved)
 
     if let movedFrom = loaded.resolved.movedFrom {
       record.path = movedFrom
@@ -1241,6 +1269,7 @@ final class ImageTab: ViewerTab {
     remote.close()
     supersedeAside()
     loading?.cancel()
+    bookmarkRenewal.cancel()
     resizeCheck?.cancel()
     scanTask?.cancel()
     cancelNavigation()

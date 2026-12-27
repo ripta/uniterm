@@ -5,6 +5,7 @@ import DirectoryTestSupport
 import Foundation
 import GeoData
 import MapKit
+import SourceTestSupport
 import Theme
 import XCTest
 
@@ -105,7 +106,8 @@ final class MapFileTests: XCTestCase {
         GeoFixtures.polygon,
       ]))
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -137,7 +139,8 @@ final class MapFileTests: XCTestCase {
       "b.geojson",
       GeoFixtures.collection([GeoFixtures.point("B", 2, 2), GeoFixtures.point("C", 3, 3)]))
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     try await load(applet, first)
     XCTAssertEqual(applet.content.pins(layer: .file).map(\.label), ["A"])
@@ -164,7 +167,8 @@ final class MapFileTests: XCTestCase {
     let locked = try scratch.write("locked.geojson", GeoFixtures.collection([]))
     XCTAssertEqual(chmod(locked.path, 0o000), 0)
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     let cases: [(URL, String)] = [
       (bad, "is not valid GeoJSON"), (missing, "is missing"), (folder, "is a folder"),
@@ -195,7 +199,8 @@ final class MapFileTests: XCTestCase {
     let scratch = try GeoScratch(self)
     let file = try scratch.writeSparse("big.geojson", bytes: GeoJSONLimits().maxBytes + 1)
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     try await load(applet, file)
 
@@ -212,7 +217,8 @@ final class MapFileTests: XCTestCase {
     let big = try scratch.writeSparse("big.geojson", bytes: GeoJSONLimits().maxBytes + 1)
     let bad = try scratch.write("bad.geojson", "{ not json")
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     for file in [big, bad] {
       try await load(applet, file)
@@ -232,7 +238,8 @@ final class MapFileTests: XCTestCase {
     let features = (0...bound).map { GeoFixtures.point("P\($0)", Double($0 % 360) - 180, 0) }
     let file = try scratch.write("many.geojson", GeoFixtures.collection(features))
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     try await load(applet, file)
 
@@ -257,7 +264,8 @@ final class MapFileTests: XCTestCase {
         GeoFixtures.point("C", 3, 3, extra: ##""marker-color":"#d20f39","marker-symbol":"K""##),
       ]))
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     try await load(applet, file)
 
@@ -278,7 +286,8 @@ final class MapFileTests: XCTestCase {
     let file = try scratch.write(
       "a.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     XCTAssertFalse(applet.canClearFile)
 
@@ -299,7 +308,7 @@ final class MapFileTests: XCTestCase {
     XCTAssertEqual(stored.fileAccent, "blue")
 
     let rebuilt = try MapViewerApplet(
-      restoring: applet.describe(), directories: DirectoryResolver.testing())
+      restoring: applet.describe(), directories: DirectoryResolver.testing(), sources: .testing())
     rebuilt.start(origin: .user)
     await rebuilt.opening?.value
 
@@ -313,7 +322,8 @@ final class MapFileTests: XCTestCase {
     let file = try scratch.write(
       "a.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     applet.replaceSource(with: file, startDirectory: scratch.url.path)
     let running = applet.opening
@@ -331,14 +341,15 @@ final class MapFileTests: XCTestCase {
     let file = try scratch.write(
       "a.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
 
-    let original = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let original = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     try await load(original, file)
 
     let description = original.describe()
     let region = try MapViewerDescription.decode(description).region
 
     let restored = try MapViewerApplet(
-      restoring: description, directories: DirectoryResolver.testing())
+      restoring: description, directories: DirectoryResolver.testing(), sources: .testing())
 
     XCTAssertTrue(restored.filePinsShown.isEmpty)
     XCTAssertEqual(restored.describe(), description)
@@ -359,7 +370,8 @@ final class MapFileTests: XCTestCase {
     let old = try scratch.write(
       "old.geojson", GeoFixtures.collection([GeoFixtures.point("Old", 1, 1)]))
 
-    let original = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let original = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     try await load(original, old)
 
     let description = original.describe()
@@ -367,7 +379,7 @@ final class MapFileTests: XCTestCase {
     try FileManager.default.moveItem(at: old, to: moved)
 
     let found = try MapViewerApplet(
-      restoring: description, directories: DirectoryResolver.testing())
+      restoring: description, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     found.host = host
     found.start(origin: .user)
@@ -386,7 +398,8 @@ final class MapFileTests: XCTestCase {
     _ = try scratch.write(
       "old.geojson", GeoFixtures.collection([GeoFixtures.point("Fresh", 2, 2)]))
 
-    let wins = try MapViewerApplet(restoring: description, directories: DirectoryResolver.testing())
+    let wins = try MapViewerApplet(
+      restoring: description, directories: DirectoryResolver.testing(), sources: .testing())
     wins.start(origin: .user)
     await wins.opening?.value
 
@@ -401,7 +414,7 @@ final class MapFileTests: XCTestCase {
     let description = try MapViewerDescription(path: path).appletDescription()
 
     let applet = try MapViewerApplet(
-      restoring: description, directories: DirectoryResolver.testing())
+      restoring: description, directories: DirectoryResolver.testing(), sources: .testing())
     applet.start(origin: .user)
     await applet.opening?.value
 
@@ -419,7 +432,7 @@ final class MapFileTests: XCTestCase {
 
     let applet = try MapViewerApplet(
       restoring: MapViewerDescription(fileAccent: "base").appletDescription(),
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
 
     XCTAssertEqual(applet.fileAccent, .blue)
     XCTAssertEqual(try MapViewerDescription.decode(applet.describe()).fileAccent, "base")
@@ -430,7 +443,7 @@ final class MapFileTests: XCTestCase {
 
     let kept = try MapViewerApplet(
       restoring: MapViewerDescription(fileAccent: "teal").appletDescription(),
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
 
     XCTAssertEqual(kept.fileAccent, .teal)
   }
@@ -448,7 +461,7 @@ final class MapFileTests: XCTestCase {
       "chosen.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
 
     let applet = MapViewerApplet(
-      startDirectory: start.path, directories: DirectoryResolver.testing())
+      startDirectory: start.path, directories: DirectoryResolver.testing(), sources: .testing())
     var requested: OpenPanelRequest?
 
     let added = await SourceOpening.open(
@@ -478,7 +491,8 @@ final class MapFileTests: XCTestCase {
     let second = try scratch.write(
       "b.geojson", GeoFixtures.collection([GeoFixtures.point("B", 1, 1)]))
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -508,7 +522,8 @@ final class MapFileTests: XCTestCase {
     let second = try scratch.write(
       "b.geojson", GeoFixtures.collection([GeoFixtures.point("B", 1, 1)]))
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -531,7 +546,8 @@ final class MapFileTests: XCTestCase {
       "a.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
     let bad = try scratch.write("broken.geojson", #"{ "type": "FeatureCollection", "features": ["#)
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -561,7 +577,8 @@ final class MapFileTests: XCTestCase {
     XCTAssertEqual(open.title, "Open in This Pane\u{2026}")
     XCTAssertNil(clear.key)
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     XCTAssertTrue(open.isAvailable(applet))
     XCTAssertFalse(clear.isAvailable(applet))
@@ -581,7 +598,8 @@ final class MapFileTests: XCTestCase {
   /// pane records the fitted region.
   func testZoomToFitPinsShowsEveryPinAndIsSaved() async throws {
     let fit = try XCTUnwrap(MapViewerApplet.commandSet.commands.first { $0.name == "zoom-to-pins" })
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -638,7 +656,8 @@ final class MapNoticePlacementTests: XCTestCase {
     let file = try scratch.write(
       "mixed.geojson",
       GeoFixtures.collection([GeoFixtures.point("A", 1, 1), GeoFixtures.line, GeoFixtures.polygon]))
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -679,7 +698,8 @@ final class MapNoticePlacementTests: XCTestCase {
   /// segment holds while the failure does. A good load ends the segment.
   func testAFailureOverUsableTilesIsOneWarningAndASegment() async throws {
     let scratch = try GeoScratch(self)
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -705,7 +725,8 @@ final class MapNoticePlacementTests: XCTestCase {
   /// the pane explains the failure and the history gets one warning. The bar takes no turn for it.
   func testAFailureWithNothingElseOnTheMapIsExplainedInThePaneAndRecordedOnce() async throws {
     let scratch = try GeoScratch(self)
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -728,7 +749,8 @@ final class MapNoticePlacementTests: XCTestCase {
   /// content, so the pane stops explaining once the pin shows.
   func testPinsKeepAFailureOffThePane() async throws {
     let scratch = try GeoScratch(self)
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -749,7 +771,8 @@ final class MapNoticePlacementTests: XCTestCase {
   /// wait at once and drops the old failure's segment.
   func testANewLoadReplacesTheOldFailureAtOnce() async throws {
     let scratch = try GeoScratch(self)
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -774,7 +797,8 @@ final class MapNoticePlacementTests: XCTestCase {
   /// first one's failure is never posted, recorded, or shown.
   func testALoadReplacedInFlightNeverReportsItsFailure() async throws {
     let scratch = try GeoScratch(self)
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -797,7 +821,8 @@ final class MapNoticePlacementTests: XCTestCase {
   /// reports. After the clear, no hidden-points segment and no failure remain.
   func testClearingForgetsTheCountsAndACancelledLoadStaysQuiet() async throws {
     let scratch = try GeoScratch(self)
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
 

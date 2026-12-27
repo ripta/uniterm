@@ -68,6 +68,13 @@ final class TextTab: ViewerTab {
   /// What the current load reads its file from, when it was handed one.
   private(set) var currentSource: SourceFile?
 
+  /// Renews the bookmark of the tab's file once the file is shown.
+  private let bookmarkRenewal = BookmarkRenewal()
+
+  /// Set when the last load could not check the tab's path or bookmark, so the pane offers to try
+  /// again. It says whether that load would have followed the bookmark to a moved file.
+  private var unansweredFollows: Bool?
+
   /// The content loading beside the document on screen, and the task that returns when it
   /// commits. A later load supersedes the one running. The generation tells a task whether it is
   /// still the current one.
@@ -339,7 +346,8 @@ final class TextTab: ViewerTab {
   /// stored path alone.
   private func open(
     path: String, bookmark: Data?, anchor: TextViewerAnchor?, origin: LoadOrigin,
-    reloading: Bool = false, source: SourceFile? = nil
+    reloading: Bool = false, source: SourceFile? = nil, ask: SourceAsk = SourceAsk(),
+    followingAgain: Bool = false
   ) {
     startLoad(origin: origin, reading: source)
     record.inlineContent = false
@@ -358,12 +366,15 @@ final class TextTab: ViewerTab {
     }
 
     let generation = openGeneration
-    let followed = reloading ? nil : bookmark
+    let follows = !reloading || followingAgain
 
     if !keepsRender { showMessage("Opening\u{2026}", offersOpen: false) }
 
     opening = Task { [weak self] in
-      let result = await SourceResolver.resolve(path: path, bookmark: followed)
+      guard let sources = self?.pane?.sources else { return }
+
+      let result = await sources.resolve(
+        path: path, bookmark: bookmark, followsBookmark: follows, ask: ask)
 
       guard let self, generation == self.openGeneration, !self.closed else { return }
 
@@ -379,12 +390,22 @@ final class TextTab: ViewerTab {
           self.resolvedNotice = "Moved. Found at \(movedFrom)."
         }
 
+        self.bookmarkRenewal.start(resolved, using: sources) { [weak self] renewed in
+          guard let self, !self.closed, self.record.bookmark == resolved.bookmark else { return }
+
+          self.record.bookmark = renewed
+          self.refresh()
+        }
+
       // The file was handed over open, so a path that has lost it since still has it to show.
       case .failure where source?.isChecked == true:
-        file = URL(fileURLWithPath: path)
+        file = URL(fileURLWithPath: path, isDirectory: false)
 
       case .failure(let error):
         self.describesFromRecord = false
+
+        if case .unchecked = error { self.unansweredFollows = follows }
+
         self.fail(error.errorDescription ?? "The file could not be opened.", .unreadable)
         return
       }
@@ -444,6 +465,7 @@ final class TextTab: ViewerTab {
     resolvedNotice = nil
     reloadNotice = nil
     reloadQueued = false
+    unansweredFollows = nil
     pane?.notices.reset(id)
     remote.supersedeLoad(tab: id)
     inline = nil
@@ -582,7 +604,9 @@ final class TextTab: ViewerTab {
     watcher?.stop()
     watchedPath = path
     watchedExists = true
-    watcher = FileWatcher(url: URL(fileURLWithPath: path), policy: watchPolicy) {
+    let url = URL(fileURLWithPath: path, isDirectory: false)
+
+    watcher = FileWatcher(url: url, policy: watchPolicy) {
       [weak self] signature in
       self?.fileChanged(signature)
     }
@@ -653,6 +677,7 @@ final class TextTab: ViewerTab {
   private func cancelLoad() {
     opening?.cancel()
     opening = nil
+    bookmarkRenewal.cancel()
     job?.cancel()
     job = nil
   }
@@ -1243,7 +1268,7 @@ final class TextTab: ViewerTab {
     textLength = nil
 
     showMessage(text, offersOpen: true)
-    if currentSource?.isUnanswered == true { content.offerTryAgain() }
+    if unansweredFollows != nil || currentSource?.isUnanswered == true { content.offerTryAgain() }
     messageText = text
     refresh()
   }
@@ -1532,9 +1557,12 @@ final class TextTab: ViewerTab {
     // user. A reload that uniterm starts itself goes by the path.
     let again = origin == .user ? currentSource?.retried(atOnce: !byProgram) : nil
 
+    // A first load that could not check its path has yet to look for a moved file.
     open(
       path: path, bookmark: record.bookmark, anchor: anchor ?? currentAnchor() ?? record.anchor,
-      origin: origin, reloading: true, source: again)
+      origin: origin, reloading: true, source: again,
+      ask: SourceAsk(again: origin == .user && !byProgram),
+      followingAgain: unansweredFollows == true)
   }
 
   /// Ends the tab's work and its hold on memory. The tab's page, watcher, helper, and loads go.

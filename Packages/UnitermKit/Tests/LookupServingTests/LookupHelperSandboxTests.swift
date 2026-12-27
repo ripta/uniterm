@@ -202,9 +202,28 @@ final class LookupHelperSandboxTests: XCTestCase {
 
     let found = try ask(.resolveBookmark(request: 2, bookmark: bookmark)).message
 
-    guard case .resolved(_, let moved, _) = found else { return XCTFail("\(found)") }
+    guard case .resolved(_, let moved, _, let isInTrash) = found else {
+      return XCTFail("\(found)")
+    }
 
     XCTAssertEqual(moved, try path(folder + "/inner/moved.txt"))
+    XCTAssertFalse(isInTrash)
+  }
+
+  /// Catches a profile under which the system cannot say that a file is in a Trash.
+  func testABookmarkOfAFileMovedIntoATrashSaysSo() throws {
+    let made = try ask(.makeBookmark(request: 1, path: try path(folder + "/notes.txt"))).message
+
+    guard case .bookmark(_, let bookmark) = made else { return XCTFail("\(made)") }
+
+    XCTAssertEqual(mkdir(folder + "/.Trash", 0o700), 0)
+    XCTAssertEqual(rename(folder + "/notes.txt", folder + "/.Trash/notes.txt"), 0)
+
+    let found = try ask(.resolveBookmark(request: 2, bookmark: bookmark)).message
+
+    guard case .resolved(_, _, _, let isInTrash) = found else { return XCTFail("\(found)") }
+
+    XCTAssertTrue(isInTrash)
   }
 
   /// Catches a profile under which only a file on the temporary folder's own volume is found. The
@@ -227,7 +246,7 @@ final class LookupHelperSandboxTests: XCTestCase {
 
     let found = try ask(.resolveBookmark(request: 2, bookmark: bookmark)).message
 
-    guard case .resolved(_, let resolved, _) = found else { return XCTFail("\(found)") }
+    guard case .resolved(_, let resolved, _, _) = found else { return XCTFail("\(found)") }
 
     XCTAssertEqual(resolved, try path(file))
   }

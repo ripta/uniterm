@@ -5,6 +5,7 @@ import DirectoryTestSupport
 import ImageTestSupport
 import ImageViewerModel
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import ImageViewerApplet
@@ -238,7 +239,7 @@ final class ImageViewerTabsTests: XCTestCase {
       restoring: pane.describe(), settings: Harness.settings(),
       helperBudget: ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
 
     let (_, restoredHost) = panes.prepare(restored)
 

@@ -1,5 +1,6 @@
 import AppletKit
 import DirectoryTestSupport
+import SourceTestSupport
 import TableData
 import XCTest
 
@@ -28,7 +29,7 @@ final class DataViewerInspectionTests: XCTestCase {
 
     let applet = try DataViewerApplet(
       restoring: description.appletDescription(), budget: makeBudget(),
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
 
     let shown = fields(applet)
 
@@ -52,7 +53,8 @@ final class DataViewerInspectionTests: XCTestCase {
   /// Catches a pane with nothing open that invents a file.
   func testAnEmptyPaneHoldsNone() {
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     let shown = fields(applet)
 
     XCTAssertEqual(shown["path"], AppletInspectionField.Value.none)
@@ -64,7 +66,8 @@ final class DataViewerInspectionTests: XCTestCase {
   /// viewer has no open, so the message names send.
   func testAProgramsTabOpenIsRefusedAndNamesSend() {
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     XCTAssertTrue(applet.programTabOpenRefusal.contains("no open command"))
     XCTAssertTrue(applet.programTabOpenRefusal.contains("Use send"))

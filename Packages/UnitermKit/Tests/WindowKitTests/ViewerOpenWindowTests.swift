@@ -8,6 +8,7 @@ import PaneModel
 import ScriptHost
 import ScriptWire
 import SourceAccess
+import SourceTestSupport
 import StatusKit
 import XCTest
 
@@ -229,7 +230,8 @@ final class ViewerOpenWindowTests: XCTestCase {
     let fixture = try makeFixture()
     let controller = try fixture.openWindow()
     let applet = try ImageViewerApplet.opening(
-      base.appendingPathComponent("a.png"), startDirectory: base.path, directories: .testing())
+      base.appendingPathComponent("a.png"), startDirectory: base.path, directories: .testing(),
+      sources: .testing())
 
     fixture.nextApplet = { applet }
     controller.openPane(.imageViewer, axis: .row)

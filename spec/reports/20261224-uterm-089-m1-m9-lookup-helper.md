@@ -634,3 +634,29 @@ tab files come last.
   user's.
 - **Crash reports:** the VM listed aborts of the document decoder, image decoder, and list converter helpers. None names
   uniterm. Their cause was not checked.
+
+## M8: viewers' watches, bookmarks, and folder listings
+
+### Bookmarks and the Trash
+
+- **What it does:** the four viewers find a moved file, and learn whether a file is in the Trash, through the lookup
+  helpers. A file that could not be checked is its own answer, with Try Again, also for a restored tab. A map never
+  follows its bookmark on such an answer. A file on a healthy drive opens at once, and its bookmark is renewed after
+  that.
+- **Checks:** `make fmt`, `make lint`, and `make check` pass. The full package run on the final files had 8,893 tests,
+  49 skipped and no failures. The sandbox run had 34 tests, the fuzz run 37, and five UI classes 118, all with no
+  failures. Those three ran before one test file's last edit, and no product file changed after them.
+- **First full run after the rebase:** this part's first package run was also the first on the rebased branch, and it
+  had no failures.
+- **Probe:** in the VM, `getRelationship` in the helper's sandbox told a file in the Trash from an ordinary one, on the
+  startup disk and on a disk image. The VM has System Integrity Protection off, so a Trash that macOS protects from the
+  helper was not tried.
+- **Review:** no way was found for a map to take on a path that the user did not open. Five problems were fixed. A URL
+  built without its kind looked at the disk on the main thread. A replaced map load was reported as a failure. A closed
+  map tab kept a stuck helper alive. A damaged bookmark offered a Try Again that could not work. One As built line was
+  wrong.
+- **New check:** `scripts/check-file-url-kind.sh` runs in `make check`, and refuses a file URL built without its kind in
+  the viewers, WindowKit, and SourceAccess.
+- **Best guesses:** a bookmark is asked of the drive that it names while that drive is mounted. This was not tried with
+  a frozen share. A bookmark is kept unless it is known to name another file. The rest are in the Decision Log.
+- **Still open:** `appendingPathComponent` can look at the disk in the same way, and those calls were not swept.

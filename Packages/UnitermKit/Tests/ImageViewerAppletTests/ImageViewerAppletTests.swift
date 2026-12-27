@@ -5,6 +5,7 @@ import DirectoryTestSupport
 import ImageTestSupport
 import ImageViewerModel
 import ImageWire
+import SourceTestSupport
 import StatusKit
 import XCTest
 
@@ -36,7 +37,7 @@ final class ImageViewerAppletTests: XCTestCase {
       startDirectory: startDirectory ?? folder.path, settings: settings ?? Harness.settings(),
       helperBudget: helperBudget ?? ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: bitmapBudget ?? ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
 
     return attach(pane)
   }
@@ -49,7 +50,7 @@ final class ImageViewerAppletTests: XCTestCase {
       restoring: description, settings: settings ?? Harness.settings(),
       helperBudget: helperBudget ?? ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: bitmapBudget ?? ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
 
     return attach(pane)
   }
@@ -455,7 +456,8 @@ final class ImageViewerAppletTests: XCTestCase {
     let newer = AppletDescription(type: "image-viewer", version: 2, payload: .object([:]))
 
     XCTAssertThrowsError(
-      try ImageViewerApplet(restoring: newer, directories: DirectoryResolver.testing()))
+      try ImageViewerApplet(
+        restoring: newer, directories: DirectoryResolver.testing(), sources: .testing()))
   }
 
   /// Catches the open panel offering the wrong types. Before a helper answers, it accepts images

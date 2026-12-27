@@ -57,11 +57,11 @@ private struct ScriptedLookups: LookupOperations {
   func makeBookmark(_ path: LookupPath) -> Result<Data, LookupFailure> { .success(path.bytes) }
 
   func resolveBookmark(_ bookmark: Data)
-    -> Result<(path: LookupPath, isStale: Bool), LookupFailure>
+    -> Result<LookupBookmarkTarget, LookupFailure>
   {
     guard let path = LookupPath(bytes: bookmark) else { return .failure(.posix(ENOENT)) }
 
-    return .success((path, false))
+    return .success(LookupBookmarkTarget(path: path, isStale: false, isInTrash: false))
   }
 
   var onOpen: @Sendable (LookupPath) -> Result<LookupOpenedFile, LookupFailure> = { _ in

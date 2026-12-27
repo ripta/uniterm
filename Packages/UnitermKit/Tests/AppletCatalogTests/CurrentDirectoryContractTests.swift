@@ -12,6 +12,7 @@ import LookupTestSupport
 import MapViewerApplet
 import QuestionsApplet
 import ReplApplet
+import SourceTestSupport
 import TerminalApplet
 import TerminalSurface
 import TextViewerApplet
@@ -55,33 +56,36 @@ final class CurrentDirectoryContractTests: XCTestCase {
         return [applet, waiting]
       },
       "data-viewer": Entry(expected: gone) { _ in
-        let empty = DataViewerApplet(startDirectory: gone, directories: .testing())
+        let empty = DataViewerApplet(
+          startDirectory: gone, directories: .testing(), sources: .testing())
         let withFile = try DataViewerApplet(
           restoring: DataViewerDescription(startDirectory: "/", path: gone + "/x.csv")
-            .appletDescription(), directories: .testing())
+            .appletDescription(), directories: .testing(), sources: .testing())
 
         return [empty, withFile]
       },
       "map-viewer": Entry(expected: gone) { _ in
-        let empty = MapViewerApplet(startDirectory: gone, directories: .testing())
+        let empty = MapViewerApplet(
+          startDirectory: gone, directories: .testing(), sources: .testing())
         let withFile = try MapViewerApplet(
           restoring: MapViewerDescription(startDirectory: "/", path: gone + "/x.geojson")
-            .appletDescription(), directories: .testing())
+            .appletDescription(), directories: .testing(), sources: .testing())
 
         return [empty, withFile]
       },
       "text-viewer": Entry(expected: gone) { _ in
-        [TextViewerApplet(startDirectory: gone, directories: .testing())]
+        [TextViewerApplet(startDirectory: gone, directories: .testing(), sources: .testing())]
       },
       "image-viewer": Entry(expected: gone) { _ in
-        let empty = ImageViewerApplet(startDirectory: gone, directories: .testing())
+        let empty = ImageViewerApplet(
+          startDirectory: gone, directories: .testing(), sources: .testing())
         let withFile = try ImageViewerApplet(
           restoring: ImageViewerDescription(startDirectory: "/", path: gone + "/x.png")
-            .appletDescription(), directories: .testing())
+            .appletDescription(), directories: .testing(), sources: .testing())
 
         let folder = try ImageViewerApplet(
           restoring: ImageViewerDescription(startDirectory: "/", path: gone, kind: .folder)
-            .appletDescription(), directories: .testing())
+            .appletDescription(), directories: .testing(), sources: .testing())
 
         return [empty, withFile, folder]
       },

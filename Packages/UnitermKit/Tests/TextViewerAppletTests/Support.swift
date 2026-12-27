@@ -7,6 +7,7 @@ import DirectoryTestSupport
 import DocumentTestSupport
 import FileWatching
 import HelperHost
+import SourceTestSupport
 import XCTest
 
 @testable import TextViewerApplet
@@ -82,7 +83,8 @@ enum Harness {
     host: RecordingHost? = nil, watching: WatchPolicy = silentWatch
   ) -> TextViewerApplet {
     let applet = TextViewerApplet(
-      startDirectory: startDirectory, settings: settings, directories: DirectoryResolver.testing())
+      startDirectory: startDirectory, settings: settings, directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     applet.watchPolicy = watching
     applet.host = host
@@ -96,7 +98,7 @@ enum Harness {
   ) throws -> TextViewerApplet {
     let applet = try TextViewerApplet(
       restoring: description.appletDescription(), settings: settings,
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
 
     applet.watchPolicy = watching
     applet.host = host
@@ -110,7 +112,8 @@ enum Harness {
     host: RecordingHost? = nil, watching: WatchPolicy = silentWatch
   ) throws -> TextViewerApplet {
     let applet = try TextViewerApplet(
-      restoring: description, settings: settings, directories: DirectoryResolver.testing())
+      restoring: description, settings: settings, directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     applet.watchPolicy = watching
     applet.host = host

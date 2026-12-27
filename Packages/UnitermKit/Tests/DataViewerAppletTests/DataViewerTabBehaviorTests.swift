@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
+import SourceTestSupport
 import StatusKit
 import TableData
 import XCTest
@@ -27,7 +28,8 @@ final class DataViewerTabBehaviorTests: XCTestCase {
     let scratch = try Scratch(self)
     let script = LoadScript()
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: budget ?? makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: budget ?? makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     let host = RecordingHost()
 
     applet.host = host
@@ -310,7 +312,8 @@ final class DataViewerTabBehaviorTests: XCTestCase {
     XCTAssertEqual(applet.publishedTabs.selected, again)
 
     let restored = try DataViewerApplet(
-      restoring: applet.describe(), budget: makeBudget(), directories: DirectoryResolver.testing())
+      restoring: applet.describe(), budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     XCTAssertEqual(restored.tabs.map { $0.primary.isSelected }, [false, false, true])
   }
@@ -334,7 +337,7 @@ final class DataViewerTabBehaviorTests: XCTestCase {
 
     let restored = try DataViewerApplet(
       restoring: rig.applet.describe(), budget: makeBudget(),
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
     let script = LoadScript()
 
     restored.sessionLoader = script.loader
@@ -381,7 +384,8 @@ final class DataViewerTabBehaviorTests: XCTestCase {
       type: planted.type, version: planted.version, payload: .object(fields))
 
     let restored = try DataViewerApplet(
-      restoring: planted, budget: makeBudget(), directories: DirectoryResolver.testing())
+      restoring: planted, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     restored.sessionLoader = rig.script.loader
     restored.start(origin: .restore)
