@@ -1183,7 +1183,7 @@ Amended 2026-12-25; see Decision Log.
 
 ### M9: Viewers' reads take turns for each drive
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 
 - With reads stuck on a dead drive, a viewer opens a file from another drive at once.
 - No viewer's read runs on Swift's shared threads.

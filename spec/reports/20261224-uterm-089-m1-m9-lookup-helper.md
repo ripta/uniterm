@@ -741,3 +741,11 @@ tab files come last.
   comparison of the bytes shows.
 - **M8 is done.** The commits are the ones under the headings above, and "Open and step through images in the lookup
   helpers".
+
+## The rebase before M9
+
+- The user asked for `develop` to be rebased onto upstream again before M9. It was done after M8, with a clean tree, and
+  not pushed. The run still starts from the snip commit after "Schedule UTERM-089".
+- 21 commits that had already landed dropped out, and so did one snip marker that had become redundant.
+- One conflict: both sides had added an entry at the same place in `spec/flaky-tests.md`. Both entries stay. "Wait for
+  the wheel in the page's log in the browser scroll test" is the only commit whose content changed.
