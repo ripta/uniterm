@@ -659,11 +659,12 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
       "the page never went busy. \(server.requests)")
   }
 
-  /// Catches a busy page that keeps the screen after the user's Esc. WebKit cannot leave while the
-  /// page's process is busy, so the panel shows after the bound over the screen the page still
-  /// holds, and it takes the keyboard there. Replace Page ends the page, frees the screen, and loads
-  /// the page again in its tab.
-  func testABusyPageAfterTheUsersEscShowsThePanelAndReplacePageGivesTheScreenBack() throws {
+  /// Catches a busy page that keeps the screen after the user's Esc, Keep Waiting that ends the page,
+  /// an Esc after it that starts nothing, and Replace Page that leaves the screen taken. WebKit cannot
+  /// leave while the page's process is busy, so the panel shows after the bound over the screen the
+  /// page still holds, and it takes the keyboard there. Replace Page ends the page, frees the screen,
+  /// and loads the page again in its tab.
+  func testABusyPageAfterTheUsersEscShowsThePanelWhoseButtonsKeepWaitingAndReplaceThePage() throws {
     try server.write(page: "busy.html", Self.busy)
 
     let (app, window) = try launch("/busy.html")
@@ -677,27 +678,6 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
 
     XCTAssertTrue(holds("panel-key: true"), "the panel did not take the keyboard. \(describe())")
     XCTAssertTrue(holds("webkit-window: true"), "WebKit's window was not up under the panel")
-    XCTAssertEqual(fullscreenDo("panel-click replace"), "done")
-    XCTAssertTrue(waitFor("panel: false"), "the panel stayed after Replace Page")
-    XCTAssertTrue(waitFor("webkit-window: false"), "WebKit's window stayed up")
-
-    XCTAssertTrue(
-      server.waitForRequest("GET /busy.html", count: 2),
-      "the page did not load again in its tab. \(server.requests)")
-  }
-
-  /// Catches Keep Waiting that ends the page, and an Esc after it that starts nothing.
-  func testKeepWaitingEndsNothingAndTheNextEscAsksAgain() throws {
-    try server.write(page: "busy.html", Self.busy)
-
-    let (app, window) = try launch("/busy.html")
-
-    try fillTheScreenWithABusyPage(app, window: window)
-
-    XCTAssertEqual(fullscreenDo("key escape"), "done")
-
-    XCTAssertTrue(
-      pollUntil(timeout: 40) { holds("panel: true") }, "no panel. \(describe())")
 
     XCTAssertEqual(fullscreenDo("panel-click keep"), "done")
     XCTAssertTrue(waitFor("panel: false"), "the panel stayed after Keep Waiting")
@@ -707,6 +687,14 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     XCTAssertTrue(
       pollUntil(timeout: 40) { holds("panel: true") },
       "the next Esc started no new wait. \(describe())")
+
+    XCTAssertEqual(fullscreenDo("panel-click replace"), "done")
+    XCTAssertTrue(waitFor("panel: false"), "the panel stayed after Replace Page")
+    XCTAssertTrue(waitFor("webkit-window: false"), "WebKit's window stayed up")
+
+    XCTAssertTrue(
+      server.waitForRequest("GET /busy.html", count: 2),
+      "the page did not load again in its tab. \(server.requests)")
   }
 
   /// Catches a panel the keyboard cannot answer. Esc is Keep Waiting. The panel opens with Keep
@@ -966,8 +954,8 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
       (uniterm/send-command a :browser 0 :navigate {:url "http://127.0.0.1:\(port)/fullscreen2.html"})
       (os/sleep 4)
       (say "navigated")
+      # The run stays alive while the user's last click is checked.
       (os/sleep 25)
-      (say "done")
       """
     }
 
@@ -1026,7 +1014,10 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
 
     controller.app.typeKey(.escape, modifierFlags: [])
 
-    XCTAssertTrue(waitSaid("done", in: controller))
+    XCTAssertTrue(
+      pollUntil(timeout: 15) { server.requests("GET /report?change=out").count == 3 },
+      "Esc did not end the user's entry in the next document. \(describe())")
+    XCTAssertTrue(waitFor("webkit-window: false"), "WebKit's window stayed up. \(describe())")
   }
 
   /// Catches a program with no turn whose page waits out the refusal. Its page handles the input,
@@ -1241,6 +1232,10 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
   /// Opens the page that closes itself in a tab, clicks its button, and checks the app after it
   /// closed itself. The pop-up shares its opener's process, so the process goes on.
   ///
+  /// The next moment starts once nothing holds the closed web view, which is when WebKit has ended its
+  /// exit. The app watches a closed page's process for longer, until the bound runs out. One wait after
+  /// the last moment sees every watch end, so a crash there names the test and not the moment.
+  ///
   /// With `hidden` the app is hidden before the page closes, when none of its windows is on screen,
   /// WebKit's included, and shown again once nothing more happens.
   private func checkClosing(_ moments: [String], hidden: Bool = false) throws {
@@ -1292,8 +1287,20 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
           waitForForeground(app), "\(moment): XCTest never saw the app in front. \(describe())")
       }
 
-      checkNothingIsLeft(app, moment)
+      // The page reports before it closes, so an app that watches nothing yet proves nothing. The hook
+      // has seen the page's view, and lists it for as long as the view lives.
+      XCTAssertTrue(
+        pollUntil(timeout: 15) {
+          let now = describe()
+
+          return !now.isEmpty
+            && !now.contains { $0.hasPrefix("seen-view: ") && $0.hasSuffix(" path=/closer.html") }
+        }, "\(moment): something holds the closed web view. \(describe())")
+      XCTAssertTrue(
+        waitFor("webkit-window: false"), "\(moment): the screen did not come back. \(describe())")
     }
+
+    checkNothingIsLeft(app, moments.joined(separator: ", "))
   }
 
   /// Catches a crash, or a window left up, when a page closes while WebKit's window is still on its
