@@ -25,9 +25,7 @@ nothing selects them again.
 
 ## Fix
 
-This needs a design call on what the highlight belongs to:
+The highlight follows the rows themselves, across a refresh, a sort, and a filter. It needs a stable identity for each
+row, such as its place in the file. The user decided this on 2026-12-27.
 
-- **The rows themselves.** The highlight follows each row across a sort and a filter. A row that a filter hides loses it.
-  This is the complete option, and it needs a stable identity for each row, such as its place in the file.
-- **The positions, while the order stays.** A load that only adds rows keeps the highlight, and a sort or a filter
-  clears it. A user who sorts loses the highlight, as today.
+Rejected: keeping the highlight only while the order of the rows stays, which would still lose it on a sort.

@@ -33,6 +33,9 @@ start the controller again.
 
 The choice is the user's. It changes what a saved approval means.
 
+The user set one requirement on 2026-12-27: an approval given through a link keeps working when the link later leads
+elsewhere. The first two choices below break that as they are written, since both ask again when a link moves.
+
 - Compare real paths, and save real paths from now on. A saved approval of a folder that was already reached through a
   link stops matching, and asks once more. A link that moves later asks again.
 - Save both the written and the real path, and ask again when either differs. Old approvals hold no real path, so each
