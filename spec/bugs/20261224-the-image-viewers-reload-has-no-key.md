@@ -7,7 +7,7 @@
 ## Observed
 
 Found by a survey of the built-in applets against ADR-17, principle P1. The ADR is
-`spec/adr/ADR-17-one-thing-reads-the-same-everywhere.md`, and its status is proposed.
+`spec/adr/ADR-17-interface-consistency.md`, and its status is accepted.
 
 The browser and the text viewer each have "Reload" on Cmd-R. The image viewer has "Reload Folder" with no key. Cmd-R
 does nothing while an image viewer has focus.
@@ -44,3 +44,8 @@ command in the viewer's menu has a key changes with it.
 
 It needs one design call. Reload sits in the View menu in the browser and the text viewer, and Reload Folder sits in
 the Image Viewer menu. The options are to move it to View beside the other two, or to leave it where it is.
+
+## Chosen fix
+
+Chosen 2026-12-24: Reload Folder takes Cmd-R. The design call is settled: Reload Folder moves to the View menu, beside
+where Reload sits in the browser and the text viewer.

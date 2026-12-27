@@ -90,7 +90,7 @@
 | [UTERM-086](UTERM-086-a-program-can-see-every-pane-of-every-window.md) | A listing of every pane of every window with the Pane Inspector's state, read freely by a `uniterm` verb in a uniterm terminal and by a program under a new read-only power | accepted |
 | [UTERM-087](UTERM-087-file-explorer-applet.md) | A File Explorer applet lists one folder per tab, opens files, takes drags out and drops in, and renames and trashes entries | accepted |
 | [UTERM-088](UTERM-088-ci-runs-the-tests-a-change-can-reach.md) | A pull request runs only the package tests and UI tests its changed files can affect, in place of every test for every change that needs a build | draft |
-| [UTERM-089](UTERM-089-folder-and-file-lookups-run-in-a-helper-uniterm-can-end.md) | Folder and file lookups run in a helper process, so a dead network drive ties up a process that uniterm can end, not uniterm itself | draft |
+| [UTERM-089](UTERM-089-folder-and-file-lookups-run-in-a-helper-uniterm-can-end.md) | Folder and file lookups run in a helper process, so a dead network drive ties up a process that uniterm can end, not uniterm itself | accepted |
 
 ## Dependency Graph
 

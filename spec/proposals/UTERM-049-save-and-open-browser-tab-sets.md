@@ -983,17 +983,17 @@ Starts after UTERM-018 M5, which builds the script file open.
 
 ## References
 
-- [ADR-03](../adr/ADR-03-restored-state-never-runs-a-program.md): an opened file only makes tabs, and loads lazily
-- [ADR-04](../adr/ADR-04-uniterm-owns-key-bindings-and-terminal-config.md): an applet binds keys only for its own
+- [ADR-03](../adr/ADR-03-restored-state.md): an opened file only makes tabs, and loads lazily
+- [ADR-04](../adr/ADR-04-configuration-and-key-ownership.md): an applet binds keys only for its own
   actions
-- [ADR-05](../adr/ADR-05-applet-lifecycle-events-and-applet-responses.md): the applet owns its tabs
-- [ADR-06](../adr/ADR-06-layout-file-versioning-and-schema-ownership.md): the version pattern this format follows
+- [ADR-05](../adr/ADR-05-applet-lifecycle.md): the applet owns its tabs
+- [ADR-06](../adr/ADR-06-saved-state-ownership.md): the version pattern this format follows
 - [ADR-08](../adr/ADR-08-ui-responsiveness.md): the save's write runs off the main thread
-- [ADR-11](../adr/ADR-11-deferred-applet-replies-never-hide-effects.md): `save-tabs` replies with a handle
-- [ADR-13](../adr/ADR-13-outside-wires-stay-compatible-across-versions.md): the program call's wire versions
-- [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): P7 grants, P8 separate powers, P15 bounded reach,
+- [ADR-11](../adr/ADR-11-deferred-replies.md): `save-tabs` replies with a handle
+- [ADR-13](../adr/ADR-13-wire-compatibility.md): the program call's wire versions
+- [ADR-14](../adr/ADR-14-controller-authority.md): P7 grants, P8 separate powers, P15 bounded reach,
   C1 effects that need no grant
-- [ADR-15](../adr/ADR-15-a-programs-operation-is-the-users.md) (proposed): a program's save and open behave as the
+- [ADR-15](../adr/ADR-15-program-actions.md) (proposed): a program's save and open behave as the
   user's
 - RFC 2483, `text/uri-list`: https://datatracker.ietf.org/doc/html/rfc2483
 - IANA `text/uri-list`: https://www.iana.org/assignments/media-types/text/uri-list

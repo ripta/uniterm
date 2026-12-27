@@ -30,6 +30,19 @@ combination is proven here.
 - Whenever implicit inheritance or hidden state flow turns up, raise it with the user as an explicit decision, either
   way. Do not silently keep it or silently replace it.
 
+## Interface Guidelines
+
+- Read [docs/interface-guidelines.md](docs/interface-guidelines.md) before adding or changing a command, a key, a
+  control, or anything a script or a program calls or receives. It says which key an action gets, when a button may
+  refuse keyboard focus, which shared piece an applet uses, and how script-facing places, handles, and events are
+  named.
+- When a review settles a new standard for the interface, add it to that page in the same change.
+
+## Saved State
+
+- Read [docs/saved-state.md](docs/saved-state.md) before changing what uniterm or an applet saves. It says when a
+  version is bumped and what a build keeps when it cannot read saved data.
+
 ## UI Feedback
 
 uniterm is UI-heavy, so the user's hands-on reviews produce a steady stream of tweaks.
@@ -47,6 +60,9 @@ test, measured over 485 tests on 2026-12-17. Run it only when the change calls f
 - For a small or local fix, run the regression test and the UI test classes the change reaches, with
   `make test-app-select UI_TESTS='...'`. Run the package tests with `make test-package-select` or `make test-package`.
 - Do not rerun the full `make test-app` suite after every fix.
+- Before pushing a branch, run the UI classes its change reaches on the final tree. An owed class holds the push, not
+  the commit.
+- A change to where panes or tabs open also runs `ScreenshotReviewUITests`.
 - A milestone, a row review, and a final review run the UI classes whose tests check the changed behavior. Being a
   milestone or a review is not a reason for a full run.
 - A change that every UI test passes through is not a reason for a full run either. The launch path and command

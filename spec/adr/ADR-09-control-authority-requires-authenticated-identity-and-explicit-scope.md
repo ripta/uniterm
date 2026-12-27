@@ -1,6 +1,6 @@
 # ADR-09: Control Authority Requires Authenticated Identity and Explicit Scope
 
-**Status:** superseded by [ADR-14](ADR-14-a-controller-controls-what-it-opened.md)
+**Status:** superseded by [ADR-14](ADR-14-controller-authority.md)
 **Date:** 2026-11-02
 
 ## Context
@@ -74,4 +74,4 @@ particular package format, signature representation, or pane-tree implementation
 - [UTERM-004](../proposals/UTERM-004-control-and-trust.md): originating proposal; controller trust, permission scopes,
   verified run binding, ownership, and saved layouts
 - [ADR-02](ADR-02-pane-tree-nodes-have-stable-ids.md): stable node identity
-- [ADR-03](ADR-03-restored-state-never-runs-a-program.md): inert restored state
+- [ADR-03](ADR-03-restored-state.md): inert restored state

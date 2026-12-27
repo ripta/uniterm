@@ -887,6 +887,6 @@ None.
 - UTERM-004: pane control and the control badge
 - UTERM-005: the browser applet's controller-owned tabs
 - UTERM-019: the run-end marker this proposal's slot must hold
-- [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): grants and what a controller opened
-- [ADR-15](../adr/ADR-15-a-programs-operation-is-the-users.md): authority, the one thing kept apart
+- [ADR-14](../adr/ADR-14-controller-authority.md): grants and what a controller opened
+- [ADR-15](../adr/ADR-15-program-actions.md): authority, the one thing kept apart
 - `bugs/20261121-terminal-tab-bar-ignores-control-badge.md`: the terminal's tab bar under the badge

@@ -438,7 +438,7 @@ None.
 ## References
 
 - ADR-02: pane-tree nodes have stable identities
-- [ADR-16](../adr/ADR-16-a-program-can-name-what-it-made.md) (proposed): a program can name what it made
+- [ADR-16](../adr/ADR-16-place-identity.md) (proposed): a program can name what it made
 - UTERM-062: "What a program addresses in a viewer pane"
 - UTERM-063: wires at version 0
 - [Scripting conventions](../../docs/scripting.md)

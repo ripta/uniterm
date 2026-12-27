@@ -1510,9 +1510,9 @@ Amended 2026-11-03 and 2026-11-04; see Decision Log. Moved from M2. This milesto
 
 ## References
 
-- [ADR-03](../adr/ADR-03-restored-state-never-runs-a-program.md): restored state is inert
-- [ADR-06](../adr/ADR-06-layout-file-versioning-and-schema-ownership.md): each applet owns its payload
+- [ADR-03](../adr/ADR-03-restored-state.md): restored state is inert
+- [ADR-06](../adr/ADR-06-saved-state-ownership.md): each applet owns its payload
 - [ADR-09](../adr/ADR-09-control-authority-requires-authenticated-identity-and-explicit-scope.md): control authority,
   separate powers, and explicit scope (superseded by ADR-14)
-- [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): control authority, separate powers, explicit
+- [ADR-14](../adr/ADR-14-controller-authority.md): control authority, separate powers, explicit
   scope, and opening a window as a power of its own. It restates every ADR-09 rule

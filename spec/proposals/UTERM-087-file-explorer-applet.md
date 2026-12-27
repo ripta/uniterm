@@ -414,7 +414,9 @@ changes" unmet for writes.
 
 Decision: the user picks several rows, with Shift and Cmd clicks as in any macOS list.
 
-- A drag, Move to Trash, and an open act on every picked row.
+- A drag and Move to Trash act on every picked row.
+- An open acts on every picked row whose name is valid UTF-8. It leaves out a row whose name is not, opens the rest,
+  and names it in the status line.
 - A drag is all or nothing. When any row it would carry cannot go, nothing is dragged, and a popover beside the row the
   user tried to drag says why. Names with invalid characters are shown in it, with a Deselect Them button.
 - A drag of more than 500 rows, one whose files do not answer in time, one made while four checks of dragged files are
@@ -431,10 +433,9 @@ app shares. See "ADR Deviations".
 
 Amended 2026-12-24; see Decision Log.
 
-**Decided by:** user, 2026-12-24
-**Pending override:** leave out of an open a row whose name is not valid UTF-8, open the rest, and name it in the status
-line. A name shown repaired may be another file's. This ships now. Recommended by the implementer of M8 (run best
-guess).
+Amended 2026-12-25; see Decision Log.
+
+**Decided by:** user, 2026-12-25
 
 ### Undo reverses a move, copy, rename, or Move to Trash
 
@@ -1677,7 +1678,8 @@ Amended 2026-12-24; see Decision Log.
 - 2026-12-24: ADR candidate (cuts across the system): uniterm never repairs a name or path and then judges or acts on
   the repaired text. It holds for the read scope, script input files, and the explorer's open and drag, and it replaces
   repair that had shipped. Written as ADR-19 on 2026-12-24, proposed, as part of a wider rule: uniterm acts on exactly
-  what was meant, or on nothing. Found in UTERM-087 M8.
+  what was meant, or on nothing. On 2026-12-25 the user had ADR-19 cut back to this candidate alone, as "Exact File
+  Names", after a review found the wider rule unsound, and accepted it. Found in UTERM-087 M8.
 - 2026-12-24: The user accepted the ADR-07 and ADR-08 deviation for a drag, with the hang that is left when a mount dies
   after the check.
 - 2026-12-24: The user approved new words in the accepted ADR-05 P4 entry on folder checks and listings. It said that a
@@ -1697,17 +1699,32 @@ Amended 2026-12-24; see Decision Log.
   the others. An open words such a name as one with invalid characters too. M8's As built block records these.
 - 2026-12-24 (run best guess, override pending): the override's part on an open was not part of that answer, so it
   stays under "Several rows can be picked". An open still leaves such a row out, opens the rest, and names it.
+- 2026-12-25: Pending override answered by the user, on "Several rows can be picked". The text said "A drag, Move to
+  Trash, and an open act on every picked row." The override left a row whose name is not valid UTF-8 out of an open,
+  opened the rest, and named it in the status line. The user chose the override. An open changes no file, so a row left
+  out does no harm, and one bad name does not hold back the others.
+- 2026-12-25: Evidence that ADR-19 cuts across the system. A review traced the places that refuse or mark a name they
+  cannot keep exactly: the explorer's open and drag, reads that a scope limits, the image viewer's folder listing,
+  images in Markdown documents, the `uniterm` command and script input files, controller packages, the paths of
+  running programs, and inherited search paths. UTERM-089 plans one more, for names sent to its helper. Not every place
+  that acts on a file by name was listed and checked.
+- 2026-12-25: ADR candidate (cuts across the system): when the file, row, or other item that was chosen has changed or
+  gone by the time uniterm acts, uniterm stops or asks again, and does not act on what took its place. It was part of
+  ADR-19 until the user had that cut back. Undecided: it must first say what counts as the same file, and three open
+  bugs that need a design call bear on it.
 
 ## References
 
 - ADR-03: restored state never runs a program
 - ADR-05: P4, work kept alive after close is bounded and visible
-- ADR-06: P1, P6, and P7, on an applet's payload and its version
+- ADR-06: P1, an applet owns its saved state
+- ADR-18: P2, saved state a build cannot read is kept as written
+- `docs/saved-state.md`: when an applet's saved state takes a new version
 - ADR-07: a failure in one part ends at most that part
 - ADR-08: the main thread never waits on work whose duration uniterm does not bound
 - ADR-14: P8, one granted power never silently grants another
 - ADR-17: P1, the same action reads the same everywhere
-- ADR-19: uniterm acts on exactly what was meant, or on nothing
+- ADR-19: uniterm acts on a file by the exact name it was given, or refuses
 - UTERM-050 "Motivation": the stalled-mount hazard a directory check carries
 - UTERM-062: the tab store and the closed-tab record the viewers share
 - UTERM-083 "The applet contract for saves under way": the contract this proposal widens

@@ -20,7 +20,7 @@ Terms used across uniterm's docs and specs. Each entry links to the proposal or 
 - **Script.** A Janet file run with `uniterm run`, or code typed into a REPL. It reaches the app over ScriptWire. See
   UTERM-003.
 - **Controller.** A packaged program with a `controller.json` descriptor. The descriptor lists its entry, the digests
-  of its files, and the permissions it declares. Its entry is a Janet script or a native binary. The user can trust a
+  of its files, and the powers it declares. Its entry is a Janet script or a native binary. The user can trust a
   controller by version or by signing identity. See UTERM-004, "Controller trust and approval choices".
 - **Exec driver.** A program attached to one pane to drive its applet. It reads applet events on stdin and writes
   commands on stdout. It can be written in any language. See UTERM-004, "Control modes and exec drivers", and UTERM-028.
@@ -38,7 +38,11 @@ Terms used across uniterm's docs and specs. Each entry links to the proposal or 
 - **Remote-controlled.** A pane's access mode that lets programs address it, within the trust rules. The pane shows a
   marker. See UTERM-004.
 - **Disconnected.** A pane's access mode that refuses programs. An attached exec driver keeps working. See UTERM-004.
-- **Power.** A permission a controller declares, such as `pane-control`, `clipboard-read`, or `host-launch`.
+- **Power.** One kind of thing a program may do, such as `pane-control`, `clipboard-read`, or `host-launch`. A
+  program declares the powers it wants. Each power is separate, and holding one never grants another. See ADR-14.
+- **Permission.** The user's approval of a power, for one program. A power is what a program asks for, and a
+  permission is what the user gave. See ADR-14.
+- **Capability.** A feature a browser has, which a browser command may need. It never means a power or a permission.
 
 ## Wires and versions
 
@@ -49,8 +53,8 @@ Terms used across uniterm's docs and specs. Each entry links to the proposal or 
 - **External wire.** A wire to a program deployed apart from uniterm, ScriptWire and the exec wire. Its version is an
   external version. At version 0 it makes no compatibility promise. From version 1 it stays compatible across versions,
   per ADR-13.
-- **Internal wire.** A wire whose two ends ship in the uniterm bundle, DocumentWire, ImageWire, and ListWire. Its version is an
-  internal version, and it refuses any version but its own.
+- **Internal wire.** A wire whose two ends ship in the uniterm bundle, DocumentWire, ImageWire, and ListWire. Its
+  version is an internal version, and it refuses any version but its own.
 - **External version.** A version that a program or file uniterm does not build names or checks. These are
   ScriptWire's, the exec wire's, each applet command schema's, `uniterm/api-version`, the controller descriptor
   format. It stays at 0 until uniterm's maintainers declare it version 1, per UTERM-063.

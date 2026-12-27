@@ -684,7 +684,7 @@ Builds on M2 and on UTERM-041 M2, for the chip.
 - UTERM-041: the marker slot, the chip, and the call that performs a marker's action
 - UTERM-004: pane control, the badge, and Revoke Controller
 - UTERM-019: the run-end marker and "Rebuild Tab"
-- [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): revocation ends a grant in every window it reaches
+- [ADR-14](../adr/ADR-14-controller-authority.md): revocation ends a grant in every window it reaches
 - [ADR-02](../adr/ADR-02-pane-tree-nodes-have-stable-ids.md): stable node identity
 - [ADR-08](../adr/ADR-08-ui-responsiveness.md): the main thread never waits on another process
-- [ADR-04](../adr/ADR-04-uniterm-owns-key-bindings-and-terminal-config.md): key bindings
+- [ADR-04](../adr/ADR-04-configuration-and-key-ownership.md): key bindings

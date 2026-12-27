@@ -2097,14 +2097,14 @@ Amended 2026-11-27; see Decision Log.
 
 - Findings note: `spec/reports/20261111-wkwebview-automation-vs-cdp.md`
 - [ADR-02](../adr/ADR-02-pane-tree-nodes-have-stable-ids.md): no addressing by index
-- [ADR-03](../adr/ADR-03-restored-state-never-runs-a-program.md): restore never runs a controller's scripts
-- [ADR-04](../adr/ADR-04-uniterm-owns-key-bindings-and-terminal-config.md): synthesized keys never reach window keys
-- [ADR-05](../adr/ADR-05-applet-lifecycle-events-and-applet-responses.md): applet lifecycle events
+- [ADR-03](../adr/ADR-03-restored-state.md): restore never runs a controller's scripts
+- [ADR-04](../adr/ADR-04-configuration-and-key-ownership.md): synthesized keys never reach window keys
+- [ADR-05](../adr/ADR-05-applet-lifecycle.md): applet lifecycle events
 - [ADR-08](../adr/ADR-08-ui-responsiveness.md): no main-thread wait on a script or WebKit
 - [ADR-09](../adr/ADR-09-control-authority-requires-authenticated-identity-and-explicit-scope.md): each power is its
   own permission
-- [ADR-11](../adr/ADR-11-deferred-applet-replies-never-hide-effects.md): a deferred applet reply never hides an
+- [ADR-11](../adr/ADR-11-deferred-replies.md): a deferred applet reply never hides an
   effect
-- [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): a controller controls what it opened
-- [ADR-15](../adr/ADR-15-a-programs-operation-is-the-users.md): a program's operation is the user's; authority and
+- [ADR-14](../adr/ADR-14-controller-authority.md): a controller controls what it opened
+- [ADR-15](../adr/ADR-15-program-actions.md): a program's operation is the user's; authority and
   uniterm's own run-end work are its carve-outs

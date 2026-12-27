@@ -1,33 +1,24 @@
-# ADR-13: External Wires Stay Compatible Across Versions
+# ADR-13: Wire Compatibility
 
 **Status:** accepted
 **Date:** 2026-11-16
 
 ## Context
 
-uniterm speaks two kinds of wire. ScriptWire runs between the app and the `uniterm` helper, and both ship in one bundle.
-A relaunch heals a version mismatch there. Each side therefore refuses any version but its own.
+uniterm speaks to other programs over wires. Some run between the app and a program that ships in the same bundle. A
+relaunch heals a version mismatch there, so each side may refuse any version but its own.
 
-The exec wire runs between the app and an exec driver. A driver is a program in any language. It is deployed apart from
-uniterm and updated on its own schedule. The exec wire took the same exact-match rule. Its versions 2, 3, and 4 were
-each a plain bump. Each bump refused every driver on another version, including drivers that used none of the new
-messages.
-
-UTERM-028 adds commands to the exec wire. A change to a wire between separately deployed units must tolerate either
-side's older version.
+Others run between the app and a program deployed apart from uniterm, and updated on its own schedule. Such a program
+cannot update in step with uniterm. Rollouts stall, users skip updates, and a third-party program may never update. A
+wire between uniterm and such a program has to keep working when either side is older.
 
 ## Principles
-
-A wire between uniterm and a separately deployed program keeps working when either side is older. A separately deployed
-program cannot update in step with uniterm. Rollouts stall, users skip updates, and a third-party driver may never
-update.
 
 - **P1**: Each version of such a wire keeps one fixed meaning. A change in meaning is a new version, never a
   reinterpretation of an old one. A version's meaning covers what is inside its replies. An added reply field, like a
   change to what a field means, is a new version. A connection on an older version gets the older form. A fixed meaning
   keeps an old program from reading a new meaning into a message it already knows. It also lets a program tell what it
-  is offered from the version alone. UTERM-004 "Exec wire format" gives the same reason for versioning the exec wire at
-  all: unversioned text leaves old commands liable to new meanings.
+  is offered from the version alone.
 - **P2**: Each side tolerates the other side's older version. A program on an older version runs with what that version
   offers. A newer program on an older uniterm does the same. Refusing such a program on every bump breaks it for changes
   it never uses. Repeated breaks also make uniterm a poor target for driver authors.
@@ -38,8 +29,11 @@ update.
 - **P5** (amended): the rule holds for each wire from version 1. A wire reaches version 1 only when uniterm's
   maintainers declare it stable. Until then it is at version 0, under C1.
 - **P6**: Messages made for the app and its own bundled command may refuse every version but their own, whichever
-  program sends them, since the two ship together and a relaunch heals a mismatch. Every other ScriptWire message is an
-  external wire. UTERM-024 "Version skew" holds the command's form of the rule.
+  program sends them, since the two ship together and a relaunch heals a mismatch. Every other message is an
+  external wire.
+
+## Carve-outs
+
 - **C1** (relaxes P1, P2, P3, and P5): a wire whose protocol is at version 0 carries no compatibility promise. A change
   may land in place, without a new version, and an older program may stop working. An older program's message is still
   read with its old meaning or refused, never reinterpreted, which keeps P1's reason. Version 0 marks a wire whose shape
@@ -49,7 +43,7 @@ update.
 
 - The app carries every version of an external wire that it still accepts, with each version's behavior.
 - An external wire's handshake lets the two sides agree on a version. Later versions extend the handshake without
-  breaking programs on earlier ones. UTERM-028 "Version skew" holds the exec wire's form of it.
+  breaking programs on earlier ones.
 - Dropping a version is a breaking change. It needs its own proposal and its own risk entry.
 
 ## Alternatives Considered
@@ -77,6 +71,21 @@ update.
   starting versions it named no longer exist. Removed: "The rule holds from the version named for each wire. For the
   exec wire that is 4. For ScriptWire's messages other than the bundled command's own, it is 14. Earlier versions were
   refused before the rule applied, so it does not reach them."
+- 2026-12-24: Retitled from "External Wires Stay Compatible Across Versions". C1 moved from Principles to its own
+  Carve-outs section, unchanged. The opening statement of the rule moved into Context. The account of one wire's
+  versions and the mentions of single proposals came out. No rule changed. Removed from Context: "uniterm speaks two
+  kinds of wire. ScriptWire runs between the app and the `uniterm` helper, and both ship in one bundle. A relaunch heals
+  a version mismatch there. Each side therefore refuses any version but its own. The exec wire runs between the app and
+  an exec driver. A driver is a program in any language. It is deployed apart from uniterm and updated on its own
+  schedule. The exec wire took the same exact-match rule. Its versions 2, 3, and 4 were each a plain bump. Each bump
+  refused every driver on another version, including drivers that used none of the new messages. UTERM-028 adds commands
+  to the exec wire. A change to a wire between separately deployed units must tolerate either side's older version."
+  Removed from Principles: "A wire between uniterm and a separately deployed program keeps working when either side is
+  older. A separately deployed program cannot update in step with uniterm. Rollouts stall, users skip updates, and a
+  third-party driver may never update." Removed from P1: "UTERM-004 "Exec wire format" gives the same reason for
+  versioning the exec wire at all: unversioned text leaves old commands liable to new meanings." Removed from P6: "Every
+  other ScriptWire message is an external wire. UTERM-024 "Version skew" holds the command's form of the rule." Removed
+  from Consequences: "UTERM-028 "Version skew" holds the exec wire's form of it."
 
 ## References
 
@@ -84,4 +93,4 @@ update.
 - [UTERM-004](../proposals/UTERM-004-control-and-trust.md): "Exec wire format", whose exact-match rule this departs from
   for the exec wire
 - [UTERM-024](../proposals/UTERM-024-controller-input-channel.md): "Version skew", ScriptWire's exact-match rule
-- [ADR-06](ADR-06-layout-file-versioning-and-schema-ownership.md): versioning for stored layout files
+- [ADR-06](ADR-06-saved-state-ownership.md): versioning for stored layout files

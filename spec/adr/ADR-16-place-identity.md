@@ -1,14 +1,12 @@
-# ADR-16: A Program Can Name What It Made
+# ADR-16: Place Identity
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-26
 
 ## Context
 
-Programs place things in uniterm's windows. A script or controller opens panes and lays out groups. It opens terminal
-tabs and browser tabs. It shows documents and images in the text and image viewers, puts pins on a map, asks questions
-in a Questions pane, and sends content into a pane. Once the viewers hold several tabs, every applet a program can reach
-may hold more than one place it could mean.
+Programs place things in uniterm's windows. A script or a controller opens panes and tabs, shows content in them, and
+sends content into them. Any applet a program can reach may hold more than one place the program could mean.
 
 A program that made something usually acts on it again. It navigates the tab it opened, zooms the image it showed, or
 closes the pane it laid out. To do that, it has to say which place it means.
@@ -16,10 +14,6 @@ closes the pane it laid out. To do that, it has to say which place it means.
 Without an identity, a program has to guess. It can search the places it may see by position or by title. Or it can
 match an event or a listing to the operation it ran. The user opens, closes, and renames places while the program runs,
 so any guess can land on the wrong place.
-
-These places must follow this rule: the terminal's and the browser's tabs, the data, text, image, and map viewers once
-they hold tabs, the Questions pane, and panes and groups a program lays out. So must the planned opens in UTERM-018,
-UTERM-049, and UTERM-062.
 
 ## Principles
 
@@ -42,8 +36,6 @@ UTERM-049, and UTERM-062.
 - Every operation that makes or fills a place, in every applet and on every wire, must give the program the place's
   identity. Changing an existing operation's answer lands in place while its wire is at 0, under ADR-13 C1. From
   version 1 it is a new version under ADR-13. Some changes then wait on that wire's version negotiation.
-- Some operations do not meet P1 today. Until UTERM-062 gives the viewers tabs, the viewers' commands that show a file
-  do not name a tab.
 - A program has to keep the identities it was given. A program that loses track finds its places again with a listing,
   which says who owns each one.
 - A program learns that a place closed when its next command naming it fails. Nothing tells it sooner.
@@ -55,6 +47,16 @@ UTERM-049, and UTERM-062.
 - 2026-11-29: Two Consequences no longer held once UTERM-064 shipped, and the user had them updated. ScriptWire's
   `send` now answers with the identity of the pane and tab it filled. Pane and tab listings now carry each place's
   owner. The viewers' missing tab identity stays until UTERM-062. No principle changed.
+- 2026-12-24: Retitled from "A Program Can Name What It Made". Took the list of today's places and the report of what
+  does not yet meet P1 out, since the rule holds for whatever places exist and an ADR does not track status. No
+  principle changed. Removed from Context: "Programs place things in uniterm's windows. A script or controller opens
+  panes and lays out groups. It opens terminal tabs and browser tabs. It shows documents and images in the text and
+  image viewers, puts pins on a map, asks questions in a Questions pane, and sends content into a pane. Once the viewers
+  hold several tabs, every applet a program can reach may hold more than one place it could mean." and "These places
+  must follow this rule: the terminal's and the browser's tabs, the data, text, image, and map viewers once they hold
+  tabs, the Questions pane, and panes and groups a program lays out. So must the planned opens in UTERM-018, UTERM-049,
+  and UTERM-062." Removed from Consequences: "Some operations do not meet P1 today. Until UTERM-062 gives the viewers
+  tabs, the viewers' commands that show a file do not name a tab."
 
 ## Alternatives Considered
 
@@ -73,7 +75,7 @@ UTERM-049, and UTERM-062.
 
 - [UTERM-062](../proposals/UTERM-062-viewer-tabs.md): "What a program's open does"
 - [ADR-02](ADR-02-pane-tree-nodes-have-stable-ids.md): stable, retired identity for pane-tree nodes
-- [ADR-11](ADR-11-deferred-applet-replies-never-hide-effects.md): a command with an effect answers at once
-- [ADR-13](ADR-13-outside-wires-stay-compatible-across-versions.md): each version keeps one fixed meaning
-- [ADR-14](ADR-14-a-controller-controls-what-it-opened.md): what a program opened defines its reach
-- [ADR-15](ADR-15-a-programs-operation-is-the-users.md): a program's operation is the user's
+- [ADR-11](ADR-11-deferred-replies.md): a command with an effect answers at once
+- [ADR-13](ADR-13-wire-compatibility.md): each version keeps one fixed meaning
+- [ADR-14](ADR-14-controller-authority.md): what a program opened defines its reach
+- [ADR-15](ADR-15-program-actions.md): a program's operation is the user's

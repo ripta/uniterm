@@ -1369,15 +1369,15 @@ Added 2026-11-01 by amendment. It can run before or after the user records M9.
 
 ## References
 
-- [ADR-01](../adr/ADR-01-libghostty-behind-terminal-surface-protocol.md): libghostty is reached only through the
+- [ADR-01](../adr/ADR-01-terminal-engine-boundary.md): libghostty is reached only through the
   terminal surface protocol
 - [ADR-02](../adr/ADR-02-pane-tree-nodes-have-stable-ids.md): pane tree nodes are addressed by stable ID
-- [ADR-03](../adr/ADR-03-restored-state-never-runs-a-program.md): restored state never runs a program unasked
-- [ADR-04](../adr/ADR-04-uniterm-owns-key-bindings-and-terminal-config.md): uniterm owns every key binding and its
+- [ADR-03](../adr/ADR-03-restored-state.md): restored state never runs a program unasked
+- [ADR-04](../adr/ADR-04-configuration-and-key-ownership.md): uniterm owns every key binding and its
   terminal config
-- [ADR-05](../adr/ADR-05-applet-lifecycle-events-and-applet-responses.md): uniterm owns the applet lifecycle events,
+- [ADR-05](../adr/ADR-05-applet-lifecycle.md): uniterm owns the applet lifecycle events,
   and each applet owns its response
-- [ADR-06](../adr/ADR-06-layout-file-versioning-and-schema-ownership.md): the layout file is versioned in two layers,
+- [ADR-06](../adr/ADR-06-saved-state-ownership.md): the layout file is versioned in two layers,
   each with one owner
 
 - Original write-up: `~/projects/private_specs/uniterm/spec/research/original-writeup.md`

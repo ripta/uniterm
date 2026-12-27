@@ -1988,10 +1988,10 @@ and `next-raw-events`. The measurements and the best guesses are in the Decision
   runtime method list matches the selectors named, checked 2026-11-30. The header was not fetched
 
 - Findings note: `spec/reports/20261111-wkwebview-automation-vs-cdp.md`
-- [ADR-01](../adr/ADR-01-libghostty-behind-terminal-surface-protocol.md): the pattern for an unstable dependency
-- [ADR-03](../adr/ADR-03-restored-state-never-runs-a-program.md): nothing a controller sets is restored
+- [ADR-01](../adr/ADR-01-terminal-engine-boundary.md): the pattern for an unstable dependency
+- [ADR-03](../adr/ADR-03-restored-state.md): nothing a controller sets is restored
 - [ADR-07](../adr/ADR-07-failure-isolation.md): failure isolation
 - [ADR-08](../adr/ADR-08-ui-responsiveness.md): no main-thread wait
-- [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): each power is its own permission, for an explicit
+- [ADR-14](../adr/ADR-14-controller-authority.md): each power is its own permission, for an explicit
   scope
-- [ADR-10](../adr/ADR-10-app-unsandboxed-helpers-sandboxed.md): no new helper
+- [ADR-10](../adr/ADR-10-sandboxing.md): no new helper

@@ -7,7 +7,7 @@
 ## Observed
 
 Found by a survey of the built-in applets against ADR-17, principle P1. The ADR is
-`spec/adr/ADR-17-one-thing-reads-the-same-everywhere.md`, and its status is proposed.
+`spec/adr/ADR-17-interface-consistency.md`, and its status is accepted.
 
 With keyboard navigation turned on in macOS, Tab moves to each control in turn. Three sets of buttons are skipped:
 
@@ -78,3 +78,16 @@ It needs two design calls:
   the class a way to take focus.
 - Whether cancelling a screenshot also gets a command. The options are a command, which the menu and the palette
   then show, or the button alone.
+
+## Chosen fix
+
+Chosen 2026-12-24: the browser's toolbar buttons, the file explorer's three buttons, and the screenshot's "Cancel"
+button take keyboard focus like ordinary buttons.
+
+- The second design call is settled: cancelling a screenshot also gets a command, Cancel Screenshot. The menu and the
+  palette show it while a capture is running.
+- The browser's profile action also gets a menu command.
+- The first design call, what becomes of `PaneActionButton`, is not settled here.
+
+A capture is not modal. It runs in the background with a time limit. A second capture of the same pane is refused until
+the first ends or is cancelled.
