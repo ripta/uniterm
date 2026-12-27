@@ -94,21 +94,22 @@ final class LoadScript: @unchecked Sendable {
   }
 
   var loader: TableSession.Loader {
-    { [self] source, lease, pageTarget, emit in
-      guard case .file(let url, _) = source, let plan = begin(url.lastPathComponent) else {
-        await TableLoader.load(source, lease: lease, pageTarget: pageTarget, emit: emit)
+    { [self] read, emit in
+      guard let url = read.url, let plan = begin(url.lastPathComponent) else {
+        await TableLoader.load(read, emit: emit)
         return
       }
 
       switch plan {
       case .holds(let gate):
         await gate.wait()
-        await TableLoader.load(source, lease: lease, pageTarget: pageTarget, emit: emit)
+        await TableLoader.load(read, emit: emit)
 
       case .streams(let gate, let ending):
         var rows: (snapshot: TableSnapshot, progress: LoadProgress)?
 
-        TableLoader.loadBlocking(source, lease: lease, pageTarget: pageTarget) { event in
+        TableLoader.loadBlocking(.file(url), lease: read.lease, pageTarget: read.pageTarget) {
+          event in
           if case .finished(let snapshot, _, let progress) = event { rows = (snapshot, progress) }
         }
 

@@ -1213,6 +1213,24 @@ Amended 2026-12-25; see Decision Log.
   to the queue. A later read asks a helper to open the file. Tables, maps, and images still read as before.
 - The page index also asks what kind of file it was passed inside the drive's turn, so the host no longer calls `fstat`
   on the main thread.
+- The third part moves every table read to the queue, and the app-wide limit of four table loads is gone. Maps and
+  images still read as before.
+- A memory warning or a released lease already ended a load at its next full page. A cancel now stops it at its next
+  chunk, asked of the read's turn, since no task runs the read.
+- Measured with an optimized build in the test VM, on its local disk: a 200 MB CSV file of 6.9 million rows loaded in
+  0.8 s. With three such loads running, a small table opened after them showed after 0.84 to 0.91 s, when the first of
+  the three ended. It would have said what it waits for after half a second. A larger file or a slower drive lengthens
+  that wait in proportion.
+- Try Again in the data viewer keeps the sort, the filter, and the sheet the user has at that moment. A sheet the
+  user just picked starts with no sort and no filter.
+- A resumed load that cannot check its file keeps its rows, says why in a line above them, and offers Try Again and
+  Reload. They read again in place. The line uses a bar that the image viewer had, now shared as `NoticeBar`.
+- The helper says whether a handed-over file is still at its path. It is asked once the load has its place, beside the
+  read, so a file replaced while the load waits is noticed and no rows wait for the answer. The notice may come after
+  the rows. No answer says nothing, and a newer read or a closed tab drops it.
+- A read stuck on a drive lets go of the pages it had parsed when its load is cancelled. It keeps the page being
+  filled and the chunk being parsed, and a workbook keeps its shared strings. Nothing is counted for any of this, so a
+  dead drive cannot use up other loads' memory.
 
 ### M10: The user's check
 
@@ -1713,6 +1731,17 @@ Amended 2026-12-25; see Decision Log.
   says nothing of the drive, since no file of it is being read.
 - 2026-12-27 (run best guess): a reload that the watch starts ranks as a renewal. A reload that somebody asks for ranks
   as a file that was opened.
+- 2026-12-27 (run best guess): a table load holds its drive's place while it parses, not only while it reads. Parsing
+  takes the file a chunk at a time, so a load that gave its place back between chunks would need a turn for each one.
+  With three long loads on a drive, a fourth table there waits until one of them ends.
+- 2026-12-27 (run best guess): the limit of four table loads for the whole app is dropped, and each drive's places are
+  the only limit. A dead drive's loads then hold back no table elsewhere. The memory ceiling still bounds what tables
+  hold together.
+- 2026-12-27 (run best guess): a load that resumes after low memory and finds that its file cannot be checked keeps the
+  rows on screen, says that loading stopped and why, and offers Try Again. It does not run again by itself, since a
+  wait with no limit and no way to ask breaks the project's rule on retries. The failure says nothing of the rows, and
+  an empty pane would lose them. With no rows yet, the failure shows with Try Again. Any other failure of a resumed
+  load shows in place of the rows, as before.
 
 ## References
 

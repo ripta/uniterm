@@ -584,6 +584,7 @@ let package = Package(
       name: "TableDataTests",
       dependencies: [
         "TableData", "TableTestSupport", "BrowserTestSupport", "SourceAccess", "LookupWire",
+        "SourceTestSupport", "LookupServing",
       ]),
     .testTarget(
       name: "DataViewerAppletTests",

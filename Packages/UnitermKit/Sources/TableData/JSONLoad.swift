@@ -50,11 +50,6 @@ extension LoadRun {
     var raw: [UInt8] = []
 
     while !atEnd, end == nil {
-      if isCancelled() {
-        finish(.cancelled)
-        return
-      }
-
       raw.removeAll(keepingCapacity: true)
 
       guard let count = fill(descriptor, &chunk, into: &raw, path: path) else { return }

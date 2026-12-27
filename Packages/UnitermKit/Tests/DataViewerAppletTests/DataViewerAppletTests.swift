@@ -181,6 +181,7 @@ final class DataViewerAppletTests: XCTestCase {
     let budget = makeBudget()
     let table = NestedTable(
       bytes: Array(#"[{"x":1,"y":[{"z":2}]},{"x":3}]"#.utf8), title: "items", budget: budget,
+      sources: .testing(),
       palette: .latte)
 
     let done = await eventually { table.session.phase == .loaded }
@@ -200,7 +201,8 @@ final class DataViewerAppletTests: XCTestCase {
   func testANestedValueStoppedBeforeAnyRowShowsTheMemoryMessage() async throws {
     let budget = TableBudget(limit: 1, floor: 0)
     let table = NestedTable(
-      bytes: Array(#"[{"x":1,"y":2}]"#.utf8), title: "items", budget: budget, palette: .latte)
+      bytes: Array(#"[{"x":1,"y":2}]"#.utf8), title: "items", budget: budget, sources: .testing(),
+      palette: .latte)
 
     let done = await eventually { table.session.phase != .loading && table.session.phase != .idle }
     XCTAssertTrue(done)
@@ -265,7 +267,8 @@ final class DataViewerAppletTests: XCTestCase {
   /// Catches a nested value of empty objects that says it is empty while its cell shows the objects.
   func testANestedValueOfEmptyObjectsSaysItsRowsHaveNoColumns() async throws {
     let table = NestedTable(
-      bytes: Array(#"[{}, {}]"#.utf8), title: "items", budget: makeBudget(), palette: .latte)
+      bytes: Array(#"[{}, {}]"#.utf8), title: "items", budget: makeBudget(), sources: .testing(),
+      palette: .latte)
     addTeardownBlock { table.close() }
 
     _ = await eventually { table.session.phase == .loaded }

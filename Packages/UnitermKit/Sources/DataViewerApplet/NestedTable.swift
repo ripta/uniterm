@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import SourceAccess
 import TableData
 import Theme
 
@@ -17,6 +18,7 @@ final class NestedTable: NSObject, NSPopoverDelegate {
 
   private let title: String
   private let budget: TableBudget
+  private let sources: SourceResolver
   private let popover = NSPopover()
   private var child: NestedTable?
   private(set) var valuePopover: ValuePopover?
@@ -30,15 +32,17 @@ final class NestedTable: NSObject, NSPopoverDelegate {
   var onNotice: ((AppletNotice) -> Void)?
 
   init(
-    bytes: [UInt8], title: String, budget: TableBudget, palette: ThemePalette,
+    bytes: [UInt8], title: String, budget: TableBudget, sources: SourceResolver,
+    palette: ThemePalette,
     pageTarget: Int = TableLoader.defaultPageTarget, pasteboard: NSPasteboard = .general
   ) {
     self.title = title
     self.budget = budget
+    self.sources = sources
     self.palette = palette
     self.pasteboard = pasteboard
 
-    session = TableSession(budget: budget, pageTarget: pageTarget)
+    session = TableSession(budget: budget, sources: sources, pageTarget: pageTarget)
     view = DataViewerView(session: session, isNested: true)
 
     super.init()
@@ -98,7 +102,8 @@ final class NestedTable: NSObject, NSPopoverDelegate {
     valuePopover = nil
 
     let next = NestedTable(
-      bytes: request.bytes, title: request.title, budget: budget, palette: palette,
+      bytes: request.bytes, title: request.title, budget: budget, sources: sources,
+      palette: palette,
       pasteboard: pasteboard)
 
     next.onNotice = onNotice

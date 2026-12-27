@@ -52,6 +52,8 @@ An applet that needs something the app already has uses the shared one. It adds 
 - A view whose read waits for its turn on a drive keeps its usual loading state. After half a second it also says
   which drive it waits for, with `ReadWaitNotice` in `AppletKit`. The words take no keyboard or click, VoiceOver hears
   them once, and they go with the wait.
+- A line about something that went wrong while the content stays on screen, with a button, uses `NoticeBar` in
+  `AppletKit`.
 - Tabs use the shared tab bar, `AppletTabBar` in `AppletKit`.
 - New Tab, Select Next Tab, Select Previous Tab, and Select Tab 1 to 9 come from the shared tab commands in
   `AppletKit/ViewerTabCommands.swift`. An applet does not declare its own copies.

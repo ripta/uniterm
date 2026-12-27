@@ -90,6 +90,13 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
   private let messageLabel = NSTextField(wrappingLabelWithString: "")
   private let openButton = NSButton(title: "Open\u{2026}", target: nil, action: nil)
   private let messageStack = NSStackView()
+
+  /// Over a table whose rows stay though its file could not be read again.
+  private lazy var noticeBar = NoticeBar(
+    identifier: "data-viewer-notice",
+    retryButton: PaneActionButton(title: "Try Again", identifier: "data-viewer-notice-retry") {
+      [weak self] in self?.onTryAgain?()
+    })
   private lazy var tryAgainButton = PaneActionButton(
     title: "Try Again", identifier: "data-viewer-try-again"
   ) { [weak self] in self?.onTryAgain?() }
@@ -116,8 +123,12 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
   override var isFlipped: Bool { true }
 
-  init(session: TableSession, isNested: Bool = false) {
+  /// Over the table while its file waits for a drive.
+  let readWait: ReadWaitNotice
+
+  init(session: TableSession, isNested: Bool = false, readWait: ReadWaitNotice = ReadWaitNotice()) {
     self.session = session
+    self.readWait = readWait
     self.isNested = isNested
 
     let suffix = isNested ? "-nested" : ""
@@ -261,17 +272,24 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     header.addArrangedSubview(sheetPicker)
     header.addArrangedSubview(fileRow)
     header.addArrangedSubview(findRow)
+    header.addArrangedSubview(noticeBar)
+    noticeBar.isHidden = true
 
     addSubview(header)
     addSubview(scrollView)
     addSubview(messageStack)
 
     edgeJumps.install(in: self, over: scrollView, suffix: suffix)
+
+    // Last, so it is read over whatever the body shows.
+    readWait.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(readWait)
     edgeJumps.onJump = { [weak self] edge in self?.jump(to: edge) }
 
     NSLayoutConstraint.activate([
       fileRow.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
       findRow.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
+      noticeBar.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
       header.topAnchor.constraint(equalTo: topAnchor),
       header.leadingAnchor.constraint(equalTo: leadingAnchor),
       header.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -284,6 +302,10 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
       messageStack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
       messageStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
       progress.widthAnchor.constraint(equalToConstant: 200),
+      readWait.centerXAnchor.constraint(equalTo: centerXAnchor),
+      readWait.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+      readWait.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
+      readWait.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
     ])
 
     setAccessibilityElement(true)
@@ -388,6 +410,17 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     onFind?("")
     window?.makeFirstResponder(body == .table ? tableView : self)
   }
+
+  /// Shows a line about the rows on screen above them, or takes it away. The button reads the
+  /// file again, and is left off while there is nothing to ask for.
+  func showNotice(_ text: String?, offersTryAgain: Bool = false) {
+    noticeBar.label.stringValue = text ?? ""
+    noticeBar.retryButton.isHidden = !offersTryAgain
+    noticeBar.isHidden = text == nil || body != .table
+  }
+
+  /// The line above the rows, while one shows.
+  var noticeText: String? { noticeBar.isHidden ? nil : noticeBar.label.stringValue }
 
   /// Offers Try Again under the message shown now. The next body takes the offer away.
   func offerTryAgain() {
@@ -561,6 +594,7 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     tableView.gridColor = palette[.surface0].nsColor
     colors = FilterFindColors(palette)
     messageLabel.textColor = palette[.subtext1].nsColor
+    noticeBar.apply(palette)
     findCountLabel.textColor = Contrast.readable(
       palette[.subtext1].nsColor, on: colors.findStrip, toward: palette[.text].nsColor)
     fileNameLabel.textColor = palette[.subtext1].nsColor
@@ -568,6 +602,7 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     filterField.countLabel.textColor = palette[.subtext1].nsColor
     findRow.apply(colors)
     edgeJumps.apply(palette)
+    readWait.apply(palette)
     tableView.reloadData()
   }
 

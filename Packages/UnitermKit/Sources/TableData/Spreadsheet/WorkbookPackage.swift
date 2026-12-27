@@ -24,12 +24,13 @@ final class WorkbookPackage {
   let limits: SpreadsheetLimits
   private let box: ArchiveBox
   private var entries: [String: Entry] = [:]
-  private let isCancelled: () -> Bool
+  private let isCancelled: @Sendable () -> Bool
 
   /// Opens the archive. Throws `unsupported` for the files that share a workbook's extension and
   /// are not ZIP archives, and `invalid` for a ZIP archive that does not open.
   init(
-    descriptor: Int32, fileSize: Int, limits: SpreadsheetLimits, isCancelled: @escaping () -> Bool
+    descriptor: Int32, fileSize: Int, limits: SpreadsheetLimits,
+    isCancelled: @escaping @Sendable () -> Bool
   ) throws {
     self.limits = limits
     self.isCancelled = isCancelled
@@ -38,7 +39,8 @@ final class WorkbookPackage {
     let count = head.withUnsafeMutableBytes { pread(descriptor, $0.baseAddress, 8, 0) }
 
     if count == 8, head == CompoundFile.signature {
-      throw SpreadsheetFailure.unsupported(CompoundFile.classify(descriptor, fileSize: fileSize))
+      throw SpreadsheetFailure.unsupported(
+        CompoundFile.classify(descriptor, fileSize: fileSize, isCancelled: isCancelled))
     }
 
     guard count >= 4, head[0] == 0x50, head[1] == 0x4B else {

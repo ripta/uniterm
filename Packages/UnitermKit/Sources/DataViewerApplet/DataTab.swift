@@ -81,9 +81,13 @@ final class DataTab: ViewerTab {
 
   /// True when the file could not be looked at again, so the pane offers to try once more.
   var canTryAgain: Bool {
-    guard shownRecord == nil, case .failed = primary.phase else { return false }
+    guard shownRecord == nil else { return false }
 
-    return lookupUnanswered || source?.isUnanswered == true
+    if primary.uncheckedReason != nil { return true }
+
+    guard case .failed = primary.phase else { return false }
+
+    return lookupUnanswered || primary.isUnanswered
   }
 
   var nested: NestedTable?
@@ -157,6 +161,14 @@ final class DataTab: ViewerTab {
   /// Brings the kept record up to date. True when it changed, so the applet moves its revision.
   func syncSaved() -> Bool {
     keptState.sync(to: savedRecord)
+  }
+
+  /// Says over the tab's view that its file waits for a drive. It belongs to the tab, since a tab
+  /// reads before it has a view and while another table covers its own.
+  let readWait = ReadWaitNotice()
+
+  var driveWaiting: DriveWaiting {
+    { [readWait] drive in readWait.waiting(for: drive) }
   }
 
   /// Closes the popovers, whichever is open. A tab shows one at a time.

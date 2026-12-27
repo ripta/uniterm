@@ -805,3 +805,26 @@ M9 is built in six parts.
   it may decode, so the local copies stay bounded. A reload that a file watch starts ranks as a renewal.
 - **Limits left:** the four tabs whose reads are stuck say only "Opening...", and do not name the drive. A saved tab
   file that waits shows the banner with Cancel, which does not name the drive either.
+
+### Tables
+
+- **What it does:** every read of a table's file takes a turn on its drive: CSV and the other text formats, workbooks,
+  sheet changes, a restart, Try Again, and a load that resumes after low memory. The app-wide limit of four table loads
+  is gone. Each drive runs at most three, and the memory ceiling stays.
+- **What a user sees:** a table that waits for its turn names the drive after half a second. A load that stopped for low
+  memory, and whose file cannot be checked when it resumes, keeps its rows, says why it stopped, and offers Try Again.
+- **Measured in the VM, on its local disk, with an optimized build:** with three CSV files of 200 MB loading, a small
+  fourth table showed after 0.84 to 0.91 seconds. One of the large files alone took about 0.8 seconds. A slower drive or
+  larger files would take longer. That was not measured, and no rule was added for it.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 9,096 tests,
+  50 skipped and no failures. `DataViewerUITests` had 19 tests and `ImageViewerUITests` 22, with no failures and no
+  session outside the build. `FileOpenUITests` passed before the review fixes. No helper or message changed.
+- **Reviews:** two. Fixed after them: Try Again could bring back a filter that the user had cleared, a resumed load that
+  could not be checked waited for ever with no way to try again, a closed tab with a stuck read kept its rows in memory,
+  and a file that was replaced while its table waited went unnoticed.
+- **An older bug, fixed:** Try Again dropped a saved sort and filter when only the open of the file had failed. Its test
+  needs this part's code, so the fix is in the same commit.
+- **Run best guesses:** a table load holds its place while it parses. The app-wide limit is dropped. The row notice of
+  the image viewer is now a shared piece.
+- **Filed:** a refresh of a table clears the highlighted rows. It is older than this work, and the fix needs a design
+  call.

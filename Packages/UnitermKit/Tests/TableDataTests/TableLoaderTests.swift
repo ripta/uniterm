@@ -1,3 +1,4 @@
+import Synchronization
 import XCTest
 
 @testable import TableData
@@ -164,13 +165,18 @@ final class TableLoaderTests: XCTestCase {
 
     let file = try scratch.write("a.csv", text)
     let budget = TableBudget(limit: 1 << 30, floor: 1 << 20, policy: .eventFallback)
-    var checks = 0
+    let checks = Mutex(0)
 
     let stopped = loadFile(
       file, budget: budget, pageTarget: 2_000,
       isCancelled: {
-        checks += 1
-        if checks == 1 { budget.setPressureLevel(.warning) }
+        // The second read, once rows of the first are in.
+        let count = checks.withLock { count in
+          count += 1
+          return count
+        }
+
+        if count == 2 { budget.setPressureLevel(.warning) }
         return false
       })
 

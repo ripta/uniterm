@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import LookupWire
 import SourceAccess
-import Synchronization
+import SourceTestSupport
 import XCTest
 
 @testable import TableData
@@ -10,6 +10,7 @@ import XCTest
 final class CheckedTableTests: XCTestCase {
   /// Catches a table read that goes by the passed descriptor's position, which another holder of
   /// the same open file may have moved.
+  @MainActor
   func testACheckedFileIsReadFromItsStartWhereverItsPositionIs() async throws {
     let url = FileManager.default.temporaryDirectory
       .appendingPathComponent("uniterm-rows-\(UUID().uuidString).csv")
@@ -22,15 +23,14 @@ final class CheckedTableTests: XCTestCase {
     let checked = CheckedFile(
       file: LookupFile(descriptor: descriptor, device: 1),
       identity: FileIdentity(device: 1, inode: 1))
-    let rows = Mutex(0)
+    let session = TableSession(
+      budget: TableBudget(limit: 1 << 30, floor: 1 << 20), sources: .testing())
+    addTeardownBlock { @MainActor in session.close() }
 
-    await TableLoader.load(
-      .opened(SourceFile(url, checked: checked), url), lease: TableBudget.shared.makeLease()
-    ) { event in
-      if case .finished(let snapshot, _, _) = event { rows.withLock { $0 = snapshot.rowCount } }
-    }
+    session.load(.opened(SourceFile(url, checked: checked), url))
+    try await loaded(session, "the handed file")
 
-    XCTAssertEqual(rows.withLock { $0 }, 1)
+    XCTAssertEqual(session.snapshot.rowCount, 1)
   }
 
   @MainActor
@@ -44,14 +44,16 @@ final class CheckedTableTests: XCTestCase {
     XCTAssertEqual(session.phase, .loaded, what)
   }
 
-  /// Catches a second look that runs inside the load queue, where one that never answers keeps
-  /// every table of a healthy drive from loading.
+  /// Catches a second look that runs inside a drive's place, where one that never answers keeps
+  /// that place from every other table.
   @MainActor
-  func testAStuckSecondLookHoldsNoPlaceInTheLoadQueue() async throws {
+  func testAStuckSecondLookHoldsNoPlaceOfItsDrive() async throws {
     let scratch = try Scratch(self)
-    let budget = TableBudget(limit: 1 << 30, floor: 1 << 20, concurrentLoads: 1)
-    let stuck = TableSession(budget: budget)
-    let healthy = TableSession(budget: budget)
+    let budget = TableBudget(limit: 1 << 30, floor: 1 << 20)
+    let reads = DriveReads()
+    let sources = SourceResolver(lookups: .testing(), reads: reads)
+    let stuck = TableSession(budget: budget, sources: sources)
+    let healthy = TableSession(budget: budget, sources: sources)
     let url = try scratch.write("stuck.csv", "n\n1\n")
 
     stuck.load(
@@ -65,6 +67,8 @@ final class CheckedTableTests: XCTestCase {
     healthy.load(.file(try scratch.write("healthy.csv", "n\n1\n")))
 
     try await loaded(healthy, "the healthy table loads")
+    XCTAssertEqual(reads.held, 0)
+    XCTAssertEqual(reads.waiting, 0)
   }
 
   /// Catches a sheet switch that forgets which file was read, or that it replaced another, so the
@@ -79,7 +83,8 @@ final class CheckedTableTests: XCTestCase {
     let url = scratch.url.appendingPathComponent("book.xlsx")
     try Data(Workbook.bytes(sheets: sheets)).write(to: url)
 
-    let session = TableSession(budget: TableBudget(limit: 1 << 30, floor: 1 << 20))
+    let session = TableSession(
+      budget: TableBudget(limit: 1 << 30, floor: 1 << 20), sources: .testing())
     session.load(.file(url))
     try await loaded(session, "the first sheet")
 

@@ -149,9 +149,11 @@ extension DataViewerApplet {
 
     job.record = record
 
-    let session = TableSession(budget: budget, pageTarget: pageTarget, loader: sessionLoader)
+    let session = TableSession(
+      budget: budget, sources: sources, pageTarget: pageTarget, loader: sessionLoader)
 
     job.session = session
+    session.waiting = tab.driveWaiting
     session.isSelected = tab.id == store.selected
     session.onChange = { [weak self, weak tab, weak job] in
       guard let self, let tab, let job else { return }
