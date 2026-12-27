@@ -303,10 +303,19 @@ extension TextTab {
     let name = file.lastPathComponent
     let format = TextFormatRule.format(of: file)
     let limits = settings.limits
+    let path = file.path
+
+    guard let sources = pane?.sources else { throw CancellationError() }
+
+    let source = SourceFile.forReading(
+      nil, at: file, through: sources.folders, budget: sources.reads.lookedFiles)
 
     switch format {
     case .pdf:
-      let result = await PDFLoading.load(path: file.path, limit: limits.maxPDFBytes)
+      let limit = limits.maxPDFBytes
+      let result = try await readInTurn(source, name: name, format: format) { checked, turn in
+        PDFLoading.load(checked, path: path, limit: limit, isCancelled: { turn.isCancelled })
+      }
 
       try requireCurrent(job)
 
@@ -325,11 +334,15 @@ extension TextTab {
         throw AsideFailure(message: "The file could not be opened.", code: .unsupported)
       }
 
-      return try await decode(job, file: file, kind: kind, format: format)
+      return try await decode(job, file: file, source: source, kind: kind, format: format)
 
     case .markdown:
-      let result = await MarkdownLoading.load(
-        path: file.path, limit: limits.maxMarkdownBytes, sentByProgram: sentByProgram)
+      let limit = limits.maxMarkdownBytes
+      let result = try await readInTurn(source, name: name, format: format) { checked, turn in
+        MarkdownLoading.load(
+          checked, path: path, limit: limit, sentByProgram: sentByProgram,
+          isCancelled: { turn.isCancelled })
+      }
 
       try requireCurrent(job)
 
@@ -351,36 +364,56 @@ extension TextTab {
     }
   }
 
+  /// Runs `body` over the file in a turn of its drive. A read that fails throws what the status bar
+  /// says.
+  private func readInTurn<Value: Sendable>(
+    _ source: SourceFile, name: String, format: TextFormat,
+    _ body: @escaping @Sendable (CheckedFile, ReadTurn) throws -> Value
+  ) async throws -> Value {
+    try await readInTurn(source, name: name, format: format, body) { $0 }
+  }
+
+  /// As above, with `then` run while the drive's place is still held.
+  private func readInTurn<Value: Sendable, Kept>(
+    _ source: SourceFile, name: String, format: TextFormat,
+    _ body: @escaping @Sendable (CheckedFile, ReadTurn) throws -> Value,
+    then: @MainActor (Value) async throws -> Kept
+  ) async throws -> Kept {
+    guard let reads = pane?.sources.reads else { throw CancellationError() }
+
+    do {
+      return try await reads.read(
+        source, as: .view, isSelected: { [weak self] in self?.isSelectedTab ?? false },
+        waiting: driveWaiting, body, then: then)
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      let (text, code) = Self.failure(
+        ofRead: error, fileName: name, format: format, limits: settings.limits)
+
+      throw AsideFailure(message: text, code: code)
+    }
+  }
+
   private func decode(
-    _ job: TextAside, file: URL, kind: DocumentKind, format: TextFormat
+    _ job: TextAside, file: URL, source: SourceFile, kind: DocumentKind, format: TextFormat
   ) async throws -> AsideContent {
     let name = file.lastPathComponent
+    let path = file.path
     let limits = settings.limits
-
-    let opened = await Self.openForHelper(path: file.path)
-
-    try requireCurrent(job)
-
-    let source: OpenedDocumentFile
-
-    switch opened {
-    case .failure(let error):
-      throw AsideFailure(
-        message: error.errorDescription ?? "The file could not be opened.", code: .unreadable)
-
-    case .success(let found):
-      source = found
-    }
-
-    guard source.size <= limits.fileLimit(for: format) else {
-      throw AsideFailure(
-        message: limits.tooLargeMessage(fileName: name, bytes: source.size, format: format),
-        code: .tooLarge)
-    }
-
+    let limit = limits.fileLimit(for: format)
     let gate = pane?.loadGate
 
-    await gate?.enter { [weak self] in self?.isSelectedTab ?? false }
+    let opened = try await readInTurn(
+      source, name: name, format: format,
+      { checked, turn in
+        try OpenedDocumentFile.reading(checked, path: path, limit: limit, turn: turn)
+      },
+      then: { [weak self] file in
+        try await gate?.enter { self?.isSelectedTab ?? false }
+
+        return file
+      })
 
     defer { gate?.leave() }
 
@@ -392,7 +425,7 @@ extension TextTab {
     helperStarts += 1
 
     let outcome = await withTaskCancellationHandler {
-      await current.run(kind: kind, file: source)
+      await current.run(kind: kind, file: opened)
     } onCancel: {
       Task { @MainActor in current.cancel() }
     }

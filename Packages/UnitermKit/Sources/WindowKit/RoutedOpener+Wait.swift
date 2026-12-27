@@ -193,7 +193,13 @@ extension RoutedOpener {
 
     return SourceFile(file, budget: checkedFiles) { again in
       switch await look(file, again) {
-      case .found(let found): return found.checked
+      case .found(let found):
+        // A file is found with no open file where the helper was refused the open. A viewer that
+        // reads by the path goes on to do so, and every other reader says why.
+        if let checked = found.checked { return checked }
+
+        throw SourceNoFile(why: SourceAccessError.permissionDenied(path: file.path))
+
       case .unchecked(let reason): throw SourceUncheckedError(file: file, reason: reason)
       case .refused(let refusal):
         throw SourceNoFile(why: RefusedSource(file: file, refusal: refusal))

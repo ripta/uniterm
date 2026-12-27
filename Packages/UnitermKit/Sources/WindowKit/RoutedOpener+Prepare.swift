@@ -44,66 +44,6 @@ enum SourceRead: Sendable {
   case unchecked(String)
 }
 
-/// A serial queue for each drive, for reads of files a helper opened. A read on a drive that stopped
-/// answering holds that drive's one thread, none of Swift's shared ones, and no other drive's read.
-private final class PreparationQueues: @unchecked Sendable {
-  static let shared = PreparationQueues()
-
-  private let lock = NSLock()
-  private var queues: [UInt64: DispatchQueue] = [:]
-
-  func queue(for device: UInt64) -> DispatchQueue {
-    lock.withLock {
-      let queue = queues[device] ?? DispatchQueue(label: "uniterm.open.reading")
-      queues[device] = queue
-
-      return queue
-    }
-  }
-}
-
-/// One read that waits on a drive's queue. It resumes its caller once, with nil when the caller
-/// cancelled, and a cancelled read that has not started is never made.
-private final class QueuedRead<Value: Sendable>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var continuation: CheckedContinuation<Value?, Never>?
-  private var isCancelled = false
-
-  func run(on queue: DispatchQueue, _ body: @escaping @Sendable () -> Value) async -> Value? {
-    await withTaskCancellationHandler {
-      await withCheckedContinuation { continuation in
-        let cancelled = lock.withLock {
-          if !isCancelled { self.continuation = continuation }
-
-          return isCancelled
-        }
-
-        guard !cancelled else { return continuation.resume(returning: nil) }
-
-        queue.async { [self] in
-          guard lock.withLock({ !isCancelled }) else { return }
-
-          resume(body())
-        }
-      }
-    } onCancel: {
-      lock.withLock { isCancelled = true }
-      resume(nil)
-    }
-  }
-
-  private func resume(_ value: Value?) {
-    let waiting = lock.withLock {
-      let waiting = continuation
-      continuation = nil
-
-      return waiting
-    }
-
-    waiting?.resume(returning: value)
-  }
-}
-
 /// Keeps an open's question from coming up over a user who moved on.
 struct QuestionGate {
   let context: OpenContext
@@ -118,35 +58,34 @@ extension RoutedOpener {
     preparations[typeID] != nil
   }
 
-  /// Reads the file through the type's preparation, from the file that was checked for this open.
-  /// It has no effect. Nil from a cancelled caller, whose answer nothing uses.
+  /// Reads the file through the type's preparation, from the file that was checked for this open,
+  /// in a turn of its drive. It has no effect. Nil from a cancelled caller, whose answer nothing
+  /// uses.
   func read(_ source: SourceFile, type: String, typeID: String) async -> SourceRead? {
     let url = source.url
-    let name = url.lastPathComponent
 
     guard let preparation = preparations[typeID] else {
       return .refused(NoAppletForFile(file: url).text)
     }
 
-    do {
-      // A file that may not be read, or that is no longer there, has nothing to open.
-      guard let checked = try await source.take() else {
-        return .refused("\u{201C}\(name)\u{201D} could not be read.")
-      }
+    // A file that may not be read, or that is no longer there, has nothing to open.
+    guard !source.hasNothingToRead else {
+      return .refused("\u{201C}\(url.lastPathComponent)\u{201D} could not be read.")
+    }
 
-      let prepare = preparation.prepare
-      let device = checked.identity.device
-      let result = await QueuedRead<Result<PreparedSource, PrepareFailure>>().run(
-        on: PreparationQueues.shared.queue(for: device)
-      ) {
-        prepare(url, type, checked)
+    let prepare = preparation.prepare
+
+    do {
+      let result = try await reads.read(source, as: .view) { checked, turn in
+        prepare(url, type, checked, { turn.isCancelled })
       }
 
       switch result {
       case .success(let prepared): return .read(prepared)
       case .failure(let failure): return .refused(failure.message)
-      case nil: return nil
       }
+    } catch is CancellationError {
+      return nil
     } catch let error as SourceUncheckedError {
       return .unchecked(error.reason)
     } catch {

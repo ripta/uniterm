@@ -1209,6 +1209,10 @@ Amended 2026-12-25; see Decision Log.
 - Reading a driver's package is not a viewer's read and stays outside M9.
   [Reading a driver's package on a dead drive holds one of Swift's shared
   threads](../bugs/20261227-reading-a-driver-package-on-a-dead-drive-holds-a-shared-thread.md) is filed.
+- The second part moves saved tab files, PDFs, Markdown text, RTF and Word files, and the page index of a program's PDF
+  to the queue. A later read asks a helper to open the file. Tables, maps, and images still read as before.
+- The page index also asks what kind of file it was passed inside the drive's turn, so the host no longer calls `fstat`
+  on the main thread.
 
 ### M10: The user's check
 
@@ -1695,6 +1699,20 @@ Amended 2026-12-25; see Decision Log.
   with the file held, so it cannot move twice. Looking it up again each time would need a bound, and a failure past it.
 - 2026-12-27 (run best guess): reads of controller and driver packages stay out of M9. The `uniterm` command reads a
   controller's package in its own process. uniterm itself reads a driver's, and that is filed as a bug.
+- 2026-12-27 (run best guess): the document decoder gets a local copy of a file that is not on the startup disk. The
+  decoder maps what it is handed, and would wait on a dead drive outside any limit. The copy lasts one decode, is
+  readable by the user alone, and has no name before its first byte is written. The size limit is checked before and
+  while it is copied, and a full local disk has its own words. A startup-disk file is passed as before.
+- 2026-12-27 (run best guess): a viewer that waits for a place keeps its loading state. After half a second it also says
+  which drive it waits for, from the mount table, as one piece that every viewer shares. VoiceOver hears it once.
+- 2026-12-27 (run best guess): closing the tab, or Cancel in the banner for a saved tab file, withdraws a waiting read.
+  A saved tab file waits under the banner it has today, which does not name the drive.
+- 2026-12-27 (run best guess): a document keeps its drive's place until the decode gate admits it, and gives it up
+  before it decodes. A drive then has no more files opened or copied than its places, so the local copies are bounded
+  too. While every place of a drive is held by documents that only wait for the gate, a read that waits for that drive
+  says nothing of the drive, since no file of it is being read.
+- 2026-12-27 (run best guess): a reload that the watch starts ranks as a renewal. A reload that somebody asks for ranks
+  as a file that was opened.
 
 ## References
 

@@ -2,6 +2,8 @@ import Darwin
 import DocumentWire
 import Foundation
 import HelperHost
+import LookupWire
+import SourceAccess
 import TextViewerModel
 
 /// A PDF's page count and the first outline title of each page that has one, by ascending page.
@@ -47,34 +49,39 @@ public enum PDFPageIndexer {
   /// keeps its offset and stays open. Anything but a regular file within the viewer's PDF cap is
   /// declined without starting a helper.
   @MainActor
-  public static func index(descriptor: Int32) async -> Result<
+  public static func index(descriptor: Int32, reads: DriveReads = .shared) async -> Result<
     PDFPageIndexResult, PDFPageIndexFailure
   > {
-    await index(descriptor: descriptor, settings: .bundled)
+    await index(descriptor: descriptor, settings: .bundled, reads: reads)
   }
 
   @MainActor
   static func index(
-    descriptor: Int32, settings: DocumentHelperSettings
+    descriptor: Int32, settings: DocumentHelperSettings, reads: DriveReads = .shared
   ) async -> Result<PDFPageIndexResult, PDFPageIndexFailure> {
-    var info = stat()
-
-    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
-      return .failure(.declined("The input is not a regular file."))
-    }
-
-    let limit = settings.limits.maxPDFBytes
-
-    guard Int(info.st_size) <= limit else {
-      return .failure(
-        .declined("The PDF is over the \(limit) bytes the viewer shows. Pick a smaller file."))
-    }
-
+    // A duplicate made here closes off the main thread, as the last close of it may have to.
     let copy = dup(descriptor)
 
     guard copy >= 0 else { return .failure(.helper("The PDF could not be opened.")) }
 
-    let file = OpenedDocumentFile(adopting: copy, path: "", size: Int(info.st_size))
+    let passed = LookupFile.passed(copy)
+    let limit = settings.limits.maxPDFBytes
+    let file: OpenedDocumentFile
+
+    do {
+      file = try await reads.run(onDriveOfOpen: copy, as: .view) { turn in
+        try reading(passed, limit: limit, turn: turn)
+      }
+    } catch is CancellationError {
+      return .failure(.cancelled)
+    } catch let failure as PDFPageIndexFailure {
+      return .failure(failure)
+    } catch let error as LocalCopyError {
+      return .failure(.helper(error.message(for: "The PDF")))
+    } catch {
+      return .failure(.helper("The PDF could not be opened."))
+    }
+
     let job = DocumentHelperJob(settings: settings)
 
     let outcome = await withTaskCancellationHandler {
@@ -98,6 +105,34 @@ public enum PDFPageIndexer {
 
     case .failure(.helper(let end)):
       return .failure(.helper(text(for: end)))
+    }
+  }
+
+  /// The helper's file for the passed one. It asks the file's drive, so it runs inside its turn.
+  private nonisolated static func reading(
+    _ passed: LookupFile, limit: Int, turn: ReadTurn
+  ) throws -> OpenedDocumentFile {
+    var info = stat()
+
+    guard passed.withDescriptor({ fstat($0, &info) }) == 0, info.st_mode & S_IFMT == S_IFREG else {
+      throw PDFPageIndexFailure.declined("The input is not a regular file.")
+    }
+
+    let size = Int(info.st_size)
+    let tooLarge = PDFPageIndexFailure.declined(
+      "The PDF is over the \(limit) bytes the viewer shows. Pick a smaller file.")
+
+    guard size <= limit else { throw tooLarge }
+
+    if turn.isOnStartupDisk { return OpenedDocumentFile(owning: passed, path: "", size: size) }
+
+    do {
+      let copy = try LocalCopy.make(
+        of: passed, path: "", size: size, limit: limit, isCancelled: { turn.isCancelled })
+
+      return OpenedDocumentFile(owning: copy.file, path: "", size: copy.size)
+    } catch FileReadError.tooLarge {
+      throw tooLarge
     }
   }
 

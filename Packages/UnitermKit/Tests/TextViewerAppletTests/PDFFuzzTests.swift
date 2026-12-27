@@ -1,6 +1,8 @@
 import DocumentTestSupport
 import Foundation
+import LookupWire
 import PDFKit
+import SourceAccess
 import TableTestSupport
 import XCTest
 
@@ -68,15 +70,23 @@ final class PDFFuzzTests: XCTestCase {
 
     let file = try DocumentFixtures.write(DocumentFixtures.pdf(), named: "a.pdf", in: folder)
 
-    XCTAssertNotNil(try? PDFLoading.loadBlocking(path: file.path, limit: 1 << 20).get())
+    XCTAssertNotNil(try? load(file.path, limit: 1 << 20).get())
 
-    if case .success = PDFLoading.loadBlocking(path: file.path, limit: 10) {
-      XCTFail("a PDF past the cap loaded")
-    }
+    if case .success = try load(file.path, limit: 10) { XCTFail("a PDF past the cap loaded") }
 
-    if case .success = PDFLoading.loadBlocking(path: "/dev/zero", limit: 1 << 20) {
-      XCTFail("a device loaded")
-    }
+    if case .success = try load("/dev/zero", limit: 1 << 20) { XCTFail("a device loaded") }
+  }
+
+  private func load(_ path: String, limit: Int) throws -> Result<LoadedPDF, PDFLoadError> {
+    let descriptor = open(path, O_RDONLY)
+
+    XCTAssertGreaterThanOrEqual(descriptor, 0, "the fixture could not be opened")
+
+    let file = CheckedFile(
+      file: LookupFile(descriptor: descriptor, device: 0),
+      identity: FileIdentity(device: 0, inode: 0))
+
+    return PDFLoading.load(file, path: path, limit: limit)
   }
 
   private func mutate(_ bytes: inout [UInt8], using random: inout SplitMix64) {

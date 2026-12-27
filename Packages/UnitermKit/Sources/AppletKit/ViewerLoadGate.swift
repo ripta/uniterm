@@ -6,6 +6,7 @@ import Foundation
 @MainActor
 public final class ViewerLoadGate {
   private struct Waiter {
+    var ticket: UInt64
     var isSelected: () -> Bool
     var admitted: () -> Void
   }
@@ -13,6 +14,10 @@ public final class ViewerLoadGate {
   public let limit: Int
   public private(set) var running = 0
   private var waiting: [Waiter] = []
+  private var tickets: UInt64 = 0
+
+  /// What ends each suspended `enter` whose task is cancelled, by ticket.
+  private var withdrawals: [UInt64: () -> Void] = [:]
 
   public init(limit: Int = 4) {
     self.limit = limit
@@ -27,6 +32,8 @@ public final class ViewerLoadGate {
   /// Asks for a slot. `admitted` runs once the caller holds one, at once when one is free. The
   /// caller releases it with `leave`.
   public func request(isSelected: @escaping () -> Bool, admitted: @escaping () -> Void) {
+    tickets += 1
+
     if running < limit, waiting.isEmpty {
       running += 1
       admitted()
@@ -34,15 +41,43 @@ public final class ViewerLoadGate {
       return
     }
 
-    waiting.append(Waiter(isSelected: isSelected, admitted: admitted))
+    waiting.append(Waiter(ticket: tickets, isSelected: isSelected, admitted: admitted))
     onWaiting?()
   }
 
-  /// Returns once the caller holds a slot.
-  public func enter(isSelected: @escaping () -> Bool) async {
-    await withCheckedContinuation { continuation in
-      request(isSelected: isSelected) { continuation.resume() }
+  /// Returns once the caller holds a slot. A caller whose task is cancelled leaves the line, holds
+  /// no slot, and gets `CancellationError`.
+  public func enter(isSelected: @escaping () -> Bool) async throws {
+    try Task.checkCancellation()
+
+    let ticket = tickets + 1
+
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation {
+        (continuation: CheckedContinuation<Void, any Error>) in
+        withdrawals[ticket] = { continuation.resume(throwing: CancellationError()) }
+        request(isSelected: isSelected) { [weak self] in
+          self?.withdrawals[ticket] = nil
+          continuation.resume()
+        }
+      }
+    } onCancel: {
+      Task { @MainActor in self.withdraw(ticket) }
     }
+
+    // Admitted in the moment between the cancel and the withdrawal.
+    if Task.isCancelled {
+      leave()
+
+      throw CancellationError()
+    }
+  }
+
+  private func withdraw(_ ticket: UInt64) {
+    guard let at = waiting.firstIndex(where: { $0.ticket == ticket }) else { return }
+
+    waiting.remove(at: at)
+    withdrawals.removeValue(forKey: ticket)?()
   }
 
   public func leave() {

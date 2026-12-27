@@ -80,11 +80,12 @@ enum Harness {
 
   static func applet(
     startDirectory: String? = nil, settings: DocumentHelperSettings = settings(),
-    host: RecordingHost? = nil, watching: WatchPolicy = silentWatch
+    host: RecordingHost? = nil, watching: WatchPolicy = silentWatch,
+    sources: SourceResolver = .testing()
   ) -> TextViewerApplet {
     let applet = TextViewerApplet(
       startDirectory: startDirectory, settings: settings, directories: DirectoryResolver.testing(),
-      sources: .testing())
+      sources: sources)
 
     applet.watchPolicy = watching
     applet.host = host

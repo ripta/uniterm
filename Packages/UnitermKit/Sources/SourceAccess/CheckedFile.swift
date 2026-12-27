@@ -257,8 +257,29 @@ public final class SourceFile: Sendable, Equatable {
       reread: reread)
   }
 
+  /// The source that a load which takes turns on a drive reads `file` from: `source`, where it
+  /// still gives a file or knows why it gives none, and else one that has the helper of the drive
+  /// open `file`. A file that was handed over open is the one read, wherever its path points now.
+  public static func forReading(
+    _ source: SourceFile?, at file: URL, through folders: FolderAccess,
+    asking ask: SourceAsk = SourceAsk(), budget: CheckedFileBudget? = nil
+  ) -> SourceFile {
+    if let source {
+      if source.whyNoFile != nil { return source }
+
+      // A source made to read again gives a file at every call, of its own path alone.
+      if source.isChecked, source.reread == nil || source.url.path == file.path { return source }
+    }
+
+    return SourceFile(file, rereading: folders, asking: ask, budget: budget)
+  }
+
   /// Why `take()` gave no file, where that is known.
   var whyNoFile: (any Error)? { state.withLock { $0.why } }
+
+  /// True for a source made from a path alone, and for one whose file was taken, where nothing says
+  /// why there is no file.
+  public var hasNothingToRead: Bool { !isChecked && whyNoFile == nil }
 
   /// Which file is held now or the last look found, so which drive a read of it goes to.
   var lookedIdentity: FileIdentity? {

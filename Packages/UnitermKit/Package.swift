@@ -362,8 +362,8 @@ let package = Package(
       name: "TextViewerApplet",
       dependencies: [
         "DirectoryResolution",
-        "AppletKit", "BrowserApplet", "DocumentWire", "FileWatching", "HelperHost", "SourceAccess",
-        "StatusKit", "TextViewerModel", "Theme",
+        "AppletKit", "BrowserApplet", "DocumentWire", "FileWatching", "HelperHost", "LookupWire",
+        "SourceAccess", "StatusKit", "TextViewerModel", "Theme",
       ],
       resources: [.copy("Resources/web")]),
     // Embedded Janet, vendored from the release janet.pin names, and the small C shim that is the
@@ -408,7 +408,8 @@ let package = Package(
       name: "ScriptHost",
       dependencies: [
         "ControllerPackage", "ControllerTrust", "FileRouting", "HelperHost", "PaneModel",
-        "Preferences", "ProcessInspection", "QuestionForm", "ScriptWire", "SourceAccess",
+        "LookupWire", "Preferences", "ProcessInspection", "QuestionForm", "ScriptWire",
+        "SourceAccess",
         "StatusKit",
       ]),
     // The REPL applet. It hosts a terminal session whose child is the REPL helper, and binds the
@@ -704,7 +705,7 @@ let package = Package(
         "ControllerNativeFixture", "ControllerPackage", "ControllerTrust", "ControllerTestSupport",
         "FileRouting", "Preferences", "ProcessInspection", "ProcessTestSupport", "ScriptHost",
         "ScriptWire", "ScriptHelper", "ScriptTestSupport", "SourceAccess", "StatusKit",
-        "DefaultsTestSupport", "LogTestSupport", "DocumentWire",
+        "DefaultsTestSupport", "LogTestSupport", "DocumentWire", "SourceTestSupport", "LookupWire",
       ],
       resources: [.copy("Fixtures")]),
     .testTarget(

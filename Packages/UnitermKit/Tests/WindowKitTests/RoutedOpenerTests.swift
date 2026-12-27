@@ -128,7 +128,7 @@ final class RoutingFixture {
 
     let preparations = [
       "tabs": AppletSourcePreparation(
-        prepare: { file, type, _ in
+        prepare: { file, type, _, _ in
           let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
           prepareLog.record(file: file, type: type)
 

@@ -911,7 +911,12 @@ final class MapTab: ViewerTab {
   ) async -> Result<(layer: GeoFileLayer, bytes: Data), GeoJSONFileError>? {
     let gate = pane?.loadGate
 
-    await gate?.enter(isSelected: { [weak self] in self?.isSelectedTab ?? false })
+    // A load that was cancelled holds no slot.
+    do {
+      try await gate?.enter(isSelected: { [weak self] in self?.isSelectedTab ?? false })
+    } catch {
+      return nil
+    }
 
     defer { gate?.leave() }
 

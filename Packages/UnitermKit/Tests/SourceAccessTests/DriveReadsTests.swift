@@ -513,6 +513,165 @@ final class DriveReadsTests: XCTestCase {
     try await walk.value
   }
 
+  /// Catches a viewer that says it waits where it does not, never says so, names the drive by
+  /// anything but the mount table, or keeps saying so once the wait is over.
+  func testAReadThatMustWaitIsToldTheDriveAndToldWhenTheWaitIsOver() async throws {
+    let waits = Box<[String]>([])
+    let over = Box(0)
+    let told: DriveWaiting = { drive in
+      waits.change { $0.append(drive) }
+
+      return { over.change { $0 += 1 } }
+    }
+
+    let free = try source(on: Self.driveB)
+    try await reads.read(free, as: .view, waiting: told) { _, _ in }
+    XCTAssertEqual(waits.value, [], "a read with a free place was told that it waits")
+
+    let stuck = gate()
+
+    for _ in 0..<4 { try start(on: Self.driveA, at: stuck) }
+
+    await settle("four bodies") { stuck.entered == 4 }
+
+    let cancelledSource = try source(on: Self.driveA)
+    let cancelled = run {
+      try await self.reads.read(cancelledSource, as: .view, waiting: told) { _, _ in }
+    }
+    let grantedSource = try source(on: Self.driveA)
+    run { try await self.reads.read(grantedSource, as: .view, waiting: told) { _, _ in } }
+
+    await settle("both told") { waits.value.count == 2 }
+    XCTAssertEqual(waits.value, ["\u{201C}a\u{201D}", "\u{201C}a\u{201D}"])
+    XCTAssertEqual(over.value, 0)
+
+    cancelled.cancel()
+    await assertCancelled(cancelled)
+    await settle("the cancelled wait over") { over.value == 1 }
+
+    stuck.open()
+    await settle("the granted wait over") { over.value == 2 }
+  }
+
+  /// Catches a place given up before the caller has finished with what was read, through which more
+  /// reads of the drive pile up behind a busy decoder, and one kept by a caller that left.
+  func testThePlaceStaysUntilTheStepAfterTheBodyHasEnded() async throws {
+    let source = try source(on: Self.driveA)
+    let entered = Box(false)
+
+    let read = run {
+      try await self.reads.read(source, as: .view) { _, _ in
+      } then: { _ in
+        entered.change { $0 = true }
+        try await Task.sleep(for: .seconds(3600))
+      }
+    }
+
+    await settle("the step after the body") { entered.value }
+    XCTAssertEqual(reads.held, 1)
+
+    read.cancel()
+    _ = await read.result
+    await settle("the place back") { self.reads.held == 0 }
+  }
+
+  /// Catches a reader that leaves a file of another drive to a process that maps it.
+  func testABodyIsToldWhetherItsFileIsOnTheStartupDisk() async throws {
+    let startup = try await reads.run(onDriveOf: FileIdentity(device: 1, inode: 1), as: .view) {
+      $0.isOnStartupDisk
+    }
+    let other = try await reads.run(
+      onDriveOf: FileIdentity(device: Self.driveA, inode: 1), as: .view
+    ) { $0.isOnStartupDisk }
+
+    XCTAssertTrue(startup)
+    XCTAssertFalse(other)
+  }
+
+  /// Catches a passed file whose drive is found with a call that asks the drive, or that is put in
+  /// another drive's line.
+  func testAnOpenFileWaitsInTheLineOfTheDriveItsPathIsOn() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("passed.txt", "x")
+    let descriptor = Darwin.open(file.path, O_RDONLY)
+    defer { Darwin.close(descriptor) }
+
+    // The mount table of a test says that the file's folder is a volume of its own.
+    let resolved = try XCTUnwrap(DescriptorPath.read(descriptor))
+    table.mountAgain((resolved as NSString).deletingLastPathComponent, identifier: 300 << 32 | 25)
+
+    let stuck = gate()
+
+    for _ in 0..<4 { try start(on: 300, at: stuck) }
+
+    await settle("four bodies") { stuck.entered == 4 }
+
+    run { try await self.reads.run(onDriveOfOpen: descriptor, as: .view) { _ in } }
+
+    await settle("the passed file in line") { self.reads.waiting == 1 }
+  }
+
+  /// Catches a viewer that says other files are being read where every place is held by a read that
+  /// is done with the drive and waits for something else, such as a turn to decode.
+  func testNoWaitIsSaidWhileNoPlaceReadsTheDrive() async throws {
+    let told = Box(0)
+    let over = Box(0)
+    let waiting: DriveWaiting = { _ in
+      told.change { $0 += 1 }
+
+      return { over.change { $0 += 1 } }
+    }
+    let stuck = gate()
+    let parked = Box(0)
+    let decoding = Box(true)
+    var holders: [Task<Void, any Error>] = []
+    addTeardownBlock { decoding.change { $0 = false } }
+
+    for _ in 0..<4 {
+      let source = try source(on: Self.driveA)
+
+      holders.append(
+        run {
+          try await self.reads.read(source, as: .view) { _, turn in
+            stuck.hold(turn)
+          } then: { _ in
+            parked.change { $0 += 1 }
+
+            while decoding.value { try await Task.sleep(for: .milliseconds(5)) }
+          }
+        })
+    }
+
+    await settle("four bodies") { stuck.entered == 4 }
+
+    let lateSource = try source(on: Self.driveA)
+    let late = run {
+      try await self.reads.read(lateSource, as: .view, waiting: waiting) { _, _ in }
+    }
+
+    await settle("told while the drive is read") { told.value == 1 }
+
+    stuck.open()
+    await settle("all done with the drive") { parked.value == 4 }
+    XCTAssertEqual(over.value, 1, "the words stayed with no file of the drive being read")
+
+    let lastSource = try source(on: Self.driveA)
+    let last = run {
+      try await self.reads.read(lastSource, as: .view, waiting: waiting) { _, _ in }
+    }
+
+    await settle("both in line") { self.reads.waiting == 2 }
+    XCTAssertEqual(told.value, 1, "a wait was said with no file of the drive being read")
+
+    decoding.change { $0 = false }
+    try await late.value
+    try await last.value
+
+    for holder in holders { try await holder.value }
+
+    XCTAssertEqual(over.value, told.value)
+  }
+
   // MARK: Fixtures
 
   private func gate() -> Gate {

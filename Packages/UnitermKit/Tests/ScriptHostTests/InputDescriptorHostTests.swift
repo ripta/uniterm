@@ -2,12 +2,28 @@ import ControllerPackage
 import ControllerTestSupport
 import Darwin
 import Foundation
+import LookupWire
 import ScriptTestSupport
 import ScriptWire
+import SourceAccess
+import SourceTestSupport
 import StatusKit
+import Synchronization
 import XCTest
 
 @testable import ScriptHost
+
+private final class CloseCount: Sendable {
+  private let count = Mutex(0)
+
+  func next() -> Int {
+    count.withLock { count in
+      count += 1
+
+      return count
+    }
+  }
+}
 
 /// The app's side of a PDF input's descriptor, with a raw peer that plays the command. Each test
 /// proves what the app does with a descriptor it was handed, and that it closes every descriptor
@@ -20,6 +36,8 @@ final class InputDescriptorHostTests: XCTestCase {
   private var folder: String!
   private var host: ScriptHost!
   private let recorder = IndexRecorder()
+
+  private let reads = DriveReads()
 
   /// What the host's page indexer does. A test sets it.
   private var indexer: ScriptHost.PageIndexer?
@@ -44,7 +62,7 @@ final class InputDescriptorHostTests: XCTestCase {
         }
 
         return await indexer(descriptor)
-      })
+      }, reads: reads)
 
     let warmup = try await ScriptFixtures.openPeer(host: host)
 
@@ -251,6 +269,65 @@ final class InputDescriptorHostTests: XCTestCase {
   /// True once `descriptor` no longer names the file at `path`.
   private func closedSoon(_ descriptor: Int32, was path: String) async -> Bool {
     await waitUntil(timeout: .seconds(10)) { !self.sameFile(descriptor, as: path) }
+  }
+
+  // MARK: The drive's turn
+
+  /// Catches a look at the passed file on the main thread, where a drive that stopped answering
+  /// stops the app, instead of in the drive's turns.
+  func testTheLookAtThePassedFileWaitsItsDrivesTurn() async throws {
+    indexer = { [recorder] descriptor in
+      recorder.record(descriptor)
+
+      return .failure(.init(text: "reached the indexer"))
+    }
+
+    var found = stat()
+    XCTAssertEqual(stat(folder, &found), 0)
+
+    let held = await HeldDrive(reads, device: FileIdentity(found).device)
+    let path = try pdfFile()
+    let descriptor = open(path, O_RDONLY)
+    defer { close(descriptor) }
+
+    let peer = try await admittedPeer()
+    try peer.send(ScriptHelperMessage.inputDescriptor.frame(), descriptor: descriptor)
+
+    let inLine = await waitUntil(timeout: .seconds(10)) { self.reads.waiting == 1 }
+    XCTAssertTrue(inLine)
+    XCTAssertEqual(recorder.callCount, 0)
+
+    await held.release()
+
+    let text = try await refusal(peer)
+    XCTAssertTrue(text.contains("reached the indexer"), text)
+    XCTAssertEqual(reads.held, 0)
+  }
+
+  /// Catches a passed file that closes behind descriptors of no known drive, so one of those that
+  /// hangs keeps every passed file open.
+  func testAPassedFileClosesBehindItsOwnDriveAlone() throws {
+    let gate = DispatchSemaphore(value: 0)
+    let closed = DispatchSemaphore(value: 0)
+    let calls = CloseCount()
+    let closer = LookupFileCloser { descriptor in
+      let call = calls.next()
+
+      if call == 1 { gate.wait() }
+
+      Darwin.close(descriptor)
+
+      if call == 2 { closed.signal() }
+    }
+    defer { gate.signal() }
+
+    _ = LookupFile(descriptor: Darwin.open("/dev/null", O_RDONLY), device: 0, closer: closer)
+
+    let passed = work.appendingPathComponent("passed.pdf")
+    try Data("x".utf8).write(to: passed)
+    ScriptInputDescriptor(Darwin.open(passed.path, O_RDONLY), closer: closer).close()
+
+    XCTAssertEqual(closed.wait(timeout: .now() + 5), .success)
   }
 
   // MARK: Descriptors that are not regular files

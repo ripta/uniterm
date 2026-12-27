@@ -1,26 +1,19 @@
 import Foundation
 import SourceAccess
 
-/// Reads a Markdown file in full, off the main thread, and finds the folder its images resolve
-/// against. The text is never parsed here. WebKit's content process parses it.
+/// Reads a Markdown file in full, and finds the folder its images resolve against. The text is never
+/// parsed here. WebKit's content process parses it.
 ///
-/// A file a program sent has no folder, the same as Markdown a program sent inline. The program
-/// chose the bytes and the name, never the place, so its images cannot climb out of the folder
-/// uniterm keeps its sent content in.
+/// A file a program sent has no folder, the same as Markdown a program sent inline. The program chose
+/// the bytes and the name, never the place, so its images cannot climb out of the folder uniterm
+/// keeps its sent content in.
 enum MarkdownLoading {
-  @concurrent
+  /// It reads the file's drive and looks up its folder, so it runs inside the file's turn.
   static func load(
-    path: String, limit: Int, sentByProgram: Bool = false, checked: CheckedFile? = nil
-  ) async -> Result<MarkdownDocument, FileReadError> {
-    loadBlocking(path: path, limit: limit, sentByProgram: sentByProgram, checked: checked)
-  }
-
-  static func loadBlocking(
-    path: String, limit: Int, sentByProgram: Bool = false, checked: CheckedFile? = nil
+    _ checked: CheckedFile, path: String, limit: Int, sentByProgram: Bool = false,
+    isCancelled: () -> Bool = { false }
   ) -> Result<MarkdownDocument, FileReadError> {
-    let read =
-      checked.map { RegularFile.readAll($0, path: path, limit: limit) }
-      ?? RegularFile.readAll(path: path, limit: limit)
+    let read = RegularFile.readAll(checked, path: path, limit: limit, isCancelled: isCancelled)
 
     switch read {
     case .failure(let error):

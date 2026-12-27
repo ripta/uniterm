@@ -779,3 +779,29 @@ M9 is built in six parts.
 - **Limit left:** a share mounted again under the same device number would share its places with reads still stuck on
   the old mount. NFS took a new number in the probe. A disk image on APFS took its old one.
 - **Filed:** a driver package on a drive that does not answer holds a shared thread. The fix needs a design call.
+
+### Tab files, PDFs, Markdown, and documents
+
+- **What it does:** saved tab files, PDFs, Markdown, RTF, Word files, and the page index of a program's PDF take turns,
+  4 for each drive. First opens, reloads, and Try Again all do. The older queues for saved tab files are gone.
+- **What a user sees:** a viewer that waits for its turn says after half a second: Waiting for "Share". Other files on
+  it are still being read. A document that cannot be copied because the local disk is full says so.
+- **Frozen NFS in the VM:** with four PDF reads stuck, a fifth tab showed the waiting text, a local PDF showed at once,
+  and each stuck tab closed in under 0.15 seconds. Four threads went on reading after the closes, as designed. A small
+  proxy held back only the reads, since a server that drops everything holds the opens themselves. This run was before
+  the review fixes. Markdown and saved tab files were not tried there.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 9,076 tests,
+  50 skipped and no failures. The sandbox run had 37 tests, fuzz 37, and `TextViewerUITests` with `FileOpenUITests` 51,
+  with no failures. Before the review fixes, `PresentationUITests`, `MapViewerUITests`, `ScriptRunUITests`, and
+  `ExecPaneUITests` passed too. No UI run opened a session outside the build.
+- **Review:** no deadlock, no blocking call on the main thread, and no wider read scope was found. Fixed after it: a
+  file without read permission lost its reason, a cancelled read of a tab file ran to its end, one stuck close could
+  keep every later local copy on the disk, a file that ended early read as damaged, scrolling during a waiting reload
+  was undone, and the waiting text could name a drive that nobody was waiting for.
+- **Found by a package test and fixed:** a map tab closed while it waited gave back a decode slot that it never held.
+  This part had caused it.
+- **Run best guesses:** the document decoder gets a local copy of a file that is not on the startup disk. The copy has
+  no name and only the user can read it. The waiting text is one shared piece. A document keeps its drive's place until
+  it may decode, so the local copies stay bounded. A reload that a file watch starts ranks as a renewal.
+- **Limits left:** the four tabs whose reads are stuck say only "Opening...", and do not name the drive. A saved tab
+  file that waits shows the banner with Cancel, which does not name the drive either.

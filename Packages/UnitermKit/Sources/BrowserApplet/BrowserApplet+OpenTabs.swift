@@ -36,7 +36,9 @@ extension BrowserApplet {
     dataStore: WKWebsiteDataStore, services: BrowserServices
   ) -> AppletSourcePreparation {
     AppletSourcePreparation(
-      prepare: { file, type, contents in prepareTabFile(file, type: type, contents: contents) },
+      prepare: { file, type, contents, isCancelled in
+        prepareTabFile(file, type: type, contents: contents, isCancelled: isCancelled)
+      },
       complete: completeTabFile,
       make: { prepared, file, _ in
         guard let tabs = prepared.payload as? PreparedTabs else {
@@ -54,7 +56,8 @@ extension BrowserApplet {
   /// No tab ceiling applies. A file past the threshold carries a question that names the count
   /// and lists the first addresses, raw, for the router to escape.
   nonisolated static func prepareTabFile(
-    _ file: URL, type: String, contents: CheckedFile, limit: Int = TabSet.maximumFileBytes
+    _ file: URL, type: String, contents: CheckedFile, limit: Int = TabSet.maximumFileBytes,
+    isCancelled: () -> Bool = { false }
   ) -> Result<PreparedSource, PrepareFailure> {
     let name = file.lastPathComponent
 
@@ -73,7 +76,7 @@ extension BrowserApplet {
 
     let data: Data
 
-    switch RegularFile.readAll(contents, path: file.path, limit: limit) {
+    switch RegularFile.readAll(contents, path: file.path, limit: limit, isCancelled: isCancelled) {
     case .success(let bytes):
       data = bytes
 

@@ -184,6 +184,7 @@ final class TextViewerView: NSView {
     title: "Try Again", identifier: "text-viewer-try-again"
   ) { [weak self] in self?.onTryAgain?() }
   private(set) var markdownView: MarkdownView?
+  let readWait = ReadWaitNotice()
   private let messageStack = NSStackView()
   private(set) var body = TextViewerBody.message("", offersOpen: false, offersReload: false)
 
@@ -300,8 +301,14 @@ final class TextViewerView: NSView {
     bodyHost.addSubview(pdfView)
     bodyHost.addSubview(scrollView)
     bodyHost.addSubview(messageStack)
+    readWait.translatesAutoresizingMaskIntoConstraints = false
+    bodyHost.addSubview(readWait)
 
     NSLayoutConstraint.activate([
+      readWait.centerXAnchor.constraint(equalTo: bodyHost.centerXAnchor),
+      readWait.bottomAnchor.constraint(equalTo: bodyHost.bottomAnchor, constant: -12),
+      readWait.leadingAnchor.constraint(greaterThanOrEqualTo: bodyHost.leadingAnchor, constant: 12),
+      readWait.trailingAnchor.constraint(lessThanOrEqualTo: bodyHost.trailingAnchor, constant: -12),
       pdfView.leadingAnchor.constraint(equalTo: bodyHost.leadingAnchor),
       pdfView.trailingAnchor.constraint(equalTo: bodyHost.trailingAnchor),
       pdfView.topAnchor.constraint(equalTo: bodyHost.topAnchor),
@@ -550,6 +557,7 @@ final class TextViewerView: NSView {
     pdfView.backgroundColor = palette[.mantle].nsColor
     messageLabel.textColor = palette.secondaryText.nsColor
     markdownView?.apply(palette)
+    readWait.apply(palette)
     findBar.apply(palette)
     sidebar.apply(palette)
   }

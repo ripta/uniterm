@@ -136,6 +136,9 @@ public final class ScriptHost {
   /// Reads a PDF input's index. Without it, a PDF input is refused.
   let pageIndexer: PageIndexer?
 
+  /// The turns that looks at a passed file take, shared with the viewers.
+  let reads: DriveReads
+
   /// The input file message state of each admitted run that declares an input file.
   var inputStates: [UInt64: InputState] = [:]
 
@@ -418,8 +421,9 @@ public final class ScriptHost {
     replProbes: ReplProbes = .live, controllers: ControllerSettings? = nil,
     clipboard: (any ScriptClipboard)? = nil,
     permissionRequests: PermissionRequests = PermissionRequests(), settings: SettingsStore? = nil,
-    pageIndexer: PageIndexer? = nil
+    pageIndexer: PageIndexer? = nil, reads: DriveReads = .shared
   ) {
+    self.reads = reads
     self.pageIndexer = pageIndexer
     self.settings = settings
     self.controllerSettings = controllers

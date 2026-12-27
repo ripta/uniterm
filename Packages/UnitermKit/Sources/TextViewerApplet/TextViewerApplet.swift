@@ -415,7 +415,12 @@ final class TextTab: ViewerTab {
 
       guard generation == self.openGeneration, !self.closed else { return }
 
-      await self.load(file: file, source: source, anchor: anchor, generation: generation)
+      let reading = SourceFile.forReading(
+        source, at: file, through: sources.folders, asking: ask,
+        budget: sources.reads.lookedFiles)
+      self.currentSource = reading
+
+      await self.load(file: file, source: reading, anchor: anchor, generation: generation)
       await self.noticeReplaced(source, generation: generation)
     }
   }
@@ -435,22 +440,6 @@ final class TextTab: ViewerTab {
     else { return }
 
     fileChanged(signature)
-  }
-
-  /// Takes the checked file, if this load has one, as its read starts. False when the load is over,
-  /// or the file had to be opened again and its drive did not answer, which the pane then says.
-  private func take(
-    _ source: SourceFile?, into checked: inout CheckedFile?, generation: Int
-  ) async -> Bool {
-    do {
-      checked = try await source?.take()
-    } catch {
-      if generation == openGeneration, !closed { fail(error.localizedDescription, .unreadable) }
-
-      return false
-    }
-
-    return generation == openGeneration && !closed
   }
 
   /// Ends whatever load runs and starts the bookkeeping for the next one. A command that started
@@ -726,22 +715,22 @@ final class TextTab: ViewerTab {
   }
 
   private func load(
-    file: URL, source: SourceFile?, anchor: TextViewerAnchor?, generation: Int
+    file: URL, source: SourceFile, anchor: TextViewerAnchor?, generation: Int
   ) async {
     let name = file.lastPathComponent
+    let path = file.path
     let format = TextFormatRule.format(of: file)
     let limits = settings.limits
 
     switch format {
     case .pdf:
-      var checked: CheckedFile?
+      let limit = limits.maxPDFBytes
+      let result = await readInTurn(source, name: name, format: format, generation: generation) {
+        checked, turn in
+        PDFLoading.load(checked, path: path, limit: limit, isCancelled: { turn.isCancelled })
+      }
 
-      guard await take(source, into: &checked, generation: generation) else { return }
-
-      let result = await PDFLoading.load(
-        path: file.path, limit: limits.maxPDFBytes, checked: checked)
-
-      guard generation == openGeneration, !closed else { return }
+      guard let result, generation == openGeneration, !closed else { return }
 
       switch result {
       case .success(let loaded):
@@ -766,6 +755,65 @@ final class TextTab: ViewerTab {
     case .unsupported(let description):
       fail(
         TextFormatRule.unsupportedMessage(fileName: name, description: description), .unsupported)
+    }
+  }
+
+  /// Runs `body` over the file in a turn of its drive. Nil when the read was withdrawn, or after the
+  /// pane has said why the file could not be read. The load may be over by the time it returns.
+  private func readInTurn<Value: Sendable>(
+    _ source: SourceFile, name: String, format: TextFormat, generation: Int,
+    _ body: @escaping @Sendable (CheckedFile, ReadTurn) throws -> Value
+  ) async -> Value? {
+    await readInTurn(source, name: name, format: format, generation: generation, body) { $0 }
+  }
+
+  /// As above, with `then` run while the drive's place is still held.
+  private func readInTurn<Value: Sendable, Kept>(
+    _ source: SourceFile, name: String, format: TextFormat, generation: Int,
+    _ body: @escaping @Sendable (CheckedFile, ReadTurn) throws -> Value,
+    then: @MainActor (Value) async throws -> Kept
+  ) async -> Kept? {
+    guard let reads = pane?.sources.reads else { return nil }
+
+    do {
+      let made = try await reads.read(
+        source, as: loadOrigin == .reload ? .renewal : .view,
+        isSelected: { [weak self] in self?.isSelectedTab ?? false }, waiting: driveWaiting, body,
+        then: then)
+
+      return made
+    } catch is CancellationError {
+      return nil
+    } catch {
+      if generation == openGeneration, !closed {
+        let (text, code) = Self.failure(
+          ofRead: error, fileName: name, format: format, limits: settings.limits)
+
+        fail(text, code)
+      }
+
+      return nil
+    }
+  }
+
+  /// Says over the tab's content that its read waits for a drive.
+  var driveWaiting: DriveWaiting {
+    { [notice = content.readWait] drive in notice.waiting(for: drive) }
+  }
+
+  /// What the pane says, and the code a waiting command gets, for a read that threw.
+  static func failure(
+    ofRead error: any Error, fileName name: String, format: TextFormat, limits: TextViewerLimits
+  ) -> (String, RemoteFailure) {
+    switch error {
+    case let error as FileReadError:
+      return failure(of: error, fileName: name, format: format, limits: limits)
+
+    case let error as LocalCopyError:
+      return (error.message(for: "\u{201C}\(name)\u{201D}"), .unreadable)
+
+    default:
+      return (error.localizedDescription, .unreadable)
     }
   }
 
@@ -805,76 +853,39 @@ final class TextTab: ViewerTab {
   }
 
   private func loadDocument(
-    file: URL, source handed: SourceFile?, kind: DocumentKind, format: TextFormat,
+    file: URL, source: SourceFile, kind: DocumentKind, format: TextFormat,
     anchor: TextViewerAnchor?, generation: Int
   ) async {
     let name = file.lastPathComponent
     let limits = settings.limits
     let path = file.path
-
-    // A file that was let go is looked at again before the gate, so a drive that does not answer
-    // holds no other document's turn.
-    await handed?.lookAhead()
-
-    guard generation == openGeneration, !closed else { return }
-
-    // A file handed over open is taken once the gate lets this tab read, so a tab that waits holds
-    // no second file. A file read by its path is opened first, so one past the limit is refused
-    // without a wait.
-    let waitsForGate = handed?.isChecked == true
-    var opened: Result<OpenedDocumentFile, SourceAccessError>?
-
-    if !waitsForGate { opened = await Self.openForHelper(path: path) }
-
-    guard generation == openGeneration, !closed else { return }
-
-    if case .failure(let error) = opened {
-      fail(error.errorDescription ?? "The file could not be opened.", .unreadable)
-      return
-    }
-
+    let limit = limits.fileLimit(for: format)
     let gate = pane?.loadGate
 
-    await gate?.enter { [weak self] in self?.isSelectedTab ?? false }
+    // The drive's place is held until the gate lets this tab decode, so a drive has no more files
+    // opened or copied than its places. The decoder is handed nothing that could keep it waiting.
+    let opened = await readInTurn(
+      source, name: name, format: format, generation: generation,
+      { checked, turn in
+        try OpenedDocumentFile.reading(checked, path: path, limit: limit, turn: turn)
+      },
+      then: { [weak self] file in
+        try await gate?.enter { self?.isSelectedTab ?? false }
+
+        return file
+      })
+
+    guard let opened else { return }
 
     defer { gate?.leave() }
 
     guard generation == openGeneration, !closed else { return }
 
-    if waitsForGate {
-      var checked: CheckedFile?
-
-      guard await take(handed, into: &checked, generation: generation) else { return }
-
-      opened = await Self.openForHelper(path: path, checked: checked)
-
-      guard generation == openGeneration, !closed else { return }
-    }
-
-    let source: OpenedDocumentFile
-
-    switch opened {
-    case .success(let file):
-      source = file
-
-    case .failure(let error):
-      fail(error.errorDescription ?? "The file could not be opened.", .unreadable)
-      return
-
-    case nil:
-      return
-    }
-
-    guard source.size <= limits.fileLimit(for: format) else {
-      fail(limits.tooLargeMessage(fileName: name, bytes: source.size, format: format), .tooLarge)
-      return
-    }
-
     let current = DocumentHelperJob(settings: settings)
     job = current
     helperStarts += 1
 
-    let outcome = await current.run(kind: kind, file: source)
+    let outcome = await current.run(kind: kind, file: opened)
 
     if job === current { job = nil }
 
@@ -905,19 +916,21 @@ final class TextTab: ViewerTab {
   }
 
   private func loadMarkdown(
-    file: URL, source: SourceFile?, anchor: TextViewerAnchor?, generation: Int
+    file: URL, source: SourceFile, anchor: TextViewerAnchor?, generation: Int
   ) async {
     let name = file.lastPathComponent
     let limits = settings.limits
-    var checked: CheckedFile?
+    let path = file.path
+    let limit = limits.maxMarkdownBytes
+    let sent = sentByProgram
+    let result = await readInTurn(source, name: name, format: .markdown, generation: generation) {
+      checked, turn in
+      MarkdownLoading.load(
+        checked, path: path, limit: limit, sentByProgram: sent,
+        isCancelled: { turn.isCancelled })
+    }
 
-    guard await take(source, into: &checked, generation: generation) else { return }
-
-    let result = await MarkdownLoading.load(
-      path: file.path, limit: limits.maxMarkdownBytes, sentByProgram: sentByProgram,
-      checked: checked)
-
-    guard generation == openGeneration, !closed else { return }
+    guard let result, generation == openGeneration, !closed else { return }
 
     switch result {
     case .failure(let error):
@@ -953,15 +966,6 @@ final class TextTab: ViewerTab {
     guard case .success(let assets) = MarkdownAssets.shared else { return nil }
 
     return await MarkdownView.make(assets: assets, limits: limits, pageDrawer: pageDrawer)
-  }
-
-  @concurrent
-  static func openForHelper(path: String, checked: CheckedFile? = nil) async -> Result<
-    OpenedDocumentFile, SourceAccessError
-  > {
-    if let checked { return OpenedDocumentFile.adopting(checked, path: path) }
-
-    return OpenedDocumentFile.open(path: path)
   }
 
   static func message(for end: DocumentDecodeEnd, fileName name: String, limits: TextViewerLimits)
@@ -1006,8 +1010,9 @@ final class TextTab: ViewerTab {
   // MARK: Showing
 
   private func show(
-    markdown view: MarkdownView, document: MarkdownDocument, anchor: TextViewerAnchor?
+    markdown view: MarkdownView, document: MarkdownDocument, anchor asked: TextViewerAnchor?
   ) {
+    let anchor = placeToKeep(over: asked)
     opening = nil
     messageText = nil
     textLength = nil
@@ -1099,7 +1104,8 @@ final class TextTab: ViewerTab {
     refresh()
   }
 
-  private func show(pdf document: PDFDocument, anchor: TextViewerAnchor?) {
+  private func show(pdf document: PDFDocument, anchor asked: TextViewerAnchor?) {
+    let anchor = placeToKeep(over: asked)
     content.removeMarkdown()
     opening = nil
     messageText = nil
@@ -1123,7 +1129,8 @@ final class TextTab: ViewerTab {
     settleLoad()
   }
 
-  func show(text: NSAttributedString, contents found: Contents, anchor: TextViewerAnchor?) {
+  func show(text: NSAttributedString, contents found: Contents, anchor asked: TextViewerAnchor?) {
+    let anchor = placeToKeep(over: asked)
     content.removeMarkdown()
     opening = nil
     messageText = nil
@@ -1237,6 +1244,14 @@ final class TextTab: ViewerTab {
     describesFromRecord = false
 
     markdownRendered()
+  }
+
+  /// Where content that just loaded goes. A reload left the old content up while it waited and read,
+  /// so the place to keep is the one on screen as it is replaced, not the one it started from.
+  private func placeToKeep(over asked: TextViewerAnchor?) -> TextViewerAnchor? {
+    guard keepsRender, anchorApplied, let shown = currentAnchor() else { return asked }
+
+    return shown
   }
 
   /// Puts a restored anchor in place once the view has a size to lay out in. A pane restored while

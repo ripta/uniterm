@@ -90,10 +90,12 @@ public enum RegularFile {
       return .failure(.access(error))
 
     case .success(let info):
-      return checked.file.withDescriptor {
+      let bytes = checked.file.withDescriptor {
         read(
           descriptor: $0, path: path, size: info.size, limit: limit, isCancelled: isCancelled)
       }
+
+      return whole(bytes, path: path, size: info.size)
     }
   }
 
@@ -108,8 +110,24 @@ public enum RegularFile {
     case .success(let opened):
       defer { Darwin.close(opened.descriptor) }
 
-      return read(descriptor: opened.descriptor, path: path, size: opened.info.size, limit: limit)
+      let bytes = read(
+        descriptor: opened.descriptor, path: path, size: opened.info.size, limit: limit)
+
+      return whole(bytes, path: path, size: opened.info.size)
     }
+  }
+
+  /// Refuses a read of a whole file that ended before the size the file had as the read began. Its
+  /// bytes would be shown as the file, or read as a damaged one.
+  private static func whole(
+    _ read: Result<Data, FileReadError>, path: String, size: Int
+  ) -> Result<Data, FileReadError> {
+    if case .success(let data) = read, data.count < size {
+      return .failure(
+        .access(.unreadable(path: path, reason: "it changed while it was being read")))
+    }
+
+    return read
   }
 
   /// Reads an opened regular file from its start to its end, counting the bytes against `limit`. It

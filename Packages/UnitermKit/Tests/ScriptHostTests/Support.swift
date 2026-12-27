@@ -7,6 +7,7 @@ import Preferences
 import ProcessInspection
 import ScriptTestSupport
 import ScriptWire
+import SourceAccess
 import StatusKit
 import XCTest
 
@@ -186,7 +187,7 @@ enum ScriptFixtures {
     onRefusal: @escaping @MainActor (ScriptRefusal) -> Void = { _ in },
     clipboard: (any ScriptClipboard)? = nil, settings: SettingsStore? = nil,
     windows: any ScriptWindowAPI = FakeWindowAPI(), center: StatusCenter = StatusCenter(),
-    pageIndexer: ScriptHost.PageIndexer? = nil
+    pageIndexer: ScriptHost.PageIndexer? = nil, reads: DriveReads = .shared
   ) throws -> ScriptHost {
     let host = ScriptHost(
       listener: try ScriptListener.startWithoutCommandIdentityForTests(directory: directory),
@@ -196,7 +197,7 @@ enum ScriptFixtures {
         runsRoot: work.appendingPathComponent("runs"),
         helper: try helper ?? BundleHelperIdentity(helperURL: try HardenedHelper.url()),
         trustDirectory: work.appendingPathComponent("trust")),
-      clipboard: clipboard, settings: settings, pageIndexer: pageIndexer)
+      clipboard: clipboard, settings: settings, pageIndexer: pageIndexer, reads: reads)
 
     host.start()
     recordTestProcessAsSessionRoot(host)
