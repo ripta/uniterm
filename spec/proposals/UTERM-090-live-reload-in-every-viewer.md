@@ -77,7 +77,8 @@ The data and image viewers take the rules that UTERM-007 "Live reload" set, with
 - The old content stays on screen until the new content is ready. A reload that fails keeps the old content and says so.
 - A file that goes away keeps its content on screen, with a "Moved or deleted" segment until it is back.
 - A tab that is off screen holds the change, and reloads once when it is shown.
-- A reload never takes keyboard focus. A program's file is read again only within what the program may read.
+- The watch stops when the tab closes.
+- A reload never takes keyboard focus. A program's file is read again only within what the program may read at that time.
 
 **Decided by:** new-proposal (autonomous), 2026-12-27
 
@@ -101,6 +102,9 @@ Today a new image in the folder shows up only after Reload Folder.
   the user acts.
 - **1.3 Keep one listing with Reload Folder, as today.** The list goes stale with no sign of it.
 
+The File Explorer follows its folder, so 1.2 and 1.3 each need an entry under ADR Deviations for ADR-17, on interface
+consistency.
+
 ### 2. How often may a large table reload?
 
 A log written without pause changes all the time, and a table of a gigabyte takes seconds to load.
@@ -109,13 +113,14 @@ A log written without pause changes all the time, and a table of a gigabyte take
   one spends at most about half its time loading.
 - **2.2 At most once a second, as for text.** A large table would load without end.
 - **2.3 Above a size, only say that the file changed, and offer Reload.** Large tables would then behave differently
-  from small ones.
+  from small ones, which needs an entry under ADR Deviations for ADR-17.
 
 ### 3. What if memory cannot hold the old and the new table together?
 
 - **3.1 Keep the old table, say that the file changed, and offer Reload (recommended).** Reload lets go of the old table
   first. Nothing the user sees goes away unasked.
-- **3.2 Let go of the old table and load the new one.** The table goes blank, and may come back with fewer rows.
+- **3.2 Let go of the old table and load the new one.** The table goes blank, and may come back with fewer rows. It
+  departs from the rule above that the old content stays until the new content is ready.
 
 ### 4. Which rows stay highlighted when the file's rows changed?
 
@@ -123,7 +128,8 @@ A row's place in the file names it only while no row is added or removed above i
 copy the wrong rows.
 
 - **4.1 Match rows by content (recommended).** A highlighted row stays highlighted when the same row is at the same
-  place, or when exactly one row in the new file has the same content. Any other row loses the highlight.
+  place, or when exactly one row in the new file has the same content. Any other row loses the highlight. The matching
+  runs off the main thread.
 - **4.2 Match rows by place.** It is simple, and can highlight the wrong row.
 
 ## Risks
@@ -160,6 +166,9 @@ copy the wrong rows.
 - A step back to an image that changed shows the new version, not an earlier decode
 - Zoom and pan stay when the pixel size is unchanged
 - A slideshow goes on playing through a reload
+- Cmd-R reads the image again
+- A program's image, and each image listed later in its folder, is never read outside what the program may read, links
+  included
 - A reload that fails keeps the old image and says why
 
 ### M3: The image viewer's folder
@@ -170,6 +179,7 @@ Builds the answer to open question 1.
 
 - The list behaves as the answer says when an image is added, removed, or renamed
 - The image on screen never changes because of a change to the list
+- A program's folder lists nothing outside what the program may read
 
 ### M4: The rule in the interface guidelines
 
