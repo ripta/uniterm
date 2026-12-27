@@ -82,6 +82,10 @@ struct ExplorerPane {
       subscribe: TimeChangeObserver.system, scheduler: scheduler)
     applet.host = host
 
+    // A test of a drag that is refused sets its own. A loaded machine can take longer to answer
+    // than the app waits.
+    applet.tab.patience = 60
+
     window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled],
       backing: .buffered, defer: true)
@@ -124,6 +128,52 @@ struct ExplorerPane {
         isARepeat: isRepeat, keyCode: keyCode))
 
     window.firstResponder?.keyDown(with: event)
+  }
+
+  /// Clicks `row` through the table's own tracking, with the release sent only once `during` has run
+  /// inside it. The window stands far off screen, since a table tracks only in a window on screen.
+  func trackedClick(row: Int, during: @escaping @MainActor () -> Void = {}) throws {
+    window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+    window.orderFront(nil)
+
+    let rect = table.rect(ofRow: row)
+    let point = table.convert(NSPoint(x: rect.minX + 40, y: rect.midY), to: nil)
+    let number = window.windowNumber
+
+    func event(_ type: NSEvent.EventType) throws -> NSEvent {
+      try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: type, location: point, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: number, context: nil,
+          eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+
+    // A release an earlier press left queued would end this one at once.
+    while NSApplication.shared.nextEvent(
+      matching: [.leftMouseUp, .leftMouseDragged, .leftMouseDown], until: nil, inMode: .default,
+      dequeue: true) != nil
+    {}
+
+    let press = try event(.leftMouseDown)
+    nonisolated(unsafe) let release = try event(.leftMouseUp)
+    var fired = 0
+
+    // A timer of the common modes runs only while the press is tracked, or after it has returned.
+    let timer = Timer(timeInterval: 0.05, repeats: true) { _ in
+      MainActor.assumeIsolated {
+        fired += 1
+        if fired == 1 { during() }
+
+        // Nothing else ends a press that is still tracked.
+        precondition(fired < 600, "the press never ended")
+        NSApplication.shared.postEvent(release, atStart: false)
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    defer { timer.invalidate() }
+
+    table.mouseDown(with: press)
+    XCTAssertGreaterThan(fired, 0, "the press was not tracked until its release")
   }
 
   func pressReturn() async throws {

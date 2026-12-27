@@ -7,7 +7,7 @@ import Theme
 /// and the scroll position by entry, so entries merged above them move neither.
 ///
 /// The folder can be listed again at any time, so a press never acts on another row than the one
-/// it was made on: new rows wait until the button is up.
+/// it was made on: new rows wait until the button is up. They wait for a drag to end too.
 @MainActor
 final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate {
   /// Each icon's description is the row's kind, which VoiceOver reads after the name.
@@ -43,19 +43,40 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
   /// The folder the rows belong to, as the tab counts its moves.
   private var visit = 0
 
+  /// The path a drag of an entry carries, or nil for an entry that stays behind.
+  var pathForDrag: ((FolderEntry) -> String?)?
+
+  /// Asked once as a drag starts, with every row it would carry. Unset, every drag may start.
+  var allowsDrag: (([FolderEntry]) -> Bool)?
+
+  /// What `allowsDrag` said of the rows of the drag that starts, by those rows.
+  private var allowed: (rows: IndexSet, answer: Bool)?
+
+  /// True from a drag refused until the next press or its release. AppKit takes the rest of such a
+  /// press for a sweep over the rows, which would change the pick.
+  private var refusedDrag = false
+
+  /// The row a plain click picks alone at its release, unless the press becomes a drag.
+  private var narrowsTo: Int?
+
   /// True while the pick of a new folder has no row to scroll to yet.
   private var revealsPick = false
 
   /// True while the pick is drawn, so what the table reports then is not taken for the user's.
   private var isDrawingPick = false
 
-  /// Runs when a press on the table begins, and again when it ends.
-  var onPressChange: ((_ pressed: Bool) -> Void)?
+  /// Why new rows wait.
+  enum RowHold {
+    case press, drag
+  }
 
-  /// The visit whose rows a press is on, from the press until its release.
-  private var pressedVisit: Int?
+  /// Runs when the first hold on the rows is taken, and again when the last is released.
+  var onHoldChange: ((_ held: Bool) -> Void)?
 
-  /// The rows that arrived during a press.
+  /// Each hold, with the visit whose rows it was taken on. It holds back no other visit's rows.
+  private var holds: [RowHold: Int] = [:]
+
+  /// The rows that arrived while the visit's rows were held.
   private var heldEntries: [FolderEntry]?
 
   /// The name under the first press of a click or a double-click, empty when it was on no row.
@@ -87,7 +108,8 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
     tableView.target = self
     tableView.doubleAction = #selector(doubleClicked(_:))
     tableView.onOpen = { [weak self] in self?.onOpen?() }
-    tableView.onPressBegan = { [weak self] row, clicks in self?.pressBegan(row: row, clicks: clicks)
+    tableView.onPressBegan = { [weak self] row, clicks, modifiers in
+      self?.pressBegan(row: row, clicks: clicks, modifiers: modifiers)
     }
     tableView.onPressEnded = { [weak self] in self?.pressEnded() }
 
@@ -164,7 +186,7 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
 
     // Rows of another folder are never held back, since a double-click that entered it is still
     // being tracked.
-    if visit == pressedVisit {
+    if holds.values.contains(visit) {
       heldEntries = next == entries ? nil : next
       return
     }
@@ -232,26 +254,74 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
     old.count == new.count && zip(old, new).allSatisfy { $0.name.utf8.elementsEqual($1.name.utf8) }
   }
 
-  /// Takes a press on `row`, or on no row for -1, before the table tracks it.
-  func pressBegan(row: Int, clicks: Int) {
-    pressedVisit = visit
-    onPressChange?(true)
+  func hold(_ reason: RowHold) {
+    let wasHeld = !holds.isEmpty
+    holds[reason] = visit
 
-    if clicks == 1 {
-      firstPressed = entries.indices.contains(row) ? Array(entries[row].name.utf8) : []
-    }
+    if !wasHeld { onHoldChange?(true) }
   }
 
-  /// Draws the rows that waited for the release, with what the press picked.
-  func pressEnded() {
-    pressedVisit = nil
+  /// Draws the rows that waited, with what is picked now, once no hold on the visit is left.
+  func release(_ reason: RowHold) {
+    guard holds.removeValue(forKey: reason) != nil else { return }
 
-    if let heldEntries {
+    if !holds.values.contains(visit), let heldEntries {
       let picked = Set(tableView.selectedRowIndexes.map { Array(entries[$0].name.utf8) })
       show(heldEntries, picked: picked, visit: visit)
     }
 
-    onPressChange?(false)
+    if holds.isEmpty { onHoldChange?(false) }
+  }
+
+  /// Takes a press on `row`, or on no row for -1, before the table tracks it.
+  func pressBegan(row: Int, clicks: Int, modifiers: NSEvent.ModifierFlags = []) {
+    hold(.press)
+
+    // No press can begin during a drag, so a drag still held here ended untold. The press's own
+    // hold keeps its rows where they are.
+    holds[.drag] = nil
+
+    if clicks == 1 {
+      firstPressed = entries.indices.contains(row) ? Array(entries[row].name.utf8) : []
+    }
+
+    let picked = tableView.selectedRowIndexes
+    let plain = modifiers.isDisjoint(with: [.command, .shift, .control, .option])
+
+    allowed = nil
+    refusedDrag = false
+    narrowsTo = clicks == 1 && plain && picked.count > 1 && picked.contains(row) ? row : nil
+  }
+
+  /// A click on one of several picked rows picks it alone. AppKit does that about half a second
+  /// after the release, and drops it when the rows are drawn anew meanwhile, as rows held during
+  /// the press are. So it is done here, before they are.
+  func pressEnded() {
+    if let narrowsTo, holds[.press] == visit {
+      tableView.selectRowIndexes([narrowsTo], byExtendingSelection: false)
+    }
+
+    narrowsTo = nil
+    refusedDrag = false
+    release(.press)
+  }
+
+  /// Whether the drag that asks for `row` may start. AppKit has no call that asks about a drag as a
+  /// whole when one starts, since `canDragRows` comes with every press. So the first row asked for
+  /// decides for all of them. A drag refused is a press that still began one.
+  private func mayDrag(from row: Int) -> Bool {
+    narrowsTo = nil
+
+    let picked = tableView.selectedRowIndexes
+    let rows = picked.contains(row) ? picked : [row]
+
+    if let allowed, allowed.rows == rows { return allowed.answer }
+
+    let answer = allowsDrag?(rows.map { entries[$0] }) ?? true
+    allowed = (rows, answer)
+    refusedDrag = !answer
+
+    return answer
   }
 
   @objc private func doubleClicked(_ sender: Any?) {
@@ -299,6 +369,57 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
   }
 
   // MARK: Table
+
+  /// AppKit asks for each picked row when a drag starts on one of them, and otherwise for the row
+  /// under the pointer alone. Only the file's URL travels. A name as plain text could run as a
+  /// command where it is pasted.
+  func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int)
+    -> (any NSPasteboardWriting)?
+  {
+    guard entries.indices.contains(row), mayDrag(from: row), let path = pathForDrag?(entries[row])
+    else { return nil }
+
+    // Made from the path's bytes, the URL keeps each accent as the name has it, and nothing is read
+    // from disk.
+    let url = path.withCString {
+      URL(fileURLWithFileSystemRepresentation: $0, isDirectory: false, relativeTo: nil)
+    }
+    let item = NSPasteboardItem()
+    item.setString(url.absoluteString, forType: .fileURL)
+
+    return item
+  }
+
+  func tableView(
+    _ tableView: NSTableView, draggingSession session: NSDraggingSession,
+    willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet
+  ) {
+    dragBegan()
+  }
+
+  /// The app that takes a drop does the work, a move included. uniterm changes no file here,
+  /// whatever `operation` says.
+  func tableView(
+    _ tableView: NSTableView, draggingSession session: NSDraggingSession,
+    endedAt screenPoint: NSPoint,
+    operation: NSDragOperation
+  ) {
+    dragEnded()
+  }
+
+  func dragBegan() {
+    hold(.drag)
+  }
+
+  func dragEnded() {
+    release(.drag)
+  }
+
+  func tableView(
+    _ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet
+  ) -> IndexSet {
+    refusedDrag ? tableView.selectedRowIndexes : proposed
+  }
 
   func tableViewSelectionDidChange(_ notification: Notification) {
     guard !isDrawingPick else { return }
@@ -361,10 +482,22 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
 final class KeyboardTableView: NSTableView {
   var onTakeKeyboard: (() -> Void)?
   var onOpen: (() -> Void)?
-  var onPressBegan: ((_ row: Int, _ clicks: Int) -> Void)?
+  var onPressBegan: ((_ row: Int, _ clicks: Int, _ modifiers: NSEvent.ModifierFlags) -> Void)?
   var onPressEnded: (() -> Void)?
 
   private static let openKeyCodes: Set<UInt16> = [36, 76]
+
+  /// What a drop may do with a dragged file. Another app may move or copy it. Inside uniterm it is
+  /// only copied. Delete is never offered.
+  static func dragOperations(for context: NSDraggingContext) -> NSDragOperation {
+    context == .outsideApplication ? [.copy, .move] : .copy
+  }
+
+  override func draggingSession(
+    _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
+  ) -> NSDragOperation {
+    Self.dragOperations(for: context)
+  }
 
   override func keyDown(with event: NSEvent) {
     guard Self.openKeyCodes.contains(event.keyCode),
@@ -379,7 +512,8 @@ final class KeyboardTableView: NSTableView {
   }
 
   override func mouseDown(with event: NSEvent) {
-    onPressBegan?(row(at: convert(event.locationInWindow, from: nil)), event.clickCount)
+    onPressBegan?(
+      row(at: convert(event.locationInWindow, from: nil)), event.clickCount, event.modifierFlags)
     defer { onPressEnded?() }
 
     super.mouseDown(with: event)

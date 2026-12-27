@@ -20,6 +20,9 @@ public final class FileExplorerApplet: Applet {
   public weak var host: (any AppletHost)?
   public internal(set) var publishedTabs: AppletTabList
 
+  /// The adds of routed folders. A folder starts in itself, so none waits on a `stat`.
+  public let sourceAdds = SourceAdds(startDirectory: { $0.path })
+
   /// The pane's view: the tab bar and the selected tab's view.
   let container = ViewerTabContainerView()
 
@@ -82,6 +85,23 @@ public final class FileExplorerApplet: Applet {
     self.init(
       start: start, directories: directories, lister: lister, times: .system,
       subscribe: TimeChangeObserver.system)
+  }
+
+  /// A pane for a routed folder. The folder is listed with no check before it, so one that is gone
+  /// or cannot be read says so and never gives way to home.
+  public convenience init(
+    showing folder: String, directories: DirectoryResolver, lister: FolderLister
+  ) {
+    let directory = FileExplorerFolder(path: folder, state: .shown)
+    let scheduler = DispatchWatchScheduler()
+
+    self.init(
+      tabs: [
+        ExplorerTab(
+          folder: directory, keepsMissingFolder: false, directories: directories, lister: lister,
+          scheduler: scheduler)
+      ], selected: 0, closed: [], directories: directories, lister: lister, scheduler: scheduler,
+      times: .system, subscribe: TimeChangeObserver.system)
   }
 
   convenience init(
@@ -206,7 +226,9 @@ public final class FileExplorerApplet: Applet {
       if let tab { self?.openPicked(in: tab) }
     }
     view.onTakeFocus = { [weak tab] in tab?.refreshForFocus() }
-    view.listing.onPressChange = { [weak tab] pressed in tab?.setPressed(pressed) }
+    view.listing.onHoldChange = { [weak tab] held in tab?.setHeld(held) }
+    view.listing.pathForDrag = { [weak tab] entry in tab?.dragPath(of: entry) }
+    view.listing.allowsDrag = { [weak tab] entries in tab?.allowsDrag(of: entries) ?? false }
     view.apply(palette)
     views[tab.id] = view
 
@@ -378,19 +400,23 @@ public final class FileExplorerApplet: Applet {
 
   // MARK: Opening
 
-  /// Opens what is picked in `source`. One folder alone is entered, since a routed folder would open
-  /// a terminal. Otherwise each folder opens in a tab of its own, and the files go to the host, which
-  /// finds the pane for each and asks before a large batch. A large number of folders is asked about
-  /// here first.
+  /// Opens what is picked in `source`. One folder alone is entered, since a routed folder would
+  /// leave the tab, for a terminal or for a tab of its own. Otherwise each folder opens in a tab of
+  /// its own, and the files go to the host, which finds the pane for each and asks before a large
+  /// batch. A large number of folders is asked about here first.
   func openPicked(in source: ExplorerTab) {
     guard !closed, source === tab, pendingQuestion == nil else { return }
 
-    let picked = source.pickedEntries
+    let all = source.pickedEntries
 
-    if picked.count == 1, let only = picked.first, only.isFolder {
+    if all.count == 1, let only = all.first, only.isFolder {
       source.enter(only)
       return
     }
+
+    // A repaired name could be another file's, so it is opened by neither.
+    let picked = all.filter(\.hasExactName)
+    let leftOut = all.filter { !$0.hasExactName }
 
     let folders = picked.filter(\.isFolder).map {
       FolderPath.appending($0.name, to: source.folder.path)
@@ -402,7 +428,7 @@ public final class FileExplorerApplet: Applet {
     }
 
     guard folders.count > BatchOpen.confirmationThreshold, let host else {
-      open(folders: folders, files: files, after: source)
+      open(folders: folders, files: files, after: source, leftOut: leftOut)
       return
     }
 
@@ -415,7 +441,9 @@ public final class FileExplorerApplet: Applet {
 
       pendingQuestion = nil
 
-      if confirmed, !closed { open(folders: folders, files: files, after: source) }
+      if confirmed, !closed {
+        open(folders: folders, files: files, after: source, leftOut: leftOut)
+      }
     }
   }
 
@@ -443,7 +471,9 @@ public final class FileExplorerApplet: Applet {
   /// Opens a tab for each folder after `source`, the last one selected, then hands the files to the
   /// host. The folders were just listed as folders, so none is checked, and one that has gone since
   /// stays and says so.
-  private func open(folders: [String], files: [URL], after source: ExplorerTab?) {
+  private func open(
+    folders: [String], files: [URL], after source: ExplorerTab?, leftOut: [FolderEntry]
+  ) {
     if !folders.isEmpty {
       let new = folders.map {
         makeTab(folder: FileExplorerFolder(path: $0, state: .shown), keepsMissingFolder: false)
@@ -458,6 +488,9 @@ public final class FileExplorerApplet: Applet {
     } else if !files.isEmpty {
       host?.applet(self, openFiles: files)
     }
+
+    // Said by the tab that shows now, which a new folder's tab may be.
+    tab.sayLeftOut(leftOut, from: "Not opened")
   }
 
   // MARK: Reporting
@@ -524,6 +557,7 @@ public final class FileExplorerApplet: Applet {
     started = true
     closed = true
     questions.end()
+    sourceAdds.cancel()
 
     container.tabBar.onSelect = nil
     container.tabBar.onClose = nil

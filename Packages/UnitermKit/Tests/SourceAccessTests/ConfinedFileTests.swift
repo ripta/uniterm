@@ -44,6 +44,18 @@ final class ConfinedFileTests: XCTestCase {
     XCTAssertEqual(try read("link.txt", in: docs).get(), "a")
   }
 
+  /// Catches a link target repaired into the name of another file, which a document would then show.
+  func testALinkWhoseTargetIsNotUTF8IsRefused() throws {
+    let scratch = try Scratch(self)
+
+    try scratch.write("a\u{FFFD}", "another file")
+
+    let target = [CChar](arrayLiteral: 0x61, -1, 0)
+    XCTAssertEqual(symlink(target, scratch.url.appendingPathComponent("link").path), 0)
+
+    XCTAssertEqual(try read("link", in: folder(scratch)), .failure(.invalidName))
+  }
+
   /// Catches names the walk must refuse before it opens anything: root-relative, empty, and
   /// control characters.
   func testNamesThatAreNotRelativePathsAreRefused() throws {

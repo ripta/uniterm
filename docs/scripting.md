@@ -360,8 +360,8 @@ again can ask to take that group back, so its next layout places the restored pa
   marked tabs have no owner, so the program cannot command them. A tab the user opened never becomes the program's.
   Revoke, and the end of the run, leave every marked tab with no owner until the user gives the group again.
 - A File Explorer tab follows the same rules as a marked terminal tab: the pane's first tab when the program made the
-  pane, and each tab the owner of the group opened with `open-tab`. Its mark is not saved, so none survives a relaunch.
-  A File Explorer tab the user opened carries none.
+  pane, and each tab the owner of the group opened with `open-tab` or `open-file`. Its mark is not saved, so none
+  survives a relaunch. A File Explorer tab the user opened carries none.
 - A browser tab's events keep their numbers across a change of control. The change takes a number of its own, one past
   the newest event, and no event sits at it. A `next-events` cursor below that number is refused as `ended`, with text
   that names the change of control and its number, also when the cursor was caught up. A cursor equal to the number

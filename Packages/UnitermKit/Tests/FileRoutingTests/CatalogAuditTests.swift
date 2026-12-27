@@ -13,15 +13,40 @@ final class CatalogAuditTests: XCTestCase {
     XCTAssertEqual(CatalogAudit.problems(in: catalog, types: FixtureTypes.standard()), [])
   }
 
-  /// Catches two applets claiming one type at one rank, which only a silent tiebreak could settle.
-  func testTwoAppletsAtTheSameRankFail() {
+  /// Catches two applets owning one type, which only a silent tiebreak could settle. An alternate
+  /// beside them changes nothing.
+  func testTwoOwnersOfATypeFail() {
     let catalog = [
       applet("a", [("public.text", .owner)]), applet("b", [("public.text", .owner)]),
+      applet("c", [("public.text", .alternate)]),
     ]
 
     XCTAssertEqual(
       CatalogAudit.problems(in: catalog, types: FixtureTypes.standard()),
-      [.sameRankClaim(type: "public.text", rank: .owner, applets: ["a", "b"])])
+      [.severalOwners(type: "public.text", applets: ["a", "b"])])
+  }
+
+  /// Catches an audit that still refuses a second alternate below a type's owner.
+  func testAnOwnedTypeTakesAnyNumberOfAlternates() {
+    let catalog = [
+      applet("a", [("public.text", .alternate)]), applet("b", [("public.text", .owner)]),
+      applet("c", [("public.text", .alternate)]),
+    ]
+
+    XCTAssertEqual(CatalogAudit.problems(in: catalog, types: FixtureTypes.standard()), [])
+  }
+
+  /// Catches two alternates of a type no applet owns, which only a tiebreak could pick between. One
+  /// alone leaves nothing to pick.
+  func testSeveralAlternatesWithNoOwnerFail() {
+    let catalog = [
+      applet("b", [("public.text", .alternate)]), applet("a", [("public.text", .alternate)]),
+      applet("c", [("public.data", .alternate)]),
+    ]
+
+    XCTAssertEqual(
+      CatalogAudit.problems(in: catalog, types: FixtureTypes.standard()),
+      [.alternatesWithNoOwner(type: "public.text", applets: ["a", "b"])])
   }
 
   /// Catches a declared type that nothing imports. A file of that type would resolve to a dynamic

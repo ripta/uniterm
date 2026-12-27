@@ -2,6 +2,14 @@ import AppletKit
 import DirectoryResolution
 import FileWatching
 import Foundation
+import StatusKit
+
+/// Why something the user asked for was not done. Each attempt makes one of its own, so a second
+/// refusal in the same words is told from the first and is announced again.
+struct ExplorerNotice: Equatable {
+  let text: String
+  private let id = UUID()
+}
 
 /// A folder the tab left, and the names that were picked in it.
 struct ExplorerPlace: Equatable {
@@ -24,6 +32,24 @@ struct ExplorerPlace: Equatable {
 @MainActor
 final class ExplorerTab: ViewerTab {
   static let historyLimit = 100
+
+  /// The most rows one drag carries. AppKit looks at each file on the main thread as the drag
+  /// starts, and this many take it about 0.1 seconds.
+  static let dragLimit = 500
+
+  /// How long after a look at a drag's files began the drag still waits for its answer. It is the
+  /// lister's `dragPatience`.
+  var patience: TimeInterval
+
+  /// Asks the disk about one path of a drag. See `DragCheck`.
+  var reachProbe = DragCheck.system
+
+  /// Where a look at a drag's files is made and takes its place. Every tab of the app shares one.
+  var dragSlots = DragCheckSlots.app
+
+  /// Why something the user asked for was not done. It stands in the status line until the pick or
+  /// the folder changes.
+  private(set) var notice: ExplorerNotice?
 
   /// How long a refresh runs before the pane says that it reads. A folder that changes all the time
   /// is read every few seconds, and a word that came and went each time would only flicker.
@@ -110,12 +136,12 @@ final class ExplorerTab: ViewerTab {
   /// The watch of the folder of this visit. A refresh keeps it.
   private var watch: FolderWatcher?
 
-  /// True while a press on the listing is tracked.
-  private var isPressed = false
+  /// True while the listing's view holds its rows back, for a press or a drag.
+  private var isHeld = false
 
-  /// A refresh that found the folder elsewhere during a press. Its rows and its real path are taken
-  /// together at the release, so a read scope is never judged on a folder other than the one whose
-  /// rows show.
+  /// A refresh that found the folder elsewhere while the rows were held. Its rows and its real path
+  /// are taken together at the release, so a read scope is never judged on a folder other than the
+  /// one whose rows show.
   private var heldRefresh: (snapshot: FolderSnapshot, generation: Int)?
 
   init(
@@ -129,6 +155,7 @@ final class ExplorerTab: ViewerTab {
     self.directories = directories
     self.lister = lister
     self.scheduler = scheduler
+    patience = lister.dragPatience
   }
 
   /// True while the folder is being checked, or while its listing has shown nothing yet.
@@ -189,11 +216,98 @@ final class ExplorerTab: ViewerTab {
 
   func pick(_ names: Set<[UInt8]>) {
     picked = names
+
+    if notice != nil { say(nil) }
+  }
+
+  func say(_ text: String?) {
+    notice = text.map { ExplorerNotice(text: $0) }
+    onChange?(folder.path)
+  }
+
+  /// Says which entries were left behind by `action`, since a repaired name could be another file's.
+  func sayLeftOut(_ entries: [FolderEntry], from action: String) {
+    guard !entries.isEmpty else { return }
+
+    let names = StatusText.bounded(
+      entries.map(\.name).joined(separator: ", "),
+      maximumBytes: DirectoryWaitingView.maximumFolderBytes)
+    let why = entries.count == 1 ? "the name is" : "the names are"
+
+    say("\(action), since \(why) not valid UTF-8: \(names)")
   }
 
   func setInFront(_ inFront: Bool) {
     isInFront = inFront
     moveListing?(inFront)
+  }
+
+  /// The path a drag of `entry` carries, under the folder's real path. The typed path may hold a
+  /// link that another program points elsewhere before the taker moves the file, so with no real
+  /// path nothing travels. Nor does an entry whose name is not its own, which could name another
+  /// file.
+  func dragPath(of entry: FolderEntry) -> String? {
+    guard entry.hasExactName, folder.state == .shown, let realPath = folder.realPath else {
+      return nil
+    }
+
+    return FolderPath.appending(entry.name, to: realPath)
+  }
+
+  /// True when a drag of `entries` may start. It says why one may not, and names the rows one
+  /// leaves behind, so a drag never carries part of a pick without a word.
+  ///
+  /// The files are looked at here, once the pointer has moved, so a press that is no drag starts
+  /// nothing. The main thread waits for them to answer, never longer than `patience`.
+  func allowsDrag(of entries: [FolderEntry]) -> Bool {
+    if notice != nil { say(nil) }
+
+    let name = StatusText.bounded(
+      folder.title, maximumBytes: DirectoryWaitingView.maximumFolderBytes)
+
+    guard entries.count <= Self.dragLimit else {
+      say(
+        "Nothing was dragged. A drag carries at most \(Self.dragLimit) items, "
+          + "and this one had \(entries.count)")
+      return false
+    }
+
+    guard folder.realPath != nil else {
+      say("Nothing was dragged, since the real path of \(name) is not known")
+      return false
+    }
+
+    if let paths = checkedPaths(of: entries) {
+      guard let answered = answered(paths) else {
+        say("Nothing was dragged, since earlier drags still wait for files that do not answer")
+        return false
+      }
+
+      guard answered else {
+        say("Nothing was dragged, since \(name) has not answered in time")
+        return false
+      }
+    }
+
+    let leftOut = entries.filter { !$0.hasExactName }
+    sayLeftOut(leftOut, from: "Not dragged")
+
+    return leftOut.count < entries.count
+  }
+
+  /// True once `paths` have answered. A look at them that is still out is waited for and not
+  /// started again. Nil at once, with nothing started, when the app has no place for another look.
+  private func answered(_ paths: [String]) -> Bool? {
+    dragSlots.look(at: paths, answers: reachProbe)?.allAnswered(within: patience)
+  }
+
+  /// The folder's real path and then what a drag of `entries` carries, or nil when it carries none.
+  private func checkedPaths(of entries: [FolderEntry]) -> [String]? {
+    let paths = entries.compactMap(dragPath)
+
+    guard !paths.isEmpty, let realPath = folder.realPath else { return nil }
+
+    return [realPath] + paths
   }
 
   var canGoBack: Bool { !history.isEmpty }
@@ -206,6 +320,11 @@ final class ExplorerTab: ViewerTab {
   var enclosingPath: String? { standing?.enclosing }
 
   func enter(_ entry: FolderEntry) {
+    guard entry.hasExactName else {
+      sayLeftOut([entry], from: "Not opened")
+      return
+    }
+
     move(to: FolderPath.appending(entry.name, to: folder.path), picking: [], records: true)
   }
 
@@ -244,6 +363,7 @@ final class ExplorerTab: ViewerTab {
     while let last = history.last, FolderPath.same(last.path, path) { history.removeLast() }
 
     picked = names
+    notice = nil
     visit += 1
     show(path)
   }
@@ -368,11 +488,11 @@ final class ExplorerTab: ViewerTab {
     onChange?(folder.path)
   }
 
-  /// Takes what the listing's view says of a press on it.
-  func setPressed(_ pressed: Bool) {
-    isPressed = pressed
+  /// Takes what the listing's view says of the hold on its rows.
+  func setHeld(_ rowsHeld: Bool) {
+    isHeld = rowsHeld
 
-    guard !pressed, let held = heldRefresh else { return }
+    guard !rowsHeld, let held = heldRefresh else { return }
 
     heldRefresh = nil
     take(held.snapshot, generation: held.generation)
@@ -389,7 +509,7 @@ final class ExplorerTab: ViewerTab {
     guard !closed, listingGeneration == generation else { return }
 
     // The listing still counts as running, so what is reported meanwhile asks for one more.
-    if isPressed, !isFirstListing, let realPath = snapshot.realPath, realPath != folder.realPath {
+    if isHeld, !isFirstListing, let realPath = snapshot.realPath, realPath != folder.realPath {
       slowNote?.cancel()
       heldRefresh = (snapshot, generation)
       return

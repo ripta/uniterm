@@ -1,0 +1,33 @@
+import AppletKit
+import Foundation
+
+/// The explorer takes a routed folder as a tab of its own. It holds no source a program's content
+/// or a panel's pick could replace, so it adopts nothing that would offer either.
+extension FileExplorerApplet: TabAdding {
+  /// Adds a tab for the folder `file` after the selected one, and selects it. A folder starts in
+  /// itself, so `startDirectory` says nothing more. The folder is listed with no check before it,
+  /// so one that is gone or cannot be read says so in its tab.
+  @discardableResult
+  public func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?)
+    -> AppletTabID
+  {
+    let new = makeTab(
+      folder: FileExplorerFolder(path: file.path, state: .shown), keepsMissingFolder: false)
+
+    guard !closed else {
+      new.close()
+      return new.id
+    }
+
+    tabOwners[new.id] = caller
+    insert([new], at: list.selectedPosition + 1, selecting: new, takingKeyboard: hasFocus)
+
+    return new.id
+  }
+}
+
+extension FileExplorerApplet: GroupMarkedTabAdding {
+  public func markTabOpenedByGroupOwner(_ tab: AppletTabID) {
+    list.byID[tab]?.openedByGroupOwner = true
+  }
+}

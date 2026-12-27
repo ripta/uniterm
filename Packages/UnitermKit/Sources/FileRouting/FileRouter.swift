@@ -19,8 +19,8 @@ public enum RouteDecision: Sendable, Equatable {
 ///
 /// A more specific match wins, meaning one whose declared type conforms to the other's. Rank decides
 /// only between matches that are equally specific or unrelated. A saved choice for the file's exact
-/// type overrides both. Two applets claiming a type at the same rank is a catalog error that a test
-/// catches, so a tie at run time asks the user and never picks a default.
+/// type overrides both. Two applets owning a type, or claiming it as alternates with no owner, is a
+/// catalog error that a test catches, so a tie at run time asks the user and never picks a default.
 ///
 /// The router is plain data. Its file-system and type work blocks, so callers run it off the main
 /// thread. The async entry points do that.

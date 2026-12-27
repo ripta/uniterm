@@ -3,7 +3,8 @@ import AppletKit
 extension FileExplorerApplet {
   public nonisolated static let typeDeclaration = AppletTypeDeclaration(
     typeID: FileExplorerDescription.typeID, displayName: "File Explorer", symbolName: "folder",
-    opens: [], controlSupport: [.disconnected, .remoteControlled])
+    opens: [OpenedType("public.folder", rank: .alternate)],
+    controlSupport: [.disconnected, .remoteControlled])
 
   /// The tab commands, with the terminal's titles and keys, then the explorer's own. Back has no
   /// key, as in the browser, since Cmd-[ and Cmd-] are uniterm's pane keys. Return is the listing's

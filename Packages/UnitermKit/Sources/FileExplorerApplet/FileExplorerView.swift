@@ -39,7 +39,8 @@ final class FileExplorerView: NSView {
   let listing: FolderTableView
   let status = NSTextField(labelWithString: "")
 
-  override var isFlipped: Bool { true }
+  // AppKit reads this off the main thread while it converts the frames of dragged rows.
+  override nonisolated var isFlipped: Bool { true }
 
   /// The pane takes the keyboard only while neither the listing nor the waiting view shows. A click
   /// below the listing's last row would otherwise hand it to this view, where no key of the listing
@@ -63,6 +64,7 @@ final class FileExplorerView: NSView {
   }
 
   private var announced: String?
+  private var announcedNotice: ExplorerNotice?
 
   /// True while the pane moves the keyboard it holds from one of its views to another.
   private var isMovingKeyboard = false
@@ -274,7 +276,9 @@ final class FileExplorerView: NSView {
       "Contents of \(StatusText.bounded(folder.title, maximumBytes: DirectoryWaitingView.maximumFolderBytes))"
     )
 
-    let line = Self.statusLine(listed, in: folder.title, isReadingAgain: tab.isReadingAgain)
+    let line =
+      tab.notice?.text
+      ?? Self.statusLine(listed, in: folder.title, isReadingAgain: tab.isReadingAgain)
 
     status.stringValue = line ?? ""
     status.isHidden = line == nil
@@ -292,6 +296,10 @@ final class FileExplorerView: NSView {
     if let failure, failure != announced, held { postAnnouncement(failure) }
 
     announced = failure
+
+    if let notice = tab.notice, notice != announcedNotice { postAnnouncement(notice.text) }
+
+    announcedNotice = tab.notice
   }
 
   /// What the status line reads, or nil when it has nothing to say. A folder read again after a

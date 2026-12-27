@@ -123,10 +123,11 @@ public enum ConfinedFile {
 
         guard length > 0 else { return .failure(.notAFile) }
 
-        let target = String(
-          decoding: buffer[0..<length].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        let bytes = buffer[0..<length].map { UInt8(bitPattern: $0) }
 
-        guard !target.utf8.contains(0), let spliced = splice(target: target) else {
+        guard let target = DescriptorPath.decoded(bytes), !target.utf8.contains(0),
+          let spliced = splice(target: target)
+        else {
           return .failure(.invalidName)
         }
 

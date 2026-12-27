@@ -27,7 +27,7 @@ public enum BuiltInApplets {
     FileExplorerApplet.typeDeclaration,
   ]
 
-  /// The applet types that take a routed file as a tab of its own.
+  /// The applet types that take a routed file or folder as a tab of its own.
   ///
   /// The batch question counts new panes before any applet is made, so it reads this list instead of
   /// asking an applet. A batch's files of one of these types share one new pane. A test holds the
@@ -37,6 +37,7 @@ public enum BuiltInApplets {
     MapViewerApplet.typeDeclaration.typeID,
     ImageViewerApplet.typeDeclaration.typeID,
     TextViewerApplet.typeDeclaration.typeID,
+    FileExplorerApplet.typeDeclaration.typeID,
   ]
 
   /// The applet types whose pane loads a page. A program's file open that would make one of these

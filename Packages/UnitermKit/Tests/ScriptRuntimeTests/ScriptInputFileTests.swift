@@ -1,6 +1,7 @@
 import CJanet
 import Darwin
 import Foundation
+import SourceAccess
 import XCTest
 
 @testable import ScriptRuntime
@@ -60,6 +61,20 @@ final class ScriptInputFileTests: XCTestCase {
   }
 
   // MARK: The read
+
+  /// Catches a real path that is repaired into the path of another file, which would then be read
+  /// and its folder granted, and a refusal that does not say what is wrong.
+  func testAnInputWhoseRealPathIsNotUTF8IsRefused() throws {
+    let other = try write(Data("another".utf8), named: "a\u{FFFD}")
+    let bytes = Array("\(root.path)/a".utf8) + [0xFF]
+
+    XCTAssertThrowsError(try InputFile.read("deck", reading: { _ in bytes })) { error in
+      XCTAssertEqual(
+        (error as? InputFile.Refusal)?.text,
+        "deck leads to a path that is not valid UTF-8, so uniterm cannot name the file. Rename the "
+          + "part of the path that is not.", "\(other.lastPathComponent) was taken for it")
+    }
+  }
 
   /// Catches a read that returns another text or folder than the file holds. The text is the file's
   /// bytes, and the folder is the parent of its canonical path.

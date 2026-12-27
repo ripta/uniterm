@@ -1165,6 +1165,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     let tab = adding.addTab(
       opening: file, startDirectory: startDirectory, for: AppletCaller(grant: owner.description))
 
+    // The mark is the host's fact, so the applet never infers it from the caller.
+    if self.owner(of: pane) == owner {
+      (adding as? any GroupMarkedTabAdding)?.markTabOpenedByGroupOwner(tab)
+    }
+
     paneArea.focus(pane, keyboard: !isPaletteVisible)
 
     return tab

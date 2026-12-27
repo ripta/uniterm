@@ -25,8 +25,8 @@ public protocol TabOpening: TabAddressing {
   var newTabHint: DirectoryHint? { get }
 
   /// Opens a tab after the selected one and selects it. The directory is where the tab starts, and
-  /// the caller has resolved it, so the applet checks nothing it is given. Returns the new tab's ID, or nil
-  /// when the tab did not open. The tab starts its session at once.
+  /// the caller has resolved it, so the applet checks nothing it is given. Returns the new tab's
+  /// ID, or nil when the tab did not open. The tab starts its session at once.
   ///
   /// The caller is the program that asked, or nil for the user. An applet that keeps tab owners
   /// records it as the new tab's owner.
@@ -119,6 +119,14 @@ public protocol GroupMarkedTabOwning: CallerOwning {
   /// The command a controller opens its own tab with in this applet, for the consent text of a
   /// pane that has no marked tab.
   var tabOpenCommand: String { get }
+}
+
+/// A `GroupMarkedTabOwning` applet that also adds a tab for a routed source. A tab the group's
+/// owner adds that way carries the mark, as one it opens with a tab open does.
+@MainActor
+public protocol GroupMarkedTabAdding: GroupMarkedTabOwning, TabAdding {
+  /// Marks `tab` as opened by the owner of the group the pane belongs to.
+  func markTabOpenedByGroupOwner(_ tab: AppletTabID)
 }
 
 extension TabOwning {

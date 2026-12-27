@@ -4,9 +4,10 @@ import XCTest
 ///
 /// What only the real app shows: the launcher's File Explorer row, the pane taking the directory of
 /// the shell it was split from, the listing's rows as the accessibility tree has them, a shell split
-/// from it starting there, a relaunch bringing the folder back, and a browse by the keys, the menu,
-/// the path bar, and the tab bar. The package tests prove the states of the folder, what each row
-/// holds, what each pick opens, what each tab keeps, and the read-scope rules.
+/// from it starting there, a relaunch bringing the folder back, a browse by the keys, the menu,
+/// the path bar, and the tab bar, and a drag of rows to another pane. The package tests prove the
+/// states of the folder, what each row holds, what each pick opens, what each tab keeps, and the
+/// read-scope rules.
 @MainActor
 final class FileExplorerUITests: UnitermUITestCase {
   private static let look = "file-explorer-path-bar-and-message"
@@ -24,8 +25,8 @@ final class FileExplorerUITests: UnitermUITestCase {
   }
 
   /// Catches an explorer the launcher cannot open, one that ignores the directory it was opened
-  /// from, rows whose name, kind, time, or size VoiceOver cannot reach or that come in the wrong order, a terminal split from
-  /// it that starts elsewhere, and a relaunch that loses its folder.
+  /// from, rows whose name, kind, time, or size VoiceOver cannot reach or that come in the wrong
+  /// order, a terminal split from it that starts elsewhere, and a relaunch that loses its folder.
   func testAnExplorerFollowsTheShellGivesItsFolderOnAndKeepsItOverARelaunch() throws {
     let folder = try makeFolder()
     try FileManager.default.createDirectory(
@@ -247,6 +248,199 @@ final class FileExplorerUITests: UnitermUITestCase {
     chooseAppearance("Light", in: app)
     settleForScreenshot()
     keepForReview(window, check: Self.look, name: "light-path-bar-narrow")
+  }
+
+  /// Catches rows that cannot be dragged, a drag that carries another file or loses one of several
+  /// picked, a drop that does something in a pane that takes no files, a listing left held after a
+  /// drag, and a click that picks differently now that a row can be dragged. It drags only between
+  /// panes of the app's own window, so it shows nothing of a drag to another app.
+  func testRowsDragFromTheListingToAViewerAndNotToATerminal() throws {
+    let folder = try makeFolder()
+    let listed = folder.appendingPathComponent("listed", isDirectory: true)
+    try FileManager.default.createDirectory(at: listed, withIntermediateDirectories: false)
+
+    let first = folder.appendingPathComponent("first.csv")
+    let made = [first] + ["a.csv", "b.csv", "c.csv"].map { listed.appendingPathComponent($0) }
+
+    for file in made {
+      try Data("region,amount\neast,3\n".utf8).write(to: file)
+    }
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1200,"height":500},
+      "highWaterMark":4,"focusedPane":1,"tree":{"kind":"split","id":4,"axis":"row","children":[
+      {"weight":0.34,"node":{"kind":"pane","id":1,"applet":{"type":"file-explorer","version":1,
+      "payload":{"tabs":[{"folder":"\(listed.path)"}],"selected":0}}}},
+      {"weight":0.33,"node":{"kind":"pane","id":2,"applet":{"type":"data-viewer","version":1,
+      "payload":{"startDirectory":"\(folder.path)","path":"\(first.path)"}}}},
+      {"weight":0.33,"node":{"kind":"pane","id":3,"applet":{"type":"terminal","version":1,
+      "payload":{"mode":"shell","tabs":[{"workingDirectory":null}],"selectedTab":0}}}}]}}]}
+      """)
+
+    let app = launchApp(arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    let window = mainWindow(in: app)
+    let explorer = window.descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    let table = explorer.tables["file-explorer-table"]
+    let viewer = window.groups["pane-2"]
+    let terminal = waitForTerminal(in: app)
+
+    func row(_ name: String) -> XCUIElement {
+      table.tableRows.containing(NSPredicate(format: "value == %@", name)).firstMatch
+    }
+
+    func name(_ name: String) -> XCUIElement { row(name).staticTexts[name] }
+
+    // By coordinate, since a drag from one element to another released away from the target's middle.
+    func drag(_ dragged: String, onto target: XCUIElement) {
+      let middle = CGVector(dx: 0.5, dy: 0.5)
+
+      name(dragged).coordinate(withNormalizedOffset: middle)
+        .click(forDuration: 0.2, thenDragTo: target.coordinate(withNormalizedOffset: middle))
+    }
+
+    func assertPicked(_ names: [String], _ step: String) {
+      for file in ["a.csv", "b.csv", "c.csv"] {
+        XCTAssertTrue(
+          pollUntil(timeout: 5) { row(file).isSelected == names.contains(file) },
+          "\(step): \(file)")
+      }
+    }
+
+    func assertViewerTabs(_ titles: [String], _ step: String) {
+      for (index, title) in titles.enumerated() {
+        let tab = viewer.descendants(matching: .any)["tab-\(index)"]
+        XCTAssertTrue(tab.appears(timeout: 20), "\(step): the viewer has no tab \(index)")
+        XCTAssertEqual(tab.label, title, "\(step): tab \(index)")
+      }
+
+      XCTAssertFalse(
+        viewer.descendants(matching: .any)["tab-\(titles.count)"].exists, "\(step): too many tabs")
+    }
+
+    XCTAssertTrue(name("c.csv").appears(timeout: 10), "no listing")
+
+    name("a.csv").click()
+    XCUIElement.perform(withKeyModifiers: .shift) { name("c.csv").click() }
+    assertPicked(["a.csv", "b.csv", "c.csv"], "a Shift-click")
+    XCUIElement.perform(withKeyModifiers: .command) { name("b.csv").click() }
+    assertPicked(["a.csv", "c.csv"], "a Command-click")
+    name("c.csv").click()
+    assertPicked(["c.csv"], "a click on one of the picked rows")
+
+    drag("a.csv", onto: viewer)
+    assertViewerTabs(["first.csv", "a.csv"], "a row that was not picked")
+    assertPicked(["c.csv"], "a drag of a row that was not picked")
+
+    name("b.csv").click()
+    XCUIElement.perform(withKeyModifiers: .shift) { name("c.csv").click() }
+    drag("c.csv", onto: viewer)
+    assertViewerTabs(["first.csv", "a.csv", "b.csv", "c.csv"], "two picked rows")
+
+    let message = window.staticTexts["status-message"]
+    let shown = terminal.value as? String
+    let said = message.exists ? message.value as? String : nil
+    let panes = window.groups.matching(NSPredicate(format: "identifier BEGINSWITH 'pane-'"))
+    XCTAssertEqual(panes.count, 3)
+
+    drag("a.csv", onto: terminal)
+
+    // The new file's row shows that the drag was over and the listing let its rows go.
+    try Data().write(to: listed.appendingPathComponent("d.csv"))
+    XCTAssertTrue(name("d.csv").appears(timeout: 10), "the listing stayed as it was at the drag")
+
+    XCTAssertEqual(panes.count, 3, "the drop made a pane")
+    XCTAssertEqual(window.sheets.count, 0, "the drop asked something")
+    XCTAssertEqual(terminal.value as? String, shown, "the drop typed into the terminal")
+    XCTAssertEqual(message.exists ? message.value as? String : nil, said, "the drop said something")
+  }
+
+  /// Catches a drag of many picked rows that ends the app. AppKit converts each dragged row's frame
+  /// on several threads at once, and every view above the table is asked for its orientation there.
+  /// It drops on a data viewer, whose new tabs are the only sign that says the drag started. A drag
+  /// refused for any reason adds none.
+  ///
+  /// It also catches a drag over the limit that starts, carries part of the pick, or says nothing,
+  /// and a refused drag that changes the pick.
+  ///
+  /// The app looks at 500 files before the drag starts, and waits half a second for them. The test
+  /// raises that wait, so a loaded machine refuses no drag it expects to start.
+  func testADragOfManyPickedRowsLeavesTheAppRunning() throws {
+    let folder = try makeFolder()
+    let listed = folder.appendingPathComponent("listed", isDirectory: true)
+    try FileManager.default.createDirectory(at: listed, withIntermediateDirectories: false)
+
+    let first = folder.appendingPathComponent("first.csv")
+    try Data("region,amount\neast,3\n".utf8).write(to: first)
+
+    // One more than a drag carries.
+    for index in 0...500 {
+      try Data().write(to: listed.appendingPathComponent("file\(index)"))
+    }
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":500},
+      "highWaterMark":3,"focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":{"type":"file-explorer","version":1,
+      "payload":{"tabs":[{"folder":"\(listed.path)"}],"selected":0}}}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":{"type":"data-viewer","version":1,
+      "payload":{"startDirectory":"\(folder.path)","path":"\(first.path)"}}}}]}}]}
+      """)
+
+    let app = launchApp(
+      environment: ["UNITERM_TEST_DRAG_PATIENCE": "30"],
+      arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    let window = mainWindow(in: app)
+    let explorer = window.descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    let table = explorer.tables["file-explorer-table"]
+    let viewer = window.groups["pane-2"]
+    let top = table.staticTexts["file0"]
+    XCTAssertTrue(top.appears(timeout: 20), "no listing")
+
+    top.click()
+    app.typeKey("a", modifierFlags: .command)
+
+    let middle = CGVector(dx: 0.5, dy: 0.5)
+
+    func dragToTheViewer() {
+      top.coordinate(withNormalizedOffset: middle)
+        .click(forDuration: 0.2, thenDragTo: viewer.coordinate(withNormalizedOffset: middle))
+    }
+
+    func row(_ name: String) -> XCUIElement {
+      table.tableRows.containing(NSPredicate(format: "value == %@", name)).firstMatch
+    }
+
+    let status = explorer.staticTexts["file-explorer-status"]
+    let refusal = "Nothing was dragged. A drag carries at most 500 items, and this one had 501"
+
+    dragToTheViewer()
+    XCTAssertTrue(
+      waitFor(status, timeout: 10) { $0 == refusal },
+      "the status line reads \(status.value ?? "nothing")")
+    XCTAssertTrue(row("file0").isSelected, "the refused drag changed the pick")
+    XCTAssertTrue(row("file15").isSelected, "the refused drag changed the pick")
+
+    XCUIElement.perform(withKeyModifiers: .command) { table.staticTexts["file1"].click() }
+    XCTAssertTrue(pollUntil(timeout: 5) { !row("file1").isSelected })
+    dragToTheViewer()
+
+    XCTAssertTrue(
+      viewer.descendants(matching: .any)["tab-1"].appears(timeout: 60),
+      "the drag never started. The status line reads \(status.value ?? "nothing")")
+
+    // The new file's row shows that the app still runs and that the listing let its rows go.
+    try Data().write(to: listed.appendingPathComponent("added"))
+    XCTAssertTrue(
+      table.staticTexts["added"].appears(timeout: 20),
+      "the listing stayed as it was, or the app is gone: \(app.state.rawValue)")
   }
 
   /// Catches a listing that does not follow its folder in the launched app: an entry added, written,

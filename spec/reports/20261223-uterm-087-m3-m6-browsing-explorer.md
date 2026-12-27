@@ -15,8 +15,8 @@ row before it.
 | UTERM-087 M4 | DONE |
 | UTERM-087 M5 | DONE |
 | UTERM-087 M6 | DONE |
-| UTERM-087 M7 | QUEUED |
-| UTERM-087 M8 | QUEUED |
+| UTERM-087 M7 | DONE |
+| UTERM-087 M8 | DONE |
 
 No row is held or blocked. The run is serial, with no row branch or worktree. The run and the row start from the snip
 marker that follows "Call into the hidden inspector page so WebKit keeps it running, again". The specs live in this
@@ -80,8 +80,9 @@ The project has no suite map, and its "Test Scope" rule governs. Each milestone 
 ## Awaiting the user's ruling
 
 1. **Ending a folder watch may outlive its pane.** uniterm ends a watch after its tab or pane closes, at most eight at a
-   time. On a dead NFS mount an end returned in under 1 ms. SMB was not probed, so a hang is not ruled out. It is a new
-   ADR-05 entry under "ADR Deviations", marked as a run best guess.
+   time. On a dead NFS mount an end returned in under 1 ms. SMB was not probed, so a hang is not ruled out. If eight
+   hang, later ends wait, and their streams stay open. It is a new ADR-05 entry under "ADR Deviations", marked as a run
+   best guess.
 2. **One line of the accepted ADR-05 entry is narrower than the code.** It says that Go to Home Folder withdraws a
    waiting folder check. Every move does.
 
