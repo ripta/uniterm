@@ -1,3 +1,4 @@
+import FileWatching
 import Foundation
 import LookupWire
 
@@ -73,14 +74,19 @@ public struct SourceLookups: Sendable {
   /// A new bookmark of a path, of the link itself when it ends in one, or nil when none was made.
   public var make: @Sendable (String, SourceAsk) async -> Data?
 
+  /// How a viewer watches the file it shows.
+  public var watching: any FileLooking
+
   public init(
     look: @escaping @Sendable (String, SourceAsk) async -> SourcePathLook,
     follow: @escaping @Sendable (Data, String, SourceAsk) async -> SourceBookmarkLook,
-    make: @escaping @Sendable (String, SourceAsk) async -> Data?
+    make: @escaping @Sendable (String, SourceAsk) async -> Data?,
+    watching: any FileLooking
   ) {
     self.look = look
     self.follow = follow
     self.make = make
+    self.watching = watching
   }
 }
 
@@ -107,6 +113,9 @@ public struct SourceResolver: Sendable {
   public init(lookups: SourceLookups) {
     self.lookups = lookups
   }
+
+  /// How a viewer watches the file it shows.
+  public var watching: any FileLooking { lookups.watching }
 
   /// With `followsBookmark` false, a missing path is missing, and the bookmark only says which
   /// bytes to keep.

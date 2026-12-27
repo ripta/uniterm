@@ -132,6 +132,25 @@ final class LookupNameWatchTests: XCTestCase {
     XCTAssertTrue(reports.wait(for: 2))
   }
 
+  /// Catches a folder that can be searched and not listed refused, which leaves a file that can be
+  /// read followed by nothing.
+  func testAFolderThatMayNotBeListedIsStillWatched() throws {
+    try write("watched/a", "one")
+    try write("watched/new", "two")
+    XCTAssertEqual(chmod(folder + "/watched", 0o311), 0)
+    let watched = folder + "/watched"
+    addTeardownBlock { chmod(watched, 0o700) }
+
+    let (watcher, reports) = try watch("watched/a")
+
+    XCTAssertEqual(rename(folder + "/watched/new", folder + "/watched/a"), 0)
+    XCTAssertTrue(reports.wait(for: 1))
+
+    let count = try heard(watcher, reports)
+    XCTAssertEqual(unlink(folder + "/watched/a"), 0)
+    XCTAssertTrue(reports.wait(for: count + 1))
+  }
+
   /// Catches the wait a helper really uses never ending.
   func testAHelpersOwnWaitRunsWhatFollowsIt() {
     let ran = DispatchSemaphore(value: 0)

@@ -94,6 +94,21 @@ final class MapLookupLifeTests: XCTestCase {
     XCTAssertTrue(withdrawn)
   }
 
+  /// Catches a check of the old file that keeps its lookup after Save As gave the tab another one.
+  func testSaveAsWithdrawsTheTrashCheckOfTheOldPath() async throws {
+    let gate = LookupGate()
+    let applet = try await checking(gate)
+    let chosen = scratch.url.appendingPathComponent("saved.geojson", isDirectory: false)
+
+    applet.chooseSaveLocation = { _, _ in chosen }
+
+    let saved = await applet.saveAs()
+    let withdrawn = await reached(gate, withdrawn: true, timeout: .seconds(2))
+
+    XCTAssertTrue(saved)
+    XCTAssertTrue(withdrawn)
+  }
+
   /// Catches a check of one file that keeps its lookup after another file takes the tab.
   func testANewFileWithdrawsTheTrashCheckOfTheOldOne() async throws {
     let gate = LookupGate()

@@ -40,6 +40,9 @@ extension ByteWriter {
     put(UInt64(bitPattern: info.modifiedSeconds))
     put(info.modifiedNanoseconds)
     put(bytes: Data((info.contentType ?? "").utf8))
+    put(info.mode)
+    put(info.ownerID)
+    put(info.groupID)
   }
 }
 
@@ -106,11 +109,15 @@ extension ByteReader {
     let nanoseconds = try u32()
     let type = try text(limit: LookupProtocol.maxTypeBytes)
 
+    let mode = try u32()
+    let owner = try u32()
+    let group = try u32()
+
     return LookupInfo(
       kind: kind, linkTarget: target.isEmpty ? nil : target, size: size, device: device,
       inode: inode,
       modifiedSeconds: seconds, modifiedNanoseconds: nanoseconds,
-      contentType: type.isEmpty ? nil : type)
+      contentType: type.isEmpty ? nil : type, mode: mode, ownerID: owner, groupID: group)
   }
 
   /// The bytes of one name in a folder, which can name nothing outside it.

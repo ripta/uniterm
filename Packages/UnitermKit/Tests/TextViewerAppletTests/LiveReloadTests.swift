@@ -3,6 +3,7 @@ import AppletKit
 import AppletTestSupport
 import DocumentTestSupport
 import FileWatching
+import FileWatchingTestSupport
 import PDFKit
 import StatusKit
 import XCTest

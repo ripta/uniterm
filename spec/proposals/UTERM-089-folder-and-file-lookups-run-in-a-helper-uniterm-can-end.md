@@ -137,6 +137,10 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
 - ADR-07 P1: the watches of viewers' files share their drive's helper with folder watches, under the same crash rules.
   One watch that keeps ending the helper can so give up healthy watches of both kinds on that drive. Run best guess,
   2026-12-26, which the user has not ruled on.
+- ADR-15 P1: a script's `reload` of a text tab whose watch was given up reads the file again and leaves the watch given
+  up, where the user's Reload follows the file again. Following again skips the wait before a new helper, which the
+  "Retries" section of `CLAUDE.md` lets only a user's own action do. Run best guess, 2026-12-26, which the user has not
+  ruled on.
 
 ## Design Decisions (Settled)
 
@@ -1011,7 +1015,8 @@ Amended 2026-12-25; see Decision Log.
 **As built:**
 
 - M8 is built in four parts. The first moves a viewer's lookups of its stored path and bookmark, and its Trash check,
-  to the helper. Watches, the image viewer's folder listings, and the opens of the files themselves are still to move.
+  to the helper. The third moves the watches of the text and map viewers. The image viewer's folder listings, and the
+  opens of the files themselves, are still to move.
 - All four viewers find a file again through the helpers, and no viewer falls back to a lookup of its own. The message
   version is 8.
 - The helper says whether what a bookmark found is in a Trash, and judges it before it opens the file. The read-only
@@ -1061,6 +1066,48 @@ Amended 2026-12-25; see Decision Log.
   descriptors each, and refused the next with `EMFILE`. It then used 27 MB of memory.
 - Each change in a folder makes every watch in that folder look at its name once. With thousands of watches in one
   folder, setting them up while files were added there took too long to finish in two minutes.
+- The third part moves the watches of the text and map viewers to the helper. uniterm no longer opens or looks at a file
+  to watch it, and no viewer falls back to a watcher of its own. The message version is 10.
+- In the VM, a text tab and a map tab held no open descriptor under the folders of their files. By the code, each held
+  two before, or three through a link into another folder. This was not measured before the change.
+- A watch follows each link on the path, up to 32. Each link and the file are watched as names of their own, and each is
+  watched before it is looked at. A rename of a folder above a watched one is still not seen.
+- A folder that is not there, or a name that could not be watched, is tried again after waits that double from half a
+  second to 5 seconds, for as long as the tab watches it. The waits start over once every name has been watched for 10
+  seconds. The first try after a watch is lost this way is at once.
+- After a crash, a watch is asked again at once, and after a second crash soon after it takes turns as a folder watch
+  does. After uniterm ends a helper, it returns when its tab is put in the pane, when the pane gains the keyboard with
+  the tab shown, or when the user asks for the file. That is a text tab's Reload or Try Again, a map's Reload or Save,
+  or the Revert that a save offers. A map's Reload is on while its watch is ended. A window that only comes back on
+  screen does not bring it back.
+- A user's selection of a tab also starts the pace of its recoveries and its count of crashes over. A tab that a close
+  or an open puts in the pane, such as after a script closes the one before it, gets its watch back and resets neither.
+- While the pane has the keyboard, the ended watch of the tab it shows also returns by itself, at most once in 60
+  seconds. A hidden tab's does not. This extends the Pending override on "Panes recover by themselves when a helper goes
+  away" to the viewers. The user has not answered it.
+- A watch that the system refuses with a permission error is given up at once, and the tab says so. A folder that may be
+  searched and not listed is watched like any other. Any other failure to watch is tried again, and the tab says nothing
+  meanwhile.
+- A file replaced by a link that loops, or by a chain of more than 32 links, reads as "Moved or deleted", as before.
+- A program's reload does not start the count of crashes or the pace of recoveries over.
+- The map's box behind its explanation had no size, so the text and its buttons drew straight on the map. That held for
+  Try Again before this part. The box now holds them.
+- A watch that returns is compared with what was last seen, and a difference is reported. A look that could not be
+  checked reports nothing, so it never reads as a removal.
+- A load waits until the watch is set up, or could not be. A file that cannot be watched yet still shows. A map that
+  holds bytes read before its watch was set up checks its file once more after it. The check before a save is unchanged.
+- A change of a file's mode, owner, or group now counts as a change, which closes
+  [the bug on permissions](../bugs/20261225-a-change-of-permissions-alone-is-not-noticed-by-a-file-watch.md). An extended attribute or an access list alone still does not.
+- A watch that is given up says so as "Not following changes" in the status bar. A text tab also warns, and names Reload
+  in the View menu. A map says why on its pane, with a Reload button, and keeps its pins and edits. A script's reload
+  reads a text file again and does not follow it again.
+- A tab that loads while nobody sees it asks for its watch in the background. A restored tab that is not selected does
+  not load until it is, so it asks nothing before that.
+- A check of a file URL's kind now reads inside string interpolations too. A look for calls of
+  `appendingPathComponent` that ask the disk found one, in the image viewer.
+- With a frozen NFS server in the VM, a text tab and a map tab on the share waited, and a change to a local file showed
+  in another tab in 0.2 seconds. Closing the two tabs took 0.03 seconds, and the share's helper was gone 4 seconds later.
+  A frozen SMB server was not tried.
 
 ### M9: Viewers' reads take turns for each drive
 
@@ -1451,7 +1498,8 @@ Amended 2026-12-25; see Decision Log.
   viewer makes by itself does.
 - 2026-12-26 (run best guess): a viewer renews a stored bookmark after it shows the file, and waits for a new
   bookmark only when it has none. Waiting would let the drive a bookmark names hold back a file on another drive. A new
-  bookmark is made on the path's own drive.
+  bookmark is made on the path's own drive. A quit before the renewal ends saves the old stored bookmark with the
+  path, so a later move can follow the older file. That is no worse than before the renewal moved after the file shows.
 - 2026-12-26 (run best guess): a bookmark that the system reports as corrupt answers `EILSEQ`, an answer about the
   bookmark. Kept as "could not be checked", it would stay for good and offer a Try Again that cannot work.
 
@@ -1475,6 +1523,39 @@ Amended 2026-12-25; see Decision Log.
   changes attributes of files that nothing else changed, so the change time is not compared.
 - 2026-12-26 (run best guess): a name that something is mounted on is never looked at, since even a look asks the
   mounted server.
+- 2026-12-26 (run best guess): how a viewer watches is part of what resolves its files, and every resolver has to give
+  one. No viewer can so fall back to a watch of its own.
+- 2026-12-26 (run best guess): a viewer's watch is set up before the file is looked at. A map that read its file before
+  the watch was set up checks it once after. A text tab compares which file it read with the one that is watched.
+- 2026-12-26 (run best guess): the first try after a watch is lost because its folder went is at once, so a folder that
+  went is said to have taken the file. Later tries double from 0.5 to 5 seconds with no limit, under "Retries" in
+  `CLAUDE.md`. A try is cheap, the wait is capped, the tries end with the tab, and nothing else says that a folder came
+  back.
+- 2026-12-26 (run best guess): a watched path is followed through links as the old watcher followed it, so a viewer
+  still hears of the file that its path leads to. The later reads by path follow links too, until M9.
+- 2026-12-27 (run best guess): a viewer's watch comes back as the File Explorer's does. Only the tab that the focused
+  pane shows recovers by itself, at most once in 60 seconds. Selecting a tab, the keyboard arriving at its pane, and a
+  user's own request for the file bring back an ended watch. A tab that reaches the pane without the user choosing it,
+  as when a script closes the one before it, gets its watch back too. It resets neither the pace nor the count of
+  crashes, which under "Retries" in `CLAUDE.md` only the user's own action does. No script command selects a viewer's
+  tab. This extends the Pending override on "Panes recover by themselves when a helper goes away", which the user has not
+  answered.
+- 2026-12-27 (run best guess): a watch refused with a permission error is given up at once, under "Retries" in
+  `CLAUDE.md`. Reload watches again.
+- 2026-12-27 (run best guess, correctness fix): a folder that may be searched and not listed is opened for search and
+  watched. A file in it can be read, so it can be followed.
+- 2026-12-26 (run best guess): a watch that is given up is shown in the status bar of both viewers. A text tab also
+  warns and names Reload in the View menu, since its Reload is always there. A map has no Reload of its own at other
+  times, so it shows a button on its pane. A map's Reload keeps its pins and edits, and watches the file again without
+  the wait before a new helper.
+- 2026-12-26 (run best guess): a script's `reload` does not bring back a watch that was given up, and does not skip the
+  wait before a new helper. Only the user's own Reload does.
+- 2026-12-27 (run best guess): a script's `reload` also leaves the count of crashes and the pace of recoveries as they
+  are, so a loop of reloads cannot keep a watch from being given up.
+- 2026-12-26 (run best guess): a tab that loads while nobody sees it asks in the background, so it leaves places for
+  listings and opens. A restored tab that is not selected still loads only when it is selected.
+- 2026-12-26 (run best guess, correctness fix): a change of a file's mode, owner, or group counts as a change. A viewer
+  could not notice that a file it could not read was unlocked.
 
 ## References
 

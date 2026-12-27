@@ -2,6 +2,7 @@ import AppKit
 import AppletTestSupport
 import DocumentTestSupport
 import FileWatching
+import FileWatchingTestSupport
 import SourceAccess
 import XCTest
 

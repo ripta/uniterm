@@ -1,4 +1,6 @@
 import Darwin
+import FileWatching
+import FileWatchingTestSupport
 import Foundation
 import LookupPool
 import LookupServing
@@ -69,7 +71,8 @@ extension SourceLookups {
         else { return nil }
 
         return data
-      })
+      },
+      watching: DiskFileLooking())
   }
 
   private static func real(_ path: String) -> String? {

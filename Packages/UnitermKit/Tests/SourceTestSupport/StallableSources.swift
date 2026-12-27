@@ -34,7 +34,7 @@ public final class StallableSources: @unchecked Sendable {
 
           return await real.look(path, ask)
         },
-        follow: real.follow, make: real.make))
+        follow: real.follow, make: real.make, watching: real.watching))
   }
 }
 

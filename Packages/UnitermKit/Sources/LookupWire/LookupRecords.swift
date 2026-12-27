@@ -30,9 +30,15 @@ public struct LookupInfo: Equatable, Sendable {
   /// path that is not valid text, which is never asked about by a repaired name.
   public var contentType: String?
 
+  /// The mode bits, and who owns the name, which say whether it may be read and written.
+  public var mode: UInt32
+  public var ownerID: UInt32
+  public var groupID: UInt32
+
   public init(
     kind: LookupKind, linkTarget: Data?, size: UInt64, device: UInt64, inode: UInt64,
-    modifiedSeconds: Int64, modifiedNanoseconds: UInt32, contentType: String?
+    modifiedSeconds: Int64, modifiedNanoseconds: UInt32, contentType: String?, mode: UInt32 = 0,
+    ownerID: UInt32 = 0, groupID: UInt32 = 0
   ) {
     self.kind = kind
     self.linkTarget = linkTarget
@@ -42,6 +48,9 @@ public struct LookupInfo: Equatable, Sendable {
     self.modifiedSeconds = modifiedSeconds
     self.modifiedNanoseconds = modifiedNanoseconds
     self.contentType = contentType
+    self.mode = mode
+    self.ownerID = ownerID
+    self.groupID = groupID
   }
 }
 

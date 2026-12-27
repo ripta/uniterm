@@ -49,10 +49,11 @@ extension MapViewerApplet {
       .style(.standard, name: "style-standard", title: "Standard Map", key: KeyChord("1")),
       .style(.satellite, name: "style-satellite", title: "Satellite Map", key: KeyChord("2")),
       .style(.hybrid, name: "style-hybrid", title: "Hybrid Map", key: KeyChord("3")),
-      // The map's Try Again. It is off unless the map offers it.
+      // The map's Try Again, and its Reload of a file that is not watched, whether the watch was
+      // given up or ended. It is off unless the map offers one of them.
       .view(
-        name: "reload", title: "Reload", key: KeyChord("r"), isAvailable: { $0.canTryAgain }
-      ) { $0.tryAgain() },
+        name: "reload", title: "Reload", key: KeyChord("r"), isAvailable: { $0.canReload }
+      ) { $0.reload() },
       .view(name: "zoom-in", title: "Zoom In", key: KeyChord("+")) { $0.content.zoom(closerBy: 2) },
       .view(name: "zoom-out", title: "Zoom Out", key: KeyChord("-")) {
         $0.content.zoom(closerBy: 0.5)

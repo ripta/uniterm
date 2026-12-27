@@ -230,9 +230,14 @@ final class NameWatcher: @unchecked Sendable {
     case name
   }
 
+  /// A folder that may be searched and not listed is opened for search. It can still be watched,
+  /// and each name in it looked at and opened.
   private func open(_ path: LookupPath) -> Result<Int32, LookupFailure> {
-    let descriptor = path.withCString {
-      Darwin.open($0, O_EVTONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+    let flags = O_EVTONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC
+    var descriptor = path.withCString { Darwin.open($0, flags) }
+
+    if descriptor < 0, errno == EACCES {
+      descriptor = path.withCString { Darwin.open($0, flags | O_EXEC) }
     }
 
     return descriptor >= 0 ? .success(descriptor) : .failure(.posix(errno))

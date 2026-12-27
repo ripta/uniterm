@@ -267,6 +267,7 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
     for tab in tabs { adopt(tab) }
 
     wireTabBar()
+    wireKeyboard()
 
     let first = tabs[selected]
 
@@ -360,6 +361,13 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
     container.tabBar.onNew = { [weak self] in self?.openPanelForNewTab() }
   }
 
+  private func wireKeyboard() {
+    container.onKeyboardArrived = { [weak self] in self?.selected.keyboardArrived() }
+    container.onKeyboardLeft = { [weak self] in
+      for tab in self?.tabs ?? [] { tab.keyboardLeft() }
+    }
+  }
+
   // MARK: Source
 
   /// Shows `file` in place of what the selected tab shows. The load before it stops. Nothing here
@@ -425,6 +433,8 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
     container.tabBar.onClose = nil
     container.tabBar.onMenu = nil
     container.tabBar.onNew = nil
+    container.onKeyboardArrived = nil
+    container.onKeyboardLeft = nil
 
     for tab in tabs { tab.shutDown() }
   }
@@ -640,6 +650,10 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   var canSave: Bool { selected.canSave }
   var canTryAgain: Bool { !closed && selected.canTryAgain }
   func tryAgain() { selected.tryAgain() }
+  var canReload: Bool {
+    !closed && (selected.canTryAgain || selected.canFollowAgain || selected.hasEndedWatch)
+  }
+  func reload() { selected.reloadCommand() }
   var document: Data? { selected.document }
   var canClearFile: Bool { selected.canClearFile }
   var canFitPins: Bool { selected.canFitPins }

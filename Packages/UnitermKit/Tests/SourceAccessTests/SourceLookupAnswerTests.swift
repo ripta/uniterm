@@ -31,7 +31,8 @@ final class SourceLookupAnswerTests: XCTestCase {
             self.lock.withLock { self.makes += 1 }
 
             return self.made
-          }))
+          },
+          watching: SourceLookups.testing().watching))
     }
   }
 

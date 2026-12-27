@@ -67,4 +67,5 @@ Three things stay as they were:
 - A reopened tab whose file does not open still lets its unsaved pins go, with an error. That covers a kept map that was
   closed and reopened before its file came back.
 - A tab that had unsaved edits when its file was removed counts as saved again once undo takes those edits back.
-- A file whose permissions alone change raises no event.
+- A file whose permissions alone change raises no event. This was fixed later. See
+  [20261225-a-change-of-permissions-alone-is-not-noticed-by-a-file-watch](20261225-a-change-of-permissions-alone-is-not-noticed-by-a-file-watch.md).

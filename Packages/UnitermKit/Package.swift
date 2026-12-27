@@ -179,14 +179,15 @@ let package = Package(
     // Reaching a file for a viewer: the stored path and bookmark, the file a lookup helper checked
     // and opened, and the errors for a missing, protected, or irregular file. It has no AppKit, so
     // the table and map targets share it.
-    .target(name: "SourceAccess", dependencies: ["LookupWire"]),
-    // Watching for change on disk, with bursts merged on an injected clock. One file is watched with
-    // its folder, and a look at a path that is gone, for the map and text viewers. A folder is watched
-    // through FSEvents, for the File Explorer.
+    .target(name: "SourceAccess", dependencies: ["FileWatching", "LookupWire"]),
+    // Watching for change on disk, with bursts merged on an injected clock. One file is watched name
+    // by name through an injected looking, which the app answers from the lookup helpers, for the map
+    // and text viewers. A folder is watched through FSEvents, for the File Explorer.
     .target(name: "FileWatching"),
     // The hand-advanced clocks and the fed folder streams that watcher tests share.
     .target(
-      name: "FileWatchingTestSupport", dependencies: ["FileWatching"],
+      name: "FileWatchingTestSupport",
+      dependencies: ["FileWatching", "LookupServing", "LookupWire"],
       path: "Tests/FileWatchingTestSupport"),
     .target(
       name: "TableData",
@@ -490,7 +491,10 @@ let package = Package(
     // crashed with signal 11.
     .target(
       name: "SourceTestSupport",
-      dependencies: ["LookupPool", "LookupServing", "LookupWire", "SourceAccess"],
+      dependencies: [
+        "FileWatching", "FileWatchingTestSupport", "LookupPool", "LookupServing", "LookupWire",
+        "SourceAccess",
+      ],
       path: "Tests/SourceTestSupport"),
     // Hosted slide, notes, and chart applets with real command and event schemas. The exec wire
     // and shared dispatch are tested against them, and a debug app can register them.
@@ -599,7 +603,7 @@ let package = Package(
       name: "MapViewerAppletTests",
       dependencies: [
         "SourceTestSupport", "LookupServing",
-        "DirectoryTestSupport",
+        "DirectoryTestSupport", "FileWatchingTestSupport",
         "MapViewerApplet", "AtomicFile", "FileWatching", "GeoData", "AppletKit", "PlaceSearch",
         "SourceAccess", "StatusKit",
         "Theme", "TableTestSupport", "AppletTestSupport", "ExecDriver", "ScriptWire",
@@ -676,7 +680,7 @@ let package = Package(
         "SourceTestSupport", "LookupServing",
         "DirectoryTestSupport",
         "TextViewerApplet", "TextViewerModel", "DocumentWire", "DocumentDecoderHelper",
-        "HelperHost", "SourceAccess", "FileWatching",
+        "HelperHost", "SourceAccess", "FileWatching", "FileWatchingTestSupport",
         "BrowserApplet", "AppletKit", "StatusKit", "Theme", "AppletTestSupport",
         "DocumentTestSupport", "TableTestSupport", "BrowserTestSupport", "ProcessTestSupport",
         "LookupWire",
@@ -747,7 +751,7 @@ let package = Package(
     .testTarget(
       name: "WindowKitTests",
       dependencies: [
-        "SourceTestSupport",
+        "SourceTestSupport", "FileWatching", "FileWatchingTestSupport",
         "RoutingTestSupport", "DirectoryTestSupport", "LookupHelper", "LookupPool",
         "LookupTestSupport", "LookupWire",
         "WindowKit", "Theme", "Preferences", "StatusKit", "AppletKit", "PaneModel", "LayoutKit",

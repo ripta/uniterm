@@ -4,6 +4,7 @@ import AppletTestSupport
 import AtomicFile
 import DirectoryTestSupport
 import FileWatching
+import FileWatchingTestSupport
 import Foundation
 import GeoData
 import MapKit
@@ -473,7 +474,7 @@ final class MapPinEditingTests: XCTestCase {
     var changes = 0
     let replaced = expectation(description: "replaced")
     let written = expectation(description: "written")
-    let watcher = FileWatcher(url: file) { _ in
+    let watcher = FileWatcher(url: file, looking: DiskFileLooking()) { _ in
       changes += 1
       if changes == 1 { replaced.fulfill() }
       if changes == 2 { written.fulfill() }

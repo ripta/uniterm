@@ -277,7 +277,7 @@ extension TextTab {
 
     try requireCurrent(job)
 
-    let watcher = FileWatcher(url: file, policy: watchPolicy) { [weak self] signature in
+    let watcher = makeWatcher(of: file) { [weak self] signature in
       guard let self else { return }
 
       if job.committed {
@@ -289,7 +289,7 @@ extension TextTab {
 
     job.watcher = watcher
 
-    await watcher.whenArmed()
+    await watcher?.whenArmed()
 
     try requireCurrent(job)
 

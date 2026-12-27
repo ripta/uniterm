@@ -11,7 +11,8 @@ public enum HelperSourceResolver {
       lookups: SourceLookups(
         look: { path, ask in await look(at: path, ask, over: pool) },
         follow: { bookmark, path, ask in await follow(bookmark, from: path, ask, over: pool) },
-        make: { path, ask in await bookmark(of: path, ask, over: pool) }))
+        make: { path, ask in await bookmark(of: path, ask, over: pool) },
+        watching: HelperFileLooking(pool: pool)))
   }
 
   /// A pane waits for these, so they wait out an ended helper that has not exited.

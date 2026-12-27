@@ -178,7 +178,8 @@ public struct SystemLookups: LookupOperations {
       device: UInt64(UInt32(bitPattern: found.st_dev)), inode: found.st_ino,
       modifiedSeconds: Int64(found.st_mtimespec.tv_sec),
       modifiedNanoseconds: UInt32(clamping: found.st_mtimespec.tv_nsec),
-      contentType: contentType)
+      contentType: contentType, mode: UInt32(found.st_mode), ownerID: found.st_uid,
+      groupID: found.st_gid)
   }
 
   public func list(

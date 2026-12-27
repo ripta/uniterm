@@ -112,11 +112,15 @@ extension TextViewerApplet {
   }
 
   /// Puts the selected tab's view in the pane, brings the tab back on screen, and starts a
-  /// restored tab's read.
-  func showSelected() {
+  /// restored tab's read. `byUser` says that the user chose the tab, as against a close or an open
+  /// that put it there.
+  func showSelected(byUser: Bool = false) {
     let tab = selected
 
     tab.returnToScreen()
+
+    if byUser { tab.keyboardArrived() } else { tab.shownWithoutTheUser() }
+
     container.show(tab.content)
 
     if started { startLoad(of: tab) }
@@ -137,12 +141,12 @@ extension TextViewerApplet {
   public func selectTab(id: AppletTabID) -> Bool {
     guard let tab = tabByID[id] else { return false }
 
-    select(tab)
+    select(tab, byUser: true)
 
     return true
   }
 
-  func select(_ tab: TextTab) {
+  func select(_ tab: TextTab, byUser: Bool = false) {
     guard !closed else { return }
 
     guard tab.id != store.selected else {
@@ -158,7 +162,7 @@ extension TextViewerApplet {
     store.selected = tab.id
     savedStateChanged()
 
-    showSelected()
+    showSelected(byUser: byUser)
 
     if hadFocus { focus() }
   }
@@ -166,13 +170,13 @@ extension TextViewerApplet {
   public func selectTab(number: Int) {
     guard let tab = list.tab(number: number) else { return }
 
-    select(tab)
+    select(tab, byUser: true)
   }
 
   public func step(by step: Int) {
     guard let tab = list.tab(stepping: step) else { return }
 
-    select(tab)
+    select(tab, byUser: true)
   }
 
   public var tabCount: Int { tabs.count }

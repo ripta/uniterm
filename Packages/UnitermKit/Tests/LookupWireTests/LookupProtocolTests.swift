@@ -23,11 +23,13 @@ final class LookupProtocolTests: XCTestCase {
 
   private let info = LookupInfo(
     kind: .link, linkTarget: Data([0x2F, 0xFF, 0x41]), size: 1 << 40, device: 7, inode: 1 << 50,
-    modifiedSeconds: -5, modifiedNanoseconds: 999, contentType: "public.plain-text")
+    modifiedSeconds: -5, modifiedNanoseconds: 999, contentType: "public.plain-text",
+    mode: 0o120755, ownerID: 501, groupID: UInt32.max)
 
   private let file = LookupInfo(
     kind: .regularFile, linkTarget: nil, size: 1 << 40, device: 7, inode: 1 << 50,
-    modifiedSeconds: -5, modifiedNanoseconds: 999, contentType: "public.plain-text")
+    modifiedSeconds: -5, modifiedNanoseconds: 999, contentType: "public.plain-text",
+    mode: 0o100400, ownerID: UInt32.max - 1, groupID: 20)
 
   /// Catches a message whose encoding and decoding drift apart, and a 64-bit field cut to 32.
   func testEveryMessageDecodesToItself() throws {
@@ -280,6 +282,8 @@ final class LookupProtocolTests: XCTestCase {
 
         $0.put(UInt32(0))
         $0.put(bytes: Data())
+
+        for _ in 0..<3 { $0.put(UInt32(0)) }
       }
     }
 
@@ -333,6 +337,8 @@ final class LookupProtocolTests: XCTestCase {
 
         $0.put(UInt32(0))
         $0.put(bytes: Data())
+
+        for _ in 0..<3 { $0.put(UInt32(0)) }
         $0.put(UInt8(0))
         $0.put(UInt8(1))
         $0.put(UInt8(passes ? 1 : 0))

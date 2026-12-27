@@ -681,3 +681,31 @@ tab files come last.
 - **Best guesses:** a file that macOS refuses to open is looked at again, at waits that double from 0.5 to 5 seconds,
   for as long as the watch lasts. One bad file can end healthy watches on its drive, which return in turns. This is a
   new entry under ADR Deviations.
+
+### Text and map viewers' watches
+
+- **What it does:** a text or map tab follows its file through the drive's lookup helper. uniterm itself makes no file
+  call for it, and holds no descriptor. Each link on the path is watched, and so is the final file. A change of
+  permissions or owner now counts, which closes the bug on permissions.
+- **When following stops:** a tab says "Not following changes" when its helper kept crashing, or when it may not open
+  the folder. Reload brings the watch back. After uniterm ended a helper, the shown tab of the focused pane recovers by
+  itself, at most once in 60 seconds. A hidden tab recovers when it is selected or its pane gains the keyboard.
+- **Frozen NFS server in the VM:** with a text tab and a map tab on the share, a change to a local file showed after
+  0.19 seconds. The two tabs closed in 0.03 seconds, and the share's helper was gone after 4.0 seconds. This was before
+  the review fixes and was not repeated. SMB was not tried.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 8,967 tests,
+  49 skipped and no failures. `MapViewerUITests` and `TextViewerUITests` had 60 tests and no failures. Before the last
+  two small fixes, those two classes with `FileExplorerUITests`, `ImageViewerUITests`, and `DataViewerUITests` had 113
+  tests, the sandbox run 36, and fuzz 37, with no failures. The scope widened to the image and data viewers, since they
+  share the tab container.
+- **Reviews:** two. Neither found a way to lose a map edit or to save over a foreign change. Fixed after them: hidden
+  tabs that recovered by themselves, a script's reload that reset the crash count, a skipped wait that an automatic try
+  took over, a map with no way to ask for its watch, and a folder that can be searched but not listed.
+- **An older fault, fixed:** the map's message and its buttons had no panel behind them, since the box had no height.
+- **A flake, fixed:** a browser scroll test read the page's log before the page had heard of the wheel. It failed once,
+  in a full package run. The fix is a commit of its own, with an entry in `spec/flaky-tests.md`.
+- **Best guesses:** only permission errors give a watch up at once. Other failures are tried again, at waits up to 5
+  seconds, and the tab says nothing meanwhile. After a refusal, access that returns is noticed only on Reload. The
+  keyboard that arrives at a pane counts as the user's arrival, even when a program moved it there.
+- **The check of file URLs:** `scripts/check-file-url-kind.sh` now sees a call inside a string interpolation. One call
+  in the image viewer is corrected. This is a commit of its own.

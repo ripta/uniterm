@@ -112,7 +112,7 @@ final class TextTab: ViewerTab {
 
   /// The watch on the shown file, and the path it follows. The watch is made once a load finds the
   /// file, so it follows the path a restore found through the bookmark.
-  private var watcher: FileWatcher?
+  private(set) var watcher: FileWatcher?
   private var watchedPath: String?
 
   /// What the watch last saw of the path. A load that finishes after the file went away must not
@@ -410,7 +410,7 @@ final class TextTab: ViewerTab {
         return
       }
 
-      self.watch(self.record.path ?? path)
+      self.watch(self.record.path ?? path, again: ask.again)
       await self.watcher?.whenArmed()
 
       guard generation == self.openGeneration, !self.closed else { return }
@@ -427,9 +427,10 @@ final class TextTab: ViewerTab {
       return
     }
 
+    // Nil when no look could check the path. The watch then delivers what its first look finds.
     let signature = await watcher.signature()
 
-    guard generation == openGeneration, !closed,
+    guard generation == openGeneration, !closed, let signature,
       !signature.isFile(device: read.device, inode: read.inode)
     else { return }
 
@@ -598,18 +599,60 @@ final class TextTab: ViewerTab {
 
   // MARK: Watching
 
-  private func watch(_ path: String) {
-    if watcher != nil, watchedPath == path { return }
+  /// Watches `path`, and keeps a watch of it that runs. With `again`, the user asked for the file,
+  /// so a watch that was given up starts over.
+  private func watch(_ path: String, again: Bool) {
+    if watcher != nil, watchedPath == path, !(again && watcher?.givenUp != nil) { return }
 
     watcher?.stop()
+    watcher = nil
     watchedPath = path
     watchedExists = true
     let url = URL(fileURLWithPath: path, isDirectory: false)
 
-    watcher = FileWatcher(url: url, policy: watchPolicy) {
-      [weak self] signature in
+    watcher = makeWatcher(of: url, again: again) { [weak self] signature in
       self?.fileChanged(signature)
     }
+  }
+
+  /// A watcher of `url` for this tab. A tab nobody sees asks behind what somebody does see.
+  func makeWatcher(
+    of url: URL, again: Bool = false, onChange: @escaping @MainActor (FileSignature) -> Void
+  ) -> FileWatcher? {
+    guard let sources = pane?.sources else { return nil }
+
+    let watcher = FileWatcher(
+      url: url, looking: sources.watching, policy: watchPolicy,
+      ask: FileAsk(isBackground: isOffScreen, skipsRestartWait: again), onChange: onChange)
+
+    // Only the tab the pane shows recovers by itself.
+    watcher.hasKeyboard = { [weak self] in
+      self?.isSelectedTab == true && self?.pane?.container.hasKeyboard == true
+    }
+    watcher.onGiveUp = { [weak self] _ in self?.refresh() }
+
+    return watcher
+  }
+
+  /// Why the shown file is no longer watched, or nil while it is.
+  var watchGivenUp: String? { record.path == nil ? nil : watcher?.givenUp }
+
+  /// The pane gained the keyboard, or the user selected the tab, so a watch that was ended comes
+  /// back.
+  func keyboardArrived() {
+    watcher?.keyboardArrived()
+    aside?.watcher?.keyboardArrived()
+  }
+
+  /// The tab was put in the pane without the user choosing it.
+  func shownWithoutTheUser() {
+    watcher?.shown()
+    aside?.watcher?.shown()
+  }
+
+  func keyboardLeft() {
+    watcher?.keyboardLeft()
+    aside?.watcher?.keyboardLeft()
   }
 
   private func unwatch() {
@@ -1136,6 +1179,8 @@ final class TextTab: ViewerTab {
       watchedExists = true
       job.watcher = nil
 
+      if !isOffScreen { watcher?.hurry() }
+
     case .inline(let text):
       sentByProgram = false
       describesFromRecord = false
@@ -1557,6 +1602,8 @@ final class TextTab: ViewerTab {
     // user. A reload that uniterm starts itself goes by the path.
     let again = origin == .user ? currentSource?.retried(atOnce: !byProgram) : nil
 
+    if origin == .user { watcher?.asked(atOnce: !byProgram) }
+
     // A first load that could not check its path has yet to look for a moved file.
     open(
       path: path, bookmark: record.bookmark, anchor: anchor ?? currentAnchor() ?? record.anchor,
@@ -1600,6 +1647,8 @@ final class TextTab: ViewerTab {
   func returnToScreen() {
     leftScreen = false
     unparkAll()
+    watcher?.hurry()
+    aside?.watcher?.hurry()
 
     if let held = heldChange {
       heldChange = nil
@@ -1691,6 +1740,12 @@ final class TextTab: ViewerTab {
       notices.append(AppletNotice(.warning, reloadNotice))
     }
 
+    if let watchGivenUp {
+      notices.append(
+        AppletNotice(
+          .warning, "\(watchGivenUp) Choose Reload in the View menu to follow changes again."))
+    }
+
     if fileGone {
       let name = shownFileName ?? Self.untitled
 
@@ -1711,6 +1766,12 @@ final class TextTab: ViewerTab {
       segments.append(
         AppletSegment(
           symbolName: "exclamationmark.triangle", text: "Moved or deleted", style: .warning))
+    }
+
+    if watchGivenUp != nil {
+      segments.append(
+        AppletSegment(
+          symbolName: "exclamationmark.triangle", text: "Not following changes", style: .warning))
     }
 
     if let file = aside?.file { segments.append(.opening(file)) }

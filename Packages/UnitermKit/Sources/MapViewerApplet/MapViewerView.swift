@@ -74,6 +74,10 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
     title: "Try Again", identifier: "map-viewer-try-again"
   ) { [weak self] in self?.onTryAgain?() }
   var onTryAgain: (() -> Void)?
+  private lazy var reloadButton = PaneActionButton(
+    title: "Reload", identifier: "map-viewer-reload"
+  ) { [weak self] in self?.onReload?() }
+  var onReload: (() -> Void)?
   private var markers = NSHashTable<MapMarkerView>.weakObjects()
   private var palette = ThemePalette.latte
   private var pendingRegion: GeoRegion?
@@ -114,11 +118,11 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
     explanation.boxType = .custom
     explanation.cornerRadius = 8
     explanation.borderWidth = 0
-    explanation.contentViewMargins = NSSize(width: 12, height: 8)
     explanation.translatesAutoresizingMaskIntoConstraints = false
     tryAgainButton.isHidden = true
+    reloadButton.isHidden = true
 
-    let explained = NSStackView(views: [explanationLabel, tryAgainButton])
+    let explained = NSStackView(views: [explanationLabel, tryAgainButton, reloadButton])
     explained.orientation = .vertical
     explained.alignment = .leading
     explained.translatesAutoresizingMaskIntoConstraints = false
@@ -137,6 +141,11 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
       explanation.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -28),
       explanation.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
       explanation.widthAnchor.constraint(lessThanOrEqualToConstant: 560),
+      // The box takes no size from its content view by itself, and then fills nothing.
+      explained.leadingAnchor.constraint(equalTo: explanation.leadingAnchor, constant: 12),
+      explained.trailingAnchor.constraint(equalTo: explanation.trailingAnchor, constant: -12),
+      explained.topAnchor.constraint(equalTo: explanation.topAnchor, constant: 8),
+      explained.bottomAnchor.constraint(equalTo: explanation.bottomAnchor, constant: -8),
       mapView.leadingAnchor.constraint(equalTo: leadingAnchor),
       mapView.topAnchor.constraint(equalTo: topAnchor),
       mapView.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -845,6 +854,11 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
   /// Offers Try Again in the explanation's box, or takes the offer away.
   func offerTryAgain(_ offers: Bool) {
     tryAgainButton.isHidden = !offers
+  }
+
+  /// Offers Reload in the explanation's box, for a file that is no longer watched.
+  func offerReload(_ offers: Bool) {
+    reloadButton.isHidden = !offers
   }
 
   /// The lines under the map now.

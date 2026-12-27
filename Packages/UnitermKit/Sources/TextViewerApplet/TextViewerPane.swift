@@ -224,6 +224,7 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
     for tab in tabs { tab.pane = self }
 
     wireTabBar()
+    wireKeyboard()
     container.addSubview(parkingLayer, positioned: .below, relativeTo: nil)
     parkingLayer.pin(to: container)
 
@@ -314,6 +315,13 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
     container.tabBar.onNew = { [weak self] in self?.openPanelForNewTab() }
   }
 
+  private func wireKeyboard() {
+    container.onKeyboardArrived = { [weak self] in self?.selected.keyboardArrived() }
+    container.onKeyboardLeft = { [weak self] in
+      for tab in self?.tabs ?? [] { tab.keyboardLeft() }
+    }
+  }
+
   /// Posts an alert that has no load behind it.
   func deliver(_ level: StatusLevel, _ text: String) {
     alerts.deliver(level, text, from: self, to: host)
@@ -391,6 +399,8 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
     container.tabBar.onClose = nil
     container.tabBar.onMenu = nil
     container.tabBar.onNew = nil
+    container.onKeyboardArrived = nil
+    container.onKeyboardLeft = nil
 
     for tab in tabs { tab.shutDown() }
   }
