@@ -82,9 +82,9 @@ final class MapAlertsTests: XCTestCase {
     XCTAssertTrue(host.records.first?.text.hasPrefix("Moved. Found at") == true)
   }
 
-  /// Catches a restored pane that loses the unsaved-pins error, which is lost work. Restore-origin
-  /// errors use ordinary presentation.
-  func testARestoreOriginErrorTakesATurn() async throws {
+  /// Catches a restored pane that drops its unsaved pins when its file does not open, or whose
+  /// warning about it takes a turn at launch.
+  func testARestoreThatCannotReadItsFileKeepsThePinsAndRaisesNoError() async throws {
     let missing = "/nonexistent-folder/pins.geojson"
     let unsaved = Data(GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]).utf8)
 
@@ -102,7 +102,9 @@ final class MapAlertsTests: XCTestCase {
     applet.start(origin: .restore)
     await applet.opening?.value
 
-    XCTAssertEqual(host.posts.map(\.level), [.error])
+    XCTAssertEqual(applet.selected.document, unsaved)
+    XCTAssertTrue(applet.isDirty)
+    XCTAssertTrue(host.posts.isEmpty, "\(host.posts)")
     XCTAssertEqual(
       host.attentions.map(\.level), [.warning], "the missing file's own warning is a restore one")
   }

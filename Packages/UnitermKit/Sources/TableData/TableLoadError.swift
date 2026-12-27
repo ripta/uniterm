@@ -115,7 +115,9 @@ public enum TableLoadError: Error, Equatable, Sendable, LocalizedError {
   /// The table error for a shared one.
   public init(_ error: SourceAccessError) {
     switch error {
-    case .missing(let path): self = .missing(path: path)
+    // A viewer of tables follows a file into the Trash, so it never meets one as trashed. A file in
+    // the Trash counts as removed where one does.
+    case .missing(let path), .trashed(let path): self = .missing(path: path)
     case .permissionDenied(let path): self = .permissionDenied(path: path)
     case .notARegularFile(let path, let kind): self = .notARegularFile(path: path, kind: kind)
     case .unreadable(let path, let reason): self = .unreadable(path: path, reason: reason)

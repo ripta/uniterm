@@ -9,6 +9,9 @@ import Foundation
 public enum SourceAccessError: Error, Equatable, Sendable, LocalizedError {
   case missing(path: String)
 
+  /// The file was moved from `path` to the Trash, which counts as removing it.
+  case trashed(path: String)
+
   /// The system refused the read. A folder under Documents or Downloads needs the user's consent in
   /// System Settings, and the refusal surfaces as EACCES or EPERM.
   case permissionDenied(path: String)
@@ -19,6 +22,9 @@ public enum SourceAccessError: Error, Equatable, Sendable, LocalizedError {
     switch self {
     case .missing(let path):
       return "\u{201C}\(Self.name(of: path))\u{201D} is missing. It was at \(path)."
+
+    case .trashed(let path):
+      return "\u{201C}\(Self.name(of: path))\u{201D} was moved to the Trash. It was at \(path)."
 
     case .permissionDenied(let path):
       return
