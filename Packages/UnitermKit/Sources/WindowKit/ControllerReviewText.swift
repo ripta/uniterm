@@ -283,7 +283,9 @@ enum ControllerReviewText {
   static func protectedLines(
     of scope: ReadScope, resolved: [String: String] = [:], indent: String
   ) -> [String] {
-    let labels = scope.protectedLabels(resolved: resolved)
+    // The caller's table may hold other folders' answers too.
+    let labels = scope.protectedLabels(
+      resolved: resolved.filter { scope.directories.contains($0.key) })
     var lines: [String] = []
 
     if !labels.lyingIn.isEmpty {

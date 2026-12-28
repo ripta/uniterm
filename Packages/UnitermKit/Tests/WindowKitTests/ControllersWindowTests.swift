@@ -865,4 +865,16 @@ final class ControllersWindowTests: XCTestCase {
 
     XCTAssertTrue(detail.stringValue.contains(link.path), detail.stringValue)
   }
+
+  /// Catches a row that names a protected place which only another row's folder leads into. The
+  /// window looks every row's folders up into one table.
+  func testAScopeNamesOnlyThePlacesItsOwnFoldersLeadInto() throws {
+    let home = NSHomeDirectory()
+    let scope = try ReadScope(directories: [home + "/notes"])
+
+    let lines = ControllerReviewText.protectedLines(
+      of: scope, resolved: [home + "/other": home + "/Documents/other"], indent: "")
+
+    XCTAssertEqual(lines, [])
+  }
 }
