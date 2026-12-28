@@ -410,8 +410,9 @@ final class FileExplorerUITests: UnitermUITestCase {
 
   /// An explorer with every one of its `count` files picked, beside a data viewer with one tab.
   ///
-  /// Each lookup of an element reads every row of the listing, which took 2 seconds or more on a
-  /// slow runner. So a test does one drag, and stays inside the time a test may take.
+  /// Each lookup of an element reads every row of the listing, which took 2 to 3 seconds on a slow
+  /// runner. One drag and its checks took 52 seconds there, so a test does one drag, and may take
+  /// two minutes.
   ///
   /// The app looks at the files before a drag starts, and waits half a second for them. This raises
   /// that wait, so a loaded machine refuses no drag a test expects to start.
@@ -419,6 +420,8 @@ final class FileExplorerUITests: UnitermUITestCase {
     app: XCUIApplication, listed: URL, table: XCUIElement, top: XCUIElement, viewer: XCUIElement,
     status: XCUIElement
   ) {
+    executionTimeAllowance = 120
+
     let folder = try makeFolder()
     let listed = folder.appendingPathComponent("listed", isDirectory: true)
     try FileManager.default.createDirectory(at: listed, withIntermediateDirectories: false)
