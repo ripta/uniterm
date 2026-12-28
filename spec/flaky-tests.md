@@ -184,6 +184,21 @@ fixed ones.
 - N: none. The one sighting is local.
 - Status: fixed. With no CI failure it stays under Potential.
 
+### `MapSaveRaceTests.testAStopBetweenTwoQuestionsEndsTheSave`, a check by the file watch taken for the save's read
+
+- Seen: 2026-12-28, once, in a full local package run in the VM. It adds nothing to N, since no CI run has failed on it.
+- Evidence: `XCTAssertEqual failed: ("0") is not equal to ("1")` for the questions asked, and the file still held the
+  first change.
+- Cause: the test lets the save's first read through and holds the next, and tells the save's reads by a task-local
+  mark. A save first asks the file watch to go ahead. A watch still being set up starts again from there and inherits
+  the mark, and so does the check of the file that it leads to. When that check read first, the save's own first read
+  was held, and the test stopped the save before any question.
+- Reproduced in the VM: with a check started under the mark just before the save, the old test failed with the same
+  messages, and the fixed test passed. The watch itself was not seen doing it. That part is read from the code.
+- Fix: "Hold a map save's read only after its first question is answered".
+- N: none. The one sighting is local.
+- Status: fixed. With no CI failure it stays under Potential.
+
 ### `BrowserFullscreenUITests.testAPageThatClosesInFullscreenWhileTheAppIsHiddenCrashesNothing`, the app's state read after it is shown again
 
 - Seen: 2026-12-25, once, in CI `app (0)` attempt 2 of #310, run 51704081272. #310 does not touch the browser. The
