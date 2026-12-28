@@ -31,8 +31,45 @@ public enum HelperRead<Message: Sendable>: Sendable {
   case message(Message)
   case violation(String)
 
+  /// The connection is over: the helper closed it, or something here did. The helper has been sent
+  /// SIGKILL, and may not have exited yet.
+  case closed
+
+  /// The helper has not exited for a while after `closed`. A process stuck in a call to a drive
+  /// that does not answer can stay until the call returns, and nothing ends it sooner.
+  case exitDelayed
+
   /// The helper is gone. The status is the raw `waitpid` status.
   case exited(Int32)
+}
+
+/// How a helper that has ended is reaped. A test supplies its own, to hold back an exit.
+public struct HelperReaping: Sendable {
+  /// Reaps a child that has exited and returns its raw `waitpid` status, without waiting. Nil
+  /// while it has not exited.
+  public var reap: @Sendable (pid_t) -> Int32?
+
+  /// How long after `closed` a helper that has not exited is reported as `exitDelayed`.
+  public var exitDelay: Duration
+
+  public init(reap: @escaping @Sendable (pid_t) -> Int32?, exitDelay: Duration = .seconds(2)) {
+    self.reap = reap
+    self.exitDelay = exitDelay
+  }
+
+  public static let system = HelperReaping(reap: { pid in
+    var status: Int32 = 0
+
+    while true {
+      let result = waitpid(pid, &status, WNOHANG)
+
+      if result == pid { return status }
+      if result == 0 { return nil }
+
+      // Something else reaped it, so there is no status left to wait for.
+      if errno != EINTR { return 0 }
+    }
+  })
 }
 
 /// A running helper: its process, its end of the socket, and the thread that reads it. Every helper
@@ -40,20 +77,28 @@ public enum HelperRead<Message: Sendable>: Sendable {
 ///
 /// The helper gets only the socketpair, on a fixed descriptor, and a minimal environment. Every
 /// other descriptor of the app, ptys and sockets included, is closed in the child. The helper
-/// exits when the socket closes, so none outlives a crashed app.
+/// exits when the socket closes. One stuck in a call to a drive that does not answer can outlive
+/// the app until that call returns.
+///
+/// Once the connection is over, no thread waits for the exit. A process event source reaps the
+/// helper whenever it does exit.
 public final class HelperProcess: @unchecked Sendable {
   public let pid: pid_t
   public let socket: FramedSocket
 
+  private let reaping: HelperReaping
   private let lock = NSLock()
   private var reaped = false
 
-  private init(pid: pid_t, socket: FramedSocket) {
+  private init(pid: pid_t, socket: FramedSocket, reaping: HelperReaping) {
     self.pid = pid
     self.socket = socket
+    self.reaping = reaping
   }
 
-  public static func spawn(executable: URL) throws -> HelperProcess {
+  public static func spawn(
+    executable: URL, reaping: HelperReaping = .system
+  ) throws -> HelperProcess {
     let (parent, child) = try FramedSocket.pair()
 
     // The child end moves above the fixed descriptor first, so the dup2 below never names the
@@ -105,20 +150,37 @@ public final class HelperProcess: @unchecked Sendable {
 
     guard status == 0 else { throw WireError.io(status) }
 
-    return HelperProcess(pid: pid, socket: parent)
+    return HelperProcess(pid: pid, socket: parent, reaping: reaping)
   }
 
   /// Starts the reader thread. `bodyLimit` gives the most bytes a frame of a type may declare right
   /// now. `decode` turns a frame into a message and throws for one the app refuses. `deliver` is
-  /// called from the reader thread, in order, and last with `exited`.
+  /// called in order: each message from the reader thread, then `closed`, then `exitDelayed` if the
+  /// exit is slow, and last `exited`, which never comes for a helper that never exits.
   public func startReading<Message: Sendable>(
     threadName: String,
     bodyLimit: @escaping @Sendable (UInt8) -> Int,
     decode: @escaping @Sendable (UInt8, Data) throws -> Message,
     deliver: @escaping @Sendable (HelperRead<Message>) -> Void
   ) {
+    startReading(
+      threadName: threadName,
+      read: { [socket] in
+        let frame = try socket.readFrame(limit: bodyLimit)
+
+        return try decode(frame.type, frame.body)
+      }, deliver: deliver)
+  }
+
+  /// The same, for a connection that reads its own messages. `read` throws `WireError.closed` at
+  /// the end of the stream, and anything else for what it refuses.
+  public func startReading<Message: Sendable>(
+    threadName: String,
+    read: @escaping @Sendable () throws -> Message,
+    deliver: @escaping @Sendable (HelperRead<Message>) -> Void
+  ) {
     let thread = Thread { [self] in
-      readLoop(bodyLimit: bodyLimit, decode: decode, deliver: deliver)
+      readLoop(read: read, deliver: deliver)
     }
 
     thread.name = threadName
@@ -127,15 +189,12 @@ public final class HelperProcess: @unchecked Sendable {
   }
 
   private func readLoop<Message: Sendable>(
-    bodyLimit: @Sendable (UInt8) -> Int,
-    decode: @Sendable (UInt8, Data) throws -> Message,
-    deliver: @Sendable (HelperRead<Message>) -> Void
+    read: @Sendable () throws -> Message,
+    deliver: @escaping @Sendable (HelperRead<Message>) -> Void
   ) {
     while true {
       do {
-        let frame = try socket.readFrame(limit: bodyLimit)
-
-        deliver(.message(try decode(frame.type, frame.body)))
+        deliver(.message(try read()))
       } catch WireError.closed {
         break
       } catch {
@@ -145,33 +204,27 @@ public final class HelperProcess: @unchecked Sendable {
     }
 
     kill()
+    deliver(.closed)
 
-    // Waiting without reaping keeps the pid from being reused. The flag is set under the lock
-    // before the real reap, and `kill` signals only under the same lock, so a signal can never
-    // reach a pid that the system has handed to another process.
-    //
-    // Darwin's `waitid` also reports a stopped child to a wait for exits alone. That cannot read
-    // as an exit here, because `kill` above has already sent SIGKILL. Moving the wait before the
-    // kill would make a stopped helper read as reaped, and every later kill would be refused.
-    var info = siginfo_t()
-    var waited: Int32
+    ExitWatch(
+      delay: reaping.exitDelay,
+      reap: { [self] in reapIfExited() },
+      delayed: { deliver(.exitDelayed) },
+      exited: { deliver(.exited($0)) }
+    ).start(pid: pid)
+  }
 
-    repeat {
-      waited = waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT)
-    } while waited < 0 && errno == EINTR
-
+  /// The flag is set under the lock that `kill` signals under, in the same hold as the reap, so a
+  /// signal can never reach a pid that the system has handed to another process.
+  private func reapIfExited() -> Int32? {
     lock.lock()
-    reaped = true
-    lock.unlock()
+    defer { lock.unlock() }
 
-    var status: Int32 = 0
-    var result: pid_t
+    let status = reaping.reap(pid)
 
-    repeat {
-      result = waitpid(pid, &status, 0)
-    } while result < 0 && errno == EINTR
+    if status != nil { reaped = true }
 
-    deliver(.exited(status))
+    return status
   }
 
   /// Ends the process and wakes the reader. Safe to call more than once and after exit. Returns
@@ -225,6 +278,91 @@ public final class HelperProcess: @unchecked Sendable {
     }
 
     return result == 0 ? info : nil
+  }
+}
+
+/// Waits for one helper to exit, with no thread held. Everything it does runs on its queue.
+private final class ExitWatch: @unchecked Sendable {
+  private let queue = DispatchQueue(label: "uniterm.helper.exit")
+  private let delay: Duration
+  private let reap: @Sendable () -> Int32?
+  private let delayed: @Sendable () -> Void
+  private let exited: @Sendable (Int32) -> Void
+  private var source: (any DispatchSourceProcess)?
+  private var delayTimer: (any DispatchSourceTimer)?
+  private var retry: (any DispatchSourceTimer)?
+
+  init(
+    delay: Duration, reap: @escaping @Sendable () -> Int32?,
+    delayed: @escaping @Sendable () -> Void, exited: @escaping @Sendable (Int32) -> Void
+  ) {
+    self.delay = delay
+    self.reap = reap
+    self.delayed = delayed
+    self.exited = exited
+  }
+
+  /// The sources hold this object until the exit, so nothing else needs to.
+  func start(pid: pid_t) {
+    queue.async { [self] in
+      let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
+
+      source.setEventHandler { self.look(again: .milliseconds(1)) }
+      self.source = source
+      source.activate()
+
+      // It may have exited before the source was armed.
+      if finishIfExited() { return }
+
+      let timer = DispatchSource.makeTimerSource(queue: queue)
+
+      timer.schedule(deadline: .now() + delay.seconds)
+      timer.setEventHandler {
+        self.delayTimer?.cancel()
+        self.delayTimer = nil
+
+        if !self.finishIfExited() { self.delayed() }
+      }
+      delayTimer = timer
+      timer.activate()
+    }
+  }
+
+  /// The exit notice can come a moment before the process can be reaped, so this looks again,
+  /// at longer and longer intervals.
+  private func look(again interval: Duration) {
+    retry?.cancel()
+    retry = nil
+
+    guard source != nil, !finishIfExited() else { return }
+
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+
+    timer.schedule(deadline: .now() + interval.seconds)
+    timer.setEventHandler { self.look(again: min(interval * 2, .seconds(1))) }
+    retry = timer
+    timer.activate()
+  }
+
+  private func finishIfExited() -> Bool {
+    guard source != nil else { return true }
+    guard let status = reap() else { return false }
+
+    source?.cancel()
+    delayTimer?.cancel()
+    retry?.cancel()
+    source = nil
+    delayTimer = nil
+    retry = nil
+    exited(status)
+
+    return true
+  }
+}
+
+extension Duration {
+  fileprivate var seconds: Double {
+    Double(components.seconds) + Double(components.attoseconds) / 1e18
   }
 }
 

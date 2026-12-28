@@ -4,6 +4,7 @@ import AppletTestSupport
 import DirectoryTestSupport
 import FileWatching
 import FileWatchingTestSupport
+import LookupTestSupport
 import Synchronization
 import XCTest
 
@@ -40,7 +41,11 @@ final class FakeFolders: Sendable {
 
   var lister: FolderLister { lister(settingApplies: false) }
 
-  func lister(settingApplies: Bool, watching: FolderWatching? = nil) -> FolderLister {
+  func lister(
+    settingApplies: Bool, watching: FolderWatching? = nil, info: FakeInfo? = nil,
+    reach: FakeReach? = nil, shares: [String] = [],
+    dragWaiting: @escaping DragWaiting = DragCheck.systemWaiting
+  ) -> FolderLister {
     FolderLister(
       read: { [self] path, _, report in
         let (failure, entries) = state.withLock { state in
@@ -57,7 +62,8 @@ final class FakeFolders: Sendable {
 
         return 0
       },
-      settingApplies: { _ in settingApplies }, watching: watching)
+      info: info, settingApplies: { _ in settingApplies }, watching: watching, reach: reach,
+      shares: shares, dragWaiting: dragWaiting)
   }
 }
 
@@ -74,11 +80,14 @@ struct ExplorerPane {
   var tab: ExplorerTab { applet.tab }
 
   init(
-    _ folder: String, lister: FolderLister, directories: DirectoryResolver = .testing(),
-    scheduler: any WatchScheduler = ManualScheduler(), width: CGFloat = 500, height: CGFloat = 300
+    _ folder: String, lister: FolderLister, home: ResolvedDirectory = testHome,
+    scheduler: any WatchScheduler = ManualScheduler(), width: CGFloat = 500, height: CGFloat = 300,
+    held: Bool = false
   ) {
+    // A held folder is one the pane still has to check.
     applet = FileExplorerApplet(
-      start: .resolved(.testing(folder)), directories: directories, lister: lister, times: .system,
+      start: held ? .held(folder) : .resolved(.testing(folder)), home: home, lister: lister,
+      times: .system,
       subscribe: TimeChangeObserver.system, scheduler: scheduler)
     applet.host = host
 

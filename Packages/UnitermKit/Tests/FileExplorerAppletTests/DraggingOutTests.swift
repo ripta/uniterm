@@ -3,6 +3,8 @@ import AppletKit
 import DirectoryTestSupport
 import FileWatching
 import FileWatchingTestSupport
+import LookupTestSupport
+import LookupWire
 import Synchronization
 import XCTest
 
@@ -32,8 +34,13 @@ final class DraggingOutTests: XCTestCase {
     return pane
   }
 
-  private func watched(_ folders: FakeFolders) -> FolderLister {
-    folders.lister(settingApplies: false, watching: streams.watching)
+  private func watched(
+    _ folders: FakeFolders, info: FakeInfo? = nil, reach: FakeReach? = nil,
+    shares: [String] = [], dragWaiting: @escaping DragWaiting = DragCheck.systemWaiting
+  ) -> FolderLister {
+    folders.lister(
+      settingApplies: false, watching: streams.watching, info: info, reach: reach, shares: shares,
+      dragWaiting: dragWaiting)
   }
 
   private func writer(_ pane: ExplorerPane, row: Int) -> (any NSPasteboardWriting)? {
@@ -98,7 +105,7 @@ final class DraggingOutTests: XCTestCase {
         atPath: folder + "/" + link, withDestinationPath: folder + "/" + target)
     }
 
-    let pane = pane(folder, lister: FolderLister())
+    let pane = pane(folder, lister: liveLister())
     await pane.open()
     let names = files + ["sub", "Thing.app", "to-file", "to-folder", "dangling"]
     XCTAssertEqual(pane.names.count, names.count)
@@ -121,7 +128,7 @@ final class DraggingOutTests: XCTestCase {
     try manager.createSymbolicLink(
       atPath: folder + "/link", withDestinationPath: folder + "/target")
 
-    let pane = pane(folder + "/link", lister: FolderLister())
+    let pane = pane(folder + "/link", lister: liveLister())
     await pane.open()
 
     XCTAssertEqual(pane.applet.currentDirectory, folder + "/link")
@@ -144,8 +151,7 @@ final class DraggingOutTests: XCTestCase {
 
   /// Catches a row with a repaired name that travels, whose URL names no file or another one.
   func testARowWhoseNameIsNotItsBytesStaysBehind() async throws {
-    var repaired = FolderEntry.file("a\u{FFFD}")
-    repaired.hasExactName = false
+    let repaired = FolderEntry.file("a\u{FFFD}").repaired()
     let pane = pane(lister: watched(FakeFolders(["/s": [repaired, .file("b")]])))
     await pane.open()
 
@@ -157,7 +163,7 @@ final class DraggingOutTests: XCTestCase {
   func testANameThatIsNotUTF8IsNotExact() {
     func read(_ bytes: [UInt8]) -> (text: String, isExact: Bool) {
       (bytes + [0]).map { CChar(bitPattern: $0) }.withUnsafeBufferPointer {
-        FolderReader.name($0.baseAddress!)
+        FolderEntry.text(of: $0.dropLast().map { UInt8(bitPattern: $0) })
       }
     }
 
@@ -208,10 +214,7 @@ final class DraggingOutTests: XCTestCase {
   // MARK: What a drag or an open leaves behind
 
   private func repaired(_ entry: FolderEntry) -> FolderEntry {
-    var entry = entry
-    entry.hasExactName = false
-
-    return entry
+    entry.repaired()
   }
 
   /// Starts a drag of the picked rows as AppKit does, asking for each. True when any row travels.
@@ -312,42 +315,35 @@ final class DraggingOutTests: XCTestCase {
 
   /// Catches a drag started on a folder that has stopped answering, where AppKit's look at each
   /// file would hold the app for as long as the mount does, and a check run on the main thread.
+  /// Also a second drag that waits on the lookup the first one withdrew, and so never looks again.
   func testNoDragStartsUntilItsFilesAnswer() async throws {
-    let pane = pane(lister: watched(FakeFolders(["/s": [.file("a")]])))
+    let stuck = StuckReach()
+    defer { stuck.release() }
+
+    let onMain = Mutex(false)
+    let pane = pane(
+      lister: watched(
+        FakeFolders(["/s": [.file("a")]]),
+        reach: { folder, names in
+          if Thread.isMainThread { onMain.withLock { $0 = true } }
+
+          return stuck.reach(folder, names)
+        }, dragWaiting: stuck.waiting))
     await pane.open()
-
-    let answers = DispatchSemaphore(value: 0)
-    defer { answers.signal() }
-    let asked = Mutex<[String]>([])
-    let askedOnMain = Mutex(false)
-    let looking = expectation(description: "looking")
-    looking.assertForOverFulfill = false
-    pane.tab.patience = 0.05
-    pane.tab.reachProbe = { path in
-      asked.withLock { $0.append(path) }
-      looking.fulfill()
-      if Thread.isMainThread { askedOnMain.withLock { $0 = true } }
-      answers.wait()
-      answers.signal()
-
-      return true
-    }
-
     pane.pick("a")
 
-    XCTAssertFalse(drag(pane))
-    XCTAssertEqual(status(pane), "Nothing was dragged, since s has not answered in time")
-    XCTAssertFalse(askedOnMain.withLock { $0 })
+    for _ in 0..<2 {
+      pane.view.listing.pressBegan(row: 0, clicks: 1)
+      XCTAssertFalse(drag(pane))
+      XCTAssertEqual(status(pane), "Nothing was dragged, since s has not answered in time")
+      pane.view.listing.pressEnded()
+    }
 
-    await fulfillment(of: [looking])
-    pane.view.listing.pressBegan(row: 0, clicks: 1)
-    XCTAssertFalse(drag(pane))
-    try await Task.sleep(for: .milliseconds(200))
-    XCTAssertEqual(asked.withLock { $0 }, ["/s"], "a check still out was started again")
+    XCTAssertEqual(stuck.folders, ["/s", "/s"], "the second drag did not look again")
+    XCTAssertFalse(onMain.withLock { $0 })
 
+    stuck.release()
     pane.view.listing.pressBegan(row: 0, clicks: 1)
-    answers.signal()
-    pane.tab.patience = 60
     XCTAssertTrue(drag(pane))
     XCTAssertEqual(status(pane), "1 item in s", "the refusal outlived the drag that started")
   }
@@ -381,115 +377,190 @@ final class DraggingOutTests: XCTestCase {
     XCTAssertEqual(said, [open, open, dragged, dragged])
   }
 
-  /// Catches checks that pile up against a mount that does not answer, each holding a thread the
-  /// whole app shares, and a listing that waits behind them. Also catches a check still out that is
-  /// started again, and a refusal for want of a place that blames a folder never asked.
-  func testDragsOnAMountThatNeverAnswersStartOnlyAFewChecks() async throws {
-    let files = (0..<6).map { FolderEntry.file("f\($0)") }
-    let folders = FakeFolders(["/s": files, "/t": [.file("t")]])
-    let release = DispatchSemaphore(value: 0)
-    defer { release.signal() }
-    let started = Mutex(0)
-    let looking = expectation(description: "four checks look")
-    looking.expectedFulfillmentCount = DragCheckSlots.limit
-    looking.assertForOverFulfill = false
-    let hang: @Sendable (String) -> Bool = { _ in
-      started.withLock { $0 += 1 }
-      looking.fulfill()
-      release.wait()
-      release.signal()
+  /// Catches stuck checks of one drive that refuse a drag from another, checks that pile up on a
+  /// drive without a bound, and a refusal for want of a place that waits or blames a folder never
+  /// asked.
+  func testStuckDragsOnOneDriveLeaveAnotherDrivesDragAlone() async throws {
+    let stuck = StuckReach { $0.hasPrefix("/Volumes/dead") }
+    defer { stuck.release() }
 
-      return true
-    }
-    let slots = DragCheckSlots()
-    let late = "Nothing was dragged, since s has not answered in time"
-    let noPlace =
-      "Nothing was dragged, since earlier drags still wait for files that do not answer"
-    let panes = (0..<3).map { _ in pane(lister: watched(folders)) }
-    XCTAssertTrue(panes.allSatisfy { $0.tab.dragSlots === DragCheckSlots.app })
+    let dead = "/Volumes/dead/s"
+    let lister = watched(
+      FakeFolders([dead: [.file("a")], "/t": [.file("t")]]), reach: stuck.reach,
+      shares: ["/Volumes/dead"], dragWaiting: stuck.waiting)
+    let panes = [pane(dead, lister: lister), pane(dead, lister: lister)]
 
     for pane in panes {
       await pane.open()
-      pane.tab.dragSlots = slots
-      pane.tab.reachProbe = hang
-      pane.tab.patience = 0.01
+      pane.pick("a")
 
-      // The first row comes back after another, and after the last place is taken. The first four
-      // rows have checks out, in every pane, and the others find no place.
-      for row in [0, 1, 0, 2, 3, 4, 5, 0] {
-        pane.pick("f\(row)")
-        pane.view.listing.pressBegan(row: row, clicks: 1)
+      for _ in 0..<2 {
+        pane.view.listing.pressBegan(row: 0, clicks: 1)
         XCTAssertFalse(drag(pane))
+        XCTAssertEqual(status(pane), "Nothing was dragged, since s has not answered in time")
         pane.view.listing.pressEnded()
-        XCTAssertEqual(status(pane), row < 4 ? late : noPlace, "row \(row)")
       }
     }
 
-    // A refusal for want of a place started nothing, so no check but these four is on its way.
-    await fulfillment(of: [looking])
-    XCTAssertEqual(started.withLock { $0 }, 4)
-
-    // A check that hangs keeps its place after its pane closed, and nothing else waits for it.
+    // A check that hangs keeps its place after its pane closed.
     panes[0].applet.close()
-    panes[1].pick("f5")
-    panes[1].view.listing.pressBegan(row: 5, clicks: 1)
+
+    stuck.expectAnswers()
+    panes[1].view.listing.pressBegan(row: 0, clicks: 1)
     XCTAssertFalse(drag(panes[1]))
-    XCTAssertEqual(status(panes[1]), noPlace)
+    XCTAssertEqual(
+      status(panes[1]),
+      "Nothing was dragged, since earlier drags still wait for files that do not answer")
     panes[1].view.listing.pressEnded()
+    XCTAssertEqual(stuck.folders, Array(repeating: dead, count: 4))
 
-    panes[2].tab.go(to: "/t")
-    await panes[2].applet.settle()
-    XCTAssertEqual(panes[2].names, ["t"])
-    XCTAssertEqual(started.withLock { $0 }, 4)
+    panes[1].tab.go(to: "/t")
+    await panes[1].applet.settle()
+    panes[1].pick("t")
+    panes[1].view.listing.pressBegan(row: 0, clicks: 1)
+    XCTAssertTrue(drag(panes[1]), "another drive's stuck checks refused this drag")
+  }
 
-    // Once the checks return, drags start again.
-    release.signal()
-    panes[2].pick("t")
-    panes[2].tab.patience = 60
+  /// Catches a drag that starts although a link or a mount point in it leads to a drive that does
+  /// not answer, and a refusal that blames the folder, which is healthy, for it.
+  func testALinkToADeadDriveRefusesTheDragAndIsNamed() async throws {
+    let cases = [
+      (["to-dead"], "to-dead has not answered in time"),
+      (["mount"], "mount has not answered in time"),
+      (["to-dead", "mount"], "mount and 1 other item have not answered in time"),
+      (
+        ["to-dead", "mount", "too"],
+        "mount and 2 other items have not answered in time"
+      ),
+    ]
 
-    var dragged = false
+    for (dead, reason) in cases {
+      let parked = ParkedRead()
+      defer { parked.release() }
 
-    for _ in 0..<500 where !dragged {
-      panes[2].view.listing.pressBegan(row: 0, clicks: 1)
-      dragged = drag(panes[2])
-      panes[2].view.listing.pressEnded()
+      let rows: [FolderEntry] = [
+        .folder("mount"), .file("a"), .file("to-dead"), .file("too"),
+      ]
+      let lister = watched(
+        FakeFolders(["/s": rows]),
+        info: { path, _ in
+          if dead.contains((path as NSString).lastPathComponent) { parked.park() }
 
-      if !dragged { try await Task.sleep(for: .milliseconds(10)) }
+          return .success(FakeLookups.folder(path))
+        },
+        reach: { _, names in
+          .success(
+            names.indices.filter { dead.contains(String(decoding: names[$0], as: UTF8.self)) })
+        },
+        shares: ["/s/mount"],
+        dragWaiting: { _, _ in
+          // The deadline passes once every one of them is parked.
+          for _ in dead { XCTAssertEqual(parked.waitUntilParkedHere(), .success) }
+        })
+      let pane = pane(lister: lister)
+      await pane.open()
+      pane.table.selectAll(nil)
+
+      pane.view.listing.pressBegan(row: 0, clicks: 1)
+      XCTAssertFalse(drag(pane), reason)
+      XCTAssertEqual(status(pane), "Nothing was dragged, since \(reason)")
     }
+  }
 
-    XCTAssertTrue(dragged, "a check that returned gave no place back")
+  /// Catches a drag of links that answer refused, and links and mount points never looked past.
+  func testADragOfLinksThatAnswerStarts() async throws {
+    let asked = Mutex<[String]>([])
+    // Plain rows, so no lookup of the listing's own asks about them.
+    let rows: [FolderEntry] = [.file("a"), .file("to-a"), .file("gone")]
+    let lister = watched(
+      FakeFolders(["/s": rows]),
+      info: { path, follows in
+        asked.withLock { $0.append(path) }
+
+        if path == "/s/gone" { return .failure(.posix(ENOENT)) }
+
+        return .success(FakeLookups.found(path, .regularFile))
+      },
+      reach: { _, names in
+        .success(names.indices.filter { names[$0] != Data("a".utf8) })
+      })
+    let pane = pane(lister: lister)
+    await pane.open()
+    pane.table.selectAll(nil)
+
+    XCTAssertTrue(drag(pane))
+    XCTAssertEqual(asked.withLock { Set($0) }.intersection(["/s/to-a", "/s/gone"]).count, 2)
+  }
+
+  /// Catches a drag that no longer starts because its folder or a file of it is gone, which has
+  /// answered.
+  func testADragFromAFolderThatIsGoneStarts() async {
+    let pane = pane(
+      lister: watched(
+        FakeFolders(["/s": [.file("a")]]),
+        reach: { _, _ in .failure(LookupReachFailure(failure: .posix(ENOENT))) }))
+    await pane.open()
+    pane.pick("a")
+
+    XCTAssertTrue(drag(pane))
+  }
+
+  /// Catches a drag that waits twice, for the folder and then for its links, and one whose deadline
+  /// is not the patience from when it began. So no drag waits longer than the patience.
+  func testADragWaitsOnceUnderOneDeadline() async {
+    let waits = Mutex<[(deadline: DispatchTime, entered: DispatchTime)]>([])
+    let lister = watched(
+      FakeFolders(["/s": [.file("to-a")]]),
+      reach: { _, _ in .success([0]) },
+      dragWaiting: { done, deadline in
+        waits.withLock { $0.append((deadline, .now())) }
+        XCTAssertEqual(done.wait(timeout: .now() + 10), .success)
+      })
+    let pane = pane(lister: lister)
+    await pane.open()
+    pane.pick("to-a")
+    pane.tab.patience = 30
+    let before = DispatchTime.now()
+
+    XCTAssertTrue(drag(pane))
+
+    let waited = waits.withLock { $0 }
+    XCTAssertEqual(waited.count, 1)
+    XCTAssertGreaterThanOrEqual(waited[0].deadline, before + 30)
+    XCTAssertLessThanOrEqual(waited[0].deadline, waited[0].entered + 30)
   }
 
   /// Catches a tab that waits another time than its lister was made with, as when the hook by which
   /// a UI test raises the wait no longer reaches the drag.
   func testATabWaitsForItsDragAsLongAsItsListerSays() {
-    XCTAssertEqual(FolderLister().dragPatience, 0.5, "the app's own wait")
+    XCTAssertEqual(liveLister().dragPatience, 0.5, "the app's own wait")
 
     let lister = FolderLister(read: { _, _, _ in 0 }, dragPatience: 7)
-    let applet = FileExplorerApplet(showing: "/s", directories: .testing(), lister: lister)
+    let applet = FileExplorerApplet(showing: "/s", home: testHome, lister: lister)
     defer { applet.close() }
 
     XCTAssertEqual(applet.tab.patience, 7)
   }
 
   /// Catches a press that is no drag and still looks at the files, which on a mount that does not
-  /// answer holds a thread for a click. The click goes through the table's own tracking, so it also
+  /// answer holds a place for a click. The click goes through the table's own tracking, so it also
   /// catches AppKit asking for a row's URL before the pointer moved.
   func testAPressThatIsNoDragAsksNothing() async throws {
-    let pane = pane(lister: watched(FakeFolders(["/s": [.file("a"), .file("b")]])))
+    let asked = Mutex<[String]>([])
+    let pane = pane(
+      lister: watched(
+        FakeFolders(["/s": [.file("a"), .file("b")]]),
+        reach: { folder, _ in
+          asked.withLock { $0.append(folder) }
+
+          return .success([])
+        }))
     await pane.open()
     pane.view.layoutSubtreeIfNeeded()
-
-    let asked = Mutex<[String]>([])
-    pane.tab.reachProbe = { path in
-      asked.withLock { $0.append(path) }
-
-      return true
-    }
     pane.pick("a", "b")
 
     try pane.trackedClick(row: 1)
-    try await Task.sleep(for: .milliseconds(200))
+    await pane.applet.settle()
 
     XCTAssertEqual(asked.withLock { $0 }, [])
   }
@@ -682,8 +753,7 @@ extension DraggingOutTests {
   /// Catches a pick of a repaired row that also picks the entry which really has that name, and
   /// then opens it.
   func testARepairedRowDoesNotPickTheEntryThatReallyHasItsName() async throws {
-    var repaired = FolderEntry.file("a\u{FFFD}")
-    repaired.hasExactName = false
+    let repaired = FolderEntry.file("a\u{FFFD}").repaired()
     let pane = pane(lister: watched(FakeFolders(["/s": [repaired, .file("a\u{FFFD}")]])))
     await pane.open()
 
@@ -699,11 +769,8 @@ extension DraggingOutTests {
 
   /// Catches a pick of one repaired row that also picks another whose name repairs to the same text.
   func testTwoRowsRepairedToOneTextArePickedApart() async throws {
-    var first = FolderEntry.file("a\u{FFFD}")
-    first.hasExactName = false
-    first.repairedFrom = [UInt8(ascii: "a"), 0xFF]
-    var second = first
-    second.repairedFrom = [UInt8(ascii: "a"), 0xFE]
+    let first = FolderEntry.file("a\u{FFFD}").repaired(0xFF)
+    let second = FolderEntry.file("a\u{FFFD}").repaired(0xFE)
 
     let pane = pane(lister: watched(FakeFolders(["/s": [first, second]])))
     await pane.open()

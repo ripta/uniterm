@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-24
-**Updated:** 2026-12-24
+**Updated:** 2026-12-25
 
 ## Dependencies
 
@@ -12,9 +12,12 @@
 
 ## Impacts
 
-- UTERM-087 "ADR Deviations" — the entries on folder checks and listings, on the end of a watch, on eight stuck calls,
-  and on stuck drag checks get narrower. The entries on moves and renames, and on the drag's wait on the main thread,
-  stay. The ADR-07 entry says "No other applet is affected". That stops being true for one drive. See "ADR Deviations".
+- UTERM-087 "ADR Deviations" — M3 and M4 change the entries on folder checks and listings, on the end of a watch, and
+  on eight stuck calls. Each gets narrower in one way and wider in another, and carries a Pending override line that
+  says how. M5 changes the entry on stuck drag checks, the decision on picking several rows, and a check of its drag
+  milestone. Each carries a Pending override line. The entries on moves and renames, and on the drag's wait on the main
+  thread, stay. The ADR-07 entry says "No other applet is affected". That stops being true for one drive. See "ADR
+  Deviations". Amended 2026-12-25; see Decision Log.
 - UTERM-050 "Design Decisions (Settled)" — the directory check moves out of the app's process. What the user sees does
   not change.
 
@@ -58,17 +61,42 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
 
 ## ADR Deviations
 
-- ADR-05 P4: on SMB, a helper that uniterm has ended can stay after its pane closes, and after uniterm quits. The kernel
-  holds it until the server answers, and no call ends it sooner. The process does no more work once the call returns.
-  When uniterm crashes, nothing sends the kill, so a stuck helper on any drive may stay until its call returns. M2
-  tests whether it does. Nothing shows the user such a helper, by "uniterm says nothing about a helper that remains
-  after it quits", so it is neither bounded nor visible.
+- ADR-05 P4: on SMB, a helper that uniterm has ended can stay after its pane closes, and after uniterm quits. The
+  kernel holds it until the server answers, and no call ends it sooner. The process does no more work once the call
+  returns. When uniterm crashes, nothing sends the kill. Each helper then finds its socket closed, and exits. In
+  the VM that ended a helper stuck on NFS in about 2 seconds, while the server still did not answer. A helper stuck
+  on SMB stayed until the server answered, as after a kill. A helper of the local disk that does not exit is not
+  limited, and a fresh one can start beside it, which the user accepted on 2026-12-24. Nothing shows the user such
+  a helper, by "uniterm says nothing about a helper that remains after it quits", so it is neither bounded nor
+  visible.
 - ADR-05 P4: a viewer's read that is stuck in the kernel returns after its tab has closed, or never, with nothing that
   shows it. It keeps its place in its drive's limit until it returns.
-- ADR-07: on one drive, listings, folder checks, drag checks, and opens share one helper's calls, for every applet.
-  Today the explorer's stuck checks take no place from a terminal's. Stuck calls on a drive, as behind one permission
-  prompt on the local disk, can so hold back a new terminal on that drive. M2 keeps places for a terminal's folder
-  check, which narrows this and does not remove it.
+- ADR-07 P1, no carve-out: on one drive, listings, folder checks, drag checks, and opens share one helper's calls, for
+  every applet. Today the explorer's stuck checks take no place from a terminal's. Stuck calls on a drive, as behind one
+  permission prompt on the local disk, can so hold back a new terminal on that drive. M2 keeps places for a terminal's
+  folder check, which narrows this and does not remove it.
+- ADR-05 P4: a call that a closed pane leaves stuck in a helper stays there while another lookup waits on that drive,
+  since such a helper is not ended. A drag check that runs out of time leaves such a call too, while its pane is still
+  open. The user decided that a helper somebody waits on is never ended, by "A stuck helper ends when nobody is
+  waiting". The call keeps one of its drive's places, so the places bound how many there can be. Nothing bounds how long
+  it lasts, and nothing shows it. Once nobody waits on the drive, the helper is ended as stuck. Run best guess,
+  2026-12-25, which the user has not ruled on.
+- ADR-05 P4: the end of a folder's watch runs in its helper after the pane has closed, and nothing waits for it or
+  shows it. At most 8 ends run at once in one helper. Should 8 hang, later ends on that drive wait, and their streams
+  stay open with their changes dropped, until the helper ends. A hung end does not make a helper stuck, so it can stay
+  in a live helper until uniterm quits. No end was seen to hang. A watch's start is part of its listing's call, so the
+  entries on a stuck call cover it. Run best guess, 2026-12-25, which the user has not ruled on.
+- ADR-07 P1: a folder whose watch ends its drive's helper takes the other watches on that drive with it each time. They
+  are set up again. A watch that ends the helper more than about 8 seconds after each setup cannot be told from the
+  others. A faster one is not told apart either while any other lookup on that drive is out at each crash. After 8
+  crashes with no request from the user, and no 10 minutes of running without one, every watch on that drive is given
+  up, healthy ones too, and each pane says so and offers Try Again. Without a limit, uniterm would start and crash
+  helpers without end. The crashes count against healthy lookups that are out each time too. A crash is laid to a
+  lookup only when no other call is out and no watch but its own runs or is being set up. While a lookup sent again is
+  unanswered, no new watch is set up in its helper for up to 8 seconds, so those watches and listings wait. A drag check
+  sent again keeps no watch out. A healthy lookup that answers within that time is not failed for a watch that ends the
+  helper. One that takes longer can have watches beside it at each crash, and then fails at its eighth. Run best guess,
+  2026-12-25, which the user has not ruled on.
 
 ## Design Decisions (Settled)
 
@@ -91,13 +119,22 @@ keeps running. A pane left open keeps waiting, and shows its ways out as it does
 Amended 2026-12-25; see Decision Log.
 
 **Decided by:** user, 2026-12-25
+**Correctness fix:** the helper of a drive that is no longer mounted is ended at the next lookup, when it has no work,
+and its watches are then lost, although "A helper with no work keeps running". No path leads to that drive again, since
+a share that is mounted again is another drive. Each unmount would otherwise leave one more process running until
+uniterm quits. A VM check saw NFS and SMB shares get a new identity at every mount. Applied by work-queue, 2026-12-25.
 
 ### Each drive has its own helper, and a link is looked up by the drive it leads to
 
 Each mounted volume gets a helper of its own, with a stated number of calls at once. uniterm picks the helper from the
-system's mount table, which it reads without asking any server. A link is resolved one step at a time, and each step
-goes to the helper of the volume it leads to. A mount point inside a folder is found in the mount table first, since
-even a look at it asks the mounted server. A dead drive then ties up only its own helper, and never the local disk's.
+system's mount table, which it reads without asking any server. A mount point inside a folder is found in the mount
+table first, since even a look at it asks the mounted server. A dead drive then ties up only its own helper, and never
+the local disk's.
+
+A link's target goes whole, with what follows it, to the helper of the drive that the mount table says holds it. That
+helper follows no link. A link on the way sends uniterm back to one step at a time, and each step goes to the helper of
+the volume it leads to. A target that passes through a mount inside another mount, or under an automount, is always
+stepped.
 
 A path's walk can so pass from one helper to the next. "uniterm checks each step of a path that a read scope limits"
 fits that.
@@ -105,6 +142,8 @@ fits that.
 Rejected: following links inside a volume's helper, since a link on the local disk to a dead drive would tie up the
 local helper. One helper for each pane, since a pane's healthy lookups would wait behind its stuck one. One helper that
 is replaced when stuck, since each new try on a dead drive could leave one more stuck helper.
+
+Amended 2026-12-25; see Decision Log.
 
 **Decided by:** user, 2026-12-25
 
@@ -139,6 +178,10 @@ lookup again.
 After a crash, it sets up each folder watch again at once, and lists those folders again. The lookups are sent again one
 at a time, so one that crashes the helper again fails alone, with a message.
 
+Retries have a limit. A lookup that was out for 8 crashes fails, even when another lookup or a watch was beside it each
+time and it may have done no harm. Without a limit, uniterm would start and crash helpers without end. uniterm also
+waits between retries, and the wait grows exponentially with each further crash.
+
 After uniterm ends a helper on purpose, a pane that only showed a finished listing sets its watch up again when it is
 next focused or asks for something, and lists again then. Until then it does not notice changes in its folder. A watch
 set up at once on a dead drive would stick in the fresh helper, and its pane would then hold that helper for as long as
@@ -150,6 +193,14 @@ local pane. Keeping watches in uniterm, since the start of a watch can block the
 Amended 2026-12-25; see Decision Log.
 
 **Decided by:** user, 2026-12-25
+**Pending override:** four parts of this differ from the decision. After a watch's second crash without 10 seconds of
+running in between, set the folder watches up one at a time and not all at once, so the one that ends the helper can be
+found. Give a watch up, with a message, when its helper ends with it alone on it on such a second or later crash, or
+after 8 crashes that no lookup explains, which takes healthy watches with a slow crasher rather than it failing alone.
+Set the focused pane's watch up again by itself after uniterm ends a helper, at once or 60 seconds after it last did so,
+and not only when the pane is next focused. While a lookup sent again after a crash is unanswered, set up no new watch
+in its helper for up to 8 seconds, so a watch cannot end the helper and have the lookup fail in its place. Recommended
+by work-queue (UTERM-089 M4, run best guess).
 
 ### A listing shows its rows at once, and a link takes its kind when its drive answers
 
@@ -205,12 +256,14 @@ ADR-10 asks a helper with its own file access to say why, and what bounds it. Th
 user can. It takes requests only from uniterm, over its private socket. It offers only the lookups named here, and never
 writes, moves, or runs anything. `scripts/check-sandbox-off.sh` names the helper and the reason.
 
-It also runs under a sandbox profile that allows reading and denies writing, network access, and starting programs,
-when M1 shows that folder permissions and file-type lookups still work under it. When they do not, the helper ships
-with the first bound alone, and M1's As built block says what failed.
+It also runs under a sandbox profile that allows reading and denies writing, network access, and starting programs. The
+profile stays on until a test shows that folder permissions or file-type lookups fail under it. M10 tests folder
+permissions on a real Mac. When they fail there, the helper ships with the first bound alone.
 
 Rejected: the App Sandbox with each folder passed in open, since uniterm would then make the open call that can get
 stuck.
+
+Amended 2026-12-25; see Decision Log.
 
 **Decided by:** user, 2026-12-25
 
@@ -230,8 +283,8 @@ that crosses volumes would be handed from helper to helper.
 
 A viewer's watch on its file, its lookup of a saved bookmark, and the image viewer's listing of a folder move to the
 helper. Reading a file's contents stays in the viewers. Those reads move off Swift's shared threads to a queue of their
-own in uniterm, with a limit for each drive, so stuck reads on a dead drive stall no viewer on another drive. A viewer on
-the dead drive can still wait on its own file.
+own in uniterm, with a limit for each drive, so stuck reads on a dead drive stall no viewer on another drive. A viewer
+on the dead drive can still wait on its own file.
 
 Copies, moves, and renames change files, so they stay with UTERM-087.
 
@@ -257,13 +310,15 @@ None.
   one call, holds no lock of uniterm's, and exits when the server answers. Mitigation: "At most
   one ended helper remains for each drive" sets its limit.
 - **macOS shows a permission prompt under the helper's name, or refuses the helper** — likelihood: low, impact: high.
-  System logs show that uniterm is held responsible. No prompt was seen. Mitigation: M1 checks a real prompt before
-  other work builds on it.
+  System logs show that uniterm is held responsible, and the running system names uniterm as the responsible process of
+  the shipped helper. No prompt was seen, so folder permissions under the sandbox profile are unproven, and M2 to M9
+  build on a helper that runs under it. Mitigation: M10 has the user check a real prompt under the shipped profile, and
+  the helper ships without the profile if permissions fail under it.
 - **Real servers behave differently from the probes** — likelihood: medium, impact: high. The probes used loopback
   servers on macOS 26.6.2. A real NAS, AFP, NFSv4, and macOS 27 were not tried. The answer can change how much a helper
-  is worth. Mitigation: M1 tries a real NAS on macOS 27 before later work builds on it.
+  is worth. Mitigation: M10 has the user try a real NAS on macOS 27. Until then, later work builds on the probes.
 - **A helper stuck behind a permission prompt cannot be ended** — likelihood: unknown, impact: medium. It was not
-  probed. Mitigation: M1 probes it.
+  probed, since the test VM shows no folder prompt. Mitigation: M10 has the user probe it.
 - **A viewer on a dead drive still waits on its own file** — likelihood: medium on a dead drive, impact: low. Reading a
   file stays in the viewers. Mitigation: M9 gives reads a limit for each drive, so no other drive's viewers wait.
 - **uniterm still cannot quit while a call of its own is stuck on SMB** — likelihood: unknown, impact: high. Viewer
@@ -275,8 +330,8 @@ None.
   its button, where today it starts. Mitigation: the two sides compare the version of their messages, not the build, so
   a helper from a newer build that speaks the same messages still serves.
 - **Ended helpers pile up on the local disk** — likelihood: unknown, impact: medium. "The local disk is never held back"
-  sets no limit there. Mitigation: M1 probes whether a helper behind a permission prompt can be ended. A finding that
-  it cannot goes to the user before M2 builds on it.
+  sets no limit there. The user accepted this on 2026-12-24, also for a helper that cannot be ended behind a
+  permission prompt. M10 records whether it can be.
 - **Every lookup gets slower** — likelihood: medium, impact: medium. Each one crosses a socket, and a folder of 50,000
   entries sends all of them. Mitigation: M3 measures a large folder before and after.
 - **A path is changed while it crosses to the helper** — likelihood: low, impact: high. A repaired name can lead to
@@ -293,24 +348,65 @@ that is replaced while it runs can start a helper from the newer build, so both 
 
 ### M1: The helper and its messages
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The app bundle holds the helper. The build fails when it is missing, and the sandbox check names it with its reason.
 - Both sides compare the version of their messages when they connect, and a mismatch is refused with a message. A
   helper from another build with the same message version serves.
 - A name that is not valid text crosses in both directions with its bytes unchanged.
 - A malformed message from either side ends the connection and crashes neither.
-- A lookup in Desktop, Documents, or Downloads prompts under uniterm's name, or uses the access that uniterm already
-  has. A helper stuck behind that prompt is ended, or the finding is recorded.
+- macOS holds uniterm responsible for the helper's file access, as read from the running system.
 - Reading the mount table returns at once while a mounted server does not answer.
 - Under a sandbox profile that allows only reading, the helper lists Desktop, Documents, Downloads, and a network
   share, reads file types, starts a folder watch and a file watch, resolves and makes a bookmark, and passes an open
   file. The helper ships under it, or the finding is recorded and it ships without.
-- With a real NAS on macOS 27, unplugged, the time that a stuck call lasts and what SIGKILL does are recorded.
+
+Amended 2026-12-24; see Decision Log.
+
+**As built:**
+
+- The helper ships under the sandbox profile. **Folder permissions under it are unproven**, since the test VM raised no
+  permission check. M2 to M9 build on a helper whose access to Desktop, Documents, and Downloads under the profile has
+  not been shown on a Mac that asks. M10 tests it. See "The helper only looks things up, under a read-only sandbox if
+  one works".
+- The profile allows by default. It denies writing files and preferences, the network, starting programs, opening apps
+  and documents, Apple events, launchd jobs, signals to other processes, and looking up any system service except the
+  file events daemon, Launch Services' type database, and Core Services' daemon. Without the preference denial,
+  `defaults write` succeeded from inside the sandbox.
+- Core Services' daemon is allowed because without it the helper could not follow a bookmark to a network share, a disk
+  image, or any other volume than the data volume. What else it would do for the helper was not surveyed.
+- What stays reachable: reading every file and preference file the user can read, the three services, the traffic the
+  kernel does for a network share, signals to the helper itself, and each operation the profile does not name, such as
+  opening an IOKit driver, shared memory, and asking about other processes.
+- The denials of opening apps, Apple events, and launchd jobs are tested by asking the kernel what it would answer.
+  Nothing attempts them, since an attempt would open an app, ask for consent, or leave a job behind.
+- Every operation in the profile check worked under it in a macOS 26.6.2 VM, on loopback NFS and SMB shares too. A
+  helper that had not made a bookmark followed it there, on the shares and on a disk image.
+- No lookup follows a link. A link is reported as itself, with the bytes it holds, and a link on the way to a path fails
+  the lookup with `ELOOP`. So uniterm gives the helper paths with their links already followed, `/tmp`, `/var`, and
+  `/etc` included. Two things follow by their nature: resolving a bookmark, and a folder watch's stream, whose path is
+  checked first.
+- The system's bookmark calls decompose a name. A resolved bookmark's name is read back from the file as it is stored,
+  and a bookmark that does not lead back to its file is not given out. No volume that tells the two forms apart was
+  tried.
+- The test VM has System Integrity Protection off. The debug app started a probe in its child guard's place, and the
+  probe started the shipped helper, under the profile before it denied service lookups. The helper listed Desktop,
+  Documents, and Downloads with no prompt, and no folder request reached TCC. `launchctl procinfo` named uniterm as the
+  helper's responsible process.
+- With loopback NFS and SMB servers frozen, a read of the mount table returned in under 1 ms, while `stat` and `ls` on
+  those mounts did not return.
+- SIGKILL ended a helper stuck in a listing on the frozen NFS share within 2 seconds.
+- At most 8 watches end at once, so ends stuck on a dead mount leave threads for lookups.
+- APFS refuses a name that is not valid UTF-8, so those names are tested through the messages and a stand-in for the
+  filesystem, not through a real folder.
+- For a path that is not valid UTF-8, no file type is looked up, and a folder watch and the making of a bookmark fail
+  with `EILSEQ`.
+- No message withdraws a lookup yet.
+- Nothing in the app starts the helper yet.
 
 ### M2: Starting, ending, and leaving helpers
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A stuck lookup on one drive does not delay a lookup on another.
 - When the last waiting pane closes and a withdrawn lookup has not returned after the stated wait, uniterm ends the
@@ -329,11 +425,57 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - Listings, drag checks, and opens never take the last places of a terminal's folder check on the same drive.
 - Whether a helper stuck on NFS exits when uniterm crashes is tested, and the ADR-05 entry is corrected to the result.
 
+**As built:**
+
+- uniterm owns one pool of lookup helpers. No applet asks it anything yet.
+- A drive is a mount. The volumes of the startup disk count as one drive, and only that one is the local disk that is
+  never held back. An external disk or a disk image is a drive like a share.
+- uniterm follows links and `..` itself, one lookup for each step, so each step goes to the drive it leads to. No new
+  message reports a link. M5 has since sent a link's target whole where one helper can be asked about it.
+- A message withdraws a lookup, and every lookup gets exactly one final reply. A listing stops between two names when it
+  is withdrawn. The message version is 2.
+- The wait before a helper counts as stuck is 2 seconds. A drive's helper has 8 calls at once, 2 of them kept for a
+  terminal's folder check.
+- After a crash, only a crash with one lookup out is laid to that lookup. A lookup sent again has the helper to itself
+  for half a second, and the time doubles with each further crash it was out for, up to 8 seconds. So a lookup that
+  crashes its helper slowly can crash it more than twice before it does so alone. A lookup that sticks holds the next
+  one back for that long at most.
+- The lookup sent last before a crash goes first. A terminal's check goes right after it, and a new terminal's check
+  joins at once, so neither waits behind the rest. While a new helper waits to be started after repeated crashes, the
+  terminal's check waits with them.
+- Once a lookup fails for crashing its helper alone, the crashes before it no longer count against those that wait.
+- A lookup that was out for 8 crashes and was never alone fails. See "Panes recover by themselves when a helper goes
+  away".
+- A helper that stops before its first reply answers every lookup with "cannot start", and is not sent them again.
+- A lookup that waits counts as waiting even before it has a place. A new lookup behind stuck calls so keeps the helper
+  from being ended, as "A stuck helper ends when nobody is waiting" says.
+- A bookmark is resolved by the helper of the drive its hint leads to, with the hint's links followed. Where a name is
+  missing, the drive the walk had reached is asked. With no hint, or for a file that has since moved to a share, the
+  call can still go to a helper of another drive than the file's, and stick there.
+- A bookmark is "not there" only when the system says that there is no such file and its volume is mounted. In the VM
+  the system said the same for a deleted file, an unmounted share, a detached disk image, and a folder with no
+  permission, so the last still reads as not there. On a frozen share the system answered from its cache on SMB and on a
+  soft NFS mount, and did not answer on a hard NFS mount.
+- A helper whose exit is not reported in 2 seconds counts as one that did not exit. From then on a request with no pane
+  is refused.
+- A watch that loses its helper says whether the helper crashed or was ended. Setting it up again is M4.
+- uniterm reports a helper's closed socket apart from its exit, and waits for the exit with no thread held. The image,
+  document, and list converter helpers use the same code.
+- Checked in the macOS 26.6.2 VM with loopback NFS and SMB servers frozen, through a test host that drives the pool. A
+  lookup on the local disk answered at once. A withdrawn lookup's helper was killed 2 seconds later. It exited on NFS
+  about 2 seconds after that. On SMB it did not exit until the server answered, and meanwhile a pane waited, a request
+  with no pane was refused, and no second helper started. uniterm quit with such a helper left. It was gone 4 to 8
+  seconds after the server answered. After SIGKILL of the host, a helper stuck on NFS was gone in 2 seconds with the
+  server still frozen, and one stuck on SMB 2 to 4 seconds after the server answered. NFS and SMB shares got a new
+  identity at every mount.
+- A real server, NFSv4, AFP, and macOS 27 were not tried.
+
 ### M3: Explorer listings and folder checks
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- A folder's entries and its real path come from one open folder, in one reply.
+- A folder's entries and its real path come from one open folder. The real path is sent first, and the entries follow in
+  batches. Amended 2026-12-25; see Decision Log.
 - A listing still arrives in batches, can be cancelled, and lets the selected tab go first.
 - A folder of 50,000 entries lists without a visible delay added, by a recorded measurement.
 - No change is missed between the listing and its watch, while the watch still runs in uniterm.
@@ -343,9 +485,40 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - A listing that could not be done shows a message with a way to try again. When no helper can start, the pane says so
   and names a relaunch.
 
+**As built:**
+
+- The File Explorer's listings, folder checks, link kinds, and permission hint go through the lookup pool. The explorer
+  has no directory resolver of its own, and reads no folder in uniterm. The message version is 3.
+- A listing is held after its real path until the watch is set up. uniterm still starts each watch, on at most 8 threads
+  for each volume. A watch start that sticks keeps its thread until it returns. Its listing keeps one of its drive's
+  calls only while the listing is still wanted.
+- The selected tab's folder check goes ahead too, and selecting another tab moves a check or listing that waits.
+- A mount point shows no modified time. A link that has not answered shows as a link, and opening it is refused with a
+  message.
+- A folder that could not be checked keeps its tab, says why, and offers Try Again. The View menu has Reload Folder on
+  Cmd-R. A new pane still starts in the home folder when its folder is found to be gone.
+- A link that was changed since its drive answered shows as a link until the drive answers again. A change is told by
+  the link's own modified time and size.
+- Links that have answered take their places among the rows off the main thread. Leaving a folder with many lookups
+  waiting takes each out of its queue without moving the others.
+- A listing read again after a crash shows nothing new until it holds more rows than the pane already shows.
+- A read that fails with an input or output error, among others, now reads as "could not be checked", not as a folder
+  that cannot be read.
+- The explorer's rule in `check-resolved-directory.sh` is gone with its resolver. The explorer's module still depends on
+  `DirectoryResolution`, for the type of the home folder, so the compiler would let it build a resolver. Check 4 of that
+  script is what prevents it.
+- Listing cost, measured before and after, is in the Decision Log. No first row came more than 7 milliseconds later.
+  Every link's kind among 1,000 links is known after about 110 milliseconds, where the whole listing took 22.
+- Checked in the macOS 26.6.2 VM with loopback NFS and SMB servers frozen, through explorer panes in a test host and not
+  the app. A folder holding both mount points and a link to each share listed in 33 milliseconds. Both links stayed
+  links while the servers were frozen, and took their kind 1.8 seconds after they answered. With 8 panes stuck on one
+  share, a local folder of 200 entries listed in 24 milliseconds on SMB and 15 on NFS. The stuck panes kept their
+  folders, and listed once the server answered. No helper remained afterwards.
+- A real server, NFSv4, AFP, and macOS 27 were not tried.
+
 ### M4: Folder watches
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A watch starts before the first entry is read, so no change is missed.
 - After a crash, the helper's watched folders are watched and listed again at once. After uniterm ends a helper, a pane
@@ -357,16 +530,118 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - A folder whose watch or repeat listing crashes the helper again fails alone, with a message.
 - Closing a tab on a dead drive leaves no thread waiting in uniterm.
 
+**As built:**
+
+- A listing and its folder's watch are one request. The helper watches the folder it opened before it reads a name, and
+  says whether the watch runs. The message version is 4. A listing is no longer held, and uniterm starts no folder
+  watch.
+- A tab has one watch, which every listing of its folder names. A running watch holds no helper alive. A tab that is
+  closed or moves stops its watch without waiting.
+- The checks above stand as accepted. The build falls short of or differs from them in these ways.
+  - "Watched and listed again at once" holds for a watch's first crash, when it is also its drive's first in a row. A
+    later crash in a row is followed by a wait for the new helper, as M6 built it. A watch with a second crash, with
+    less than 10 seconds of running between the two, takes a turn of its own, with a longer wait each time. A folder is
+    also not listed again at once while a lookup sent again is unanswered. It waits for at most 8 seconds.
+  - "Watches again at once" holds for a focused pane only when it has not recovered by itself in the last 60 seconds.
+    Otherwise it waits until those 60 seconds are over, and recovers then if it is still focused.
+  - "Fails alone" does not hold for every watch. One that ends its helper more than about 8 seconds after each setup
+    cannot be told from the others. After 8 such crashes, every watch on the drive is given up, healthy ones too.
+- A watch is given up when its helper ends with it alone on it, with no other watch and no lookup out, and that is its
+  second or later crash without 10 seconds of running in between. It is also given up after 8 crashes that no lookup
+  explains. The count of 8 starts over when the user asks for the folder, or once the watch has run for 10 minutes
+  without a crash. The pane then says the folder could not be watched or checked, and offers Try Again.
+- A crash is laid to a lookup only when it was the one call out, and no watch but its own ran or was being set up. No
+  new watch is set up beside a lookup sent again until it answers, or for 8 seconds. New listings that watch wait too.
+  A lookup that ends its own helper beside healthy watches fails at its second crash, and the watches stay. It fails at
+  its third when a listing was sent again ahead of it and that listing's watch then ran beside it. One that takes 8
+  seconds or more to end the helper can have watches beside it each time, and fails at its eighth.
+- While watches take turns, what a user asked for goes ahead of the next turn, and so waits for one turn at most. The
+  turn waits for it, for half a second at most. A terminal's folder check does not wait.
+- After uniterm ends a helper, the focused pane lists again, at most once in 60 seconds by itself. Another pane does so
+  when it is next focused or asks. A recovering listing, and one that follows it for a change that came meanwhile, is
+  withdrawn when its pane loses the keyboard.
+- A watch of a drive that is no longer mounted is lost, and its helper ends. A folder below a volume's root gets no
+  event from an eject, so its pane keeps its rows until it is focused or any pane's lookup finds the drive gone. It then
+  says the folder cannot be found.
+- A UI test ends the app's own lookup helper and expects a new file to show with no click or key.
+- Listing cost in the VM, under one hold of its lock. Four runs of the final tree alternated with four of the tree
+  before the review fixes, and each run gives a median. With 50,000 files the listing ended after 180 to 184
+  milliseconds on the final tree and 178 to 187 before the fixes. With 45,000 files and 5,000 folders it ended after 189
+  to 192, against 189 to 208. First rows showed after about 3 to 4 milliseconds in both. M3 recorded 184 and 191. Three
+  earlier runs of the tree with the review fixes had read 191 to 195 and 211 to 226. The alternating runs did not repeat
+  them, so they are taken as noise in the VM.
+- Checked in the macOS 26.6.2 VM with loopback NFS and SMB servers frozen, through explorer panes in a test host and not
+  the app. A new pane on a frozen share showed the waiting view. The focused NFS pane listed again by itself about 2.7
+  seconds after it was closed, and said it was reading again. After the thaw it finished, and showed a file added
+  then, with no click. The focused SMB pane said the same. Its ended helper had not exited, so no new one started until
+  the server answered. It then recovered with no click. The other pane listed again only when focused.
+- In the same VM, leaving the pane on NFS let its helper go, and on SMB left only the ended helper that the kernel held.
+  With every tab closed, a sample of the test process showed no thread in a file call or a watch. An eject of a watched
+  disk image succeeded without force.
+- A real server, NFSv4, AFP, and macOS 27 were not tried in these frozen checks.
+- In the same VM, an ended helper stuck on a frozen SMB share was polled until it was gone. After a freeze of about 70
+  seconds it was gone 13 seconds after the thaw, both with no lookup after the thaw and with an `ls` on the share, which
+  returned at the same time. After a freeze of about 30 seconds it was gone 3 seconds after the thaw, in both cases.
+
 ### M5: Drag checks
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- A drag waits no longer than it does today.
+- A drag waits half a second at most, as it does today. A healthy drag of many links may take longer than it does today,
+  since a helper looks each link up before the drag starts.
 - Stuck drag checks on one drive do not refuse a drag from another.
+
+Amended 2026-12-25; see Decision Log.
+
+**As built:**
+
+- The folder and the dragged names go to the helper of the folder's drive in one new message, and the message version is
+  5. The helper looks at the folder and then at each name. It follows no link and touches no mount point. It answers
+  which rows are links or mount points, and uniterm looks each of those up on the drive it leads to. A name it cannot
+  look at is told apart in its reply, and the popover names that row.
+- A link's target goes whole, with what follows it, to the helper of the drive that holds it, so a deep target costs no
+  more lookups than a shallow one. A link on the way sends uniterm back to one step at a time, up to that link. A target
+  inside a mount that is inside another mount, or under an automount, is stepped all the way. Listings and folder checks
+  follow links the same way.
+- A path under an automount whose share is not mounted yet is stepped too, also when it has no link. The automount's
+  drive is asked about one name in the share, which mounts it, and the share's own helper is asked from then on.
+- One deadline is fixed before the first lookup starts, and the main thread waits once. A drive already known not to
+  answer refuses the drag at once.
+- Drag checks share each drive's 4 places for background calls and go ahead of them. With 4 stuck checks on a drive, a
+  further drag there is refused at once. A drag from another drive starts.
+- A drag does not wait while lookups are sent again after a crash, or while watches take turns. A crash with a drag
+  check beside another call is laid to neither. While a new helper waits to be started after repeated crashes, a drag on
+  that drive is refused, as M6 built it.
+- A refusal names the folder, or the first row that did not answer and how many more. A drag whose files cannot be
+  checked is refused, and the popover says why.
+- The half-second limit is unchanged, but a healthy drag of many links takes longer than it did, since a helper looks
+  each link up. 500 links to a sibling took under 1 millisecond before and take about 55 now. 500 links to targets 12
+  names deep, in one folder or each in its own, take about 60, and about 73 with every core busy. Where the target's
+  path goes through a link 8 names deep, they take about 270, and with every core busy 1 or 2 drags in 50 passed half a
+  second. Such a drag is refused where it started before. That cost grows with how deep the link on the way is. A target
+  under `/tmp` has its link at the first name, and was not measured. Only links to a sibling were measured before M5.
+- The wait is on a dispatch group. A dispatch semaphore's timed wait ran up to 84 milliseconds past the deadline in the
+  VM.
+- Measured in the VM, 50 drags each, median and worst, before and after. 1 file: 0.0 and 0.0 milliseconds, then 0.1 and
+  0.3. 500 files: 0.4 and 0.6, then 1.0 and 1.1. 500 links to a sibling: 0.5 and 0.9, then 55 and 66. With every core
+  busy, the worst runs of those three were 17, 0.6, and 0.8, then 32, 1.5, and 62, and none passed half a second. A
+  first drag with no helper running took 11 milliseconds.
+- Checked in the macOS 26.6.2 VM with loopback NFS and SMB servers frozen, through explorer panes in a test host and not
+  the app. A drag on the frozen share was refused after 503 to 512 milliseconds, against 504 to 512 before. On NFS, a
+  fifth drag was refused at once and a drag from the local disk then started. Before, that local drag was refused. On
+  NFS, the ended helper stayed until the thaw, and drags on the share were refused at once until it exited. A repeat
+  drag after the thaw started on both.
+- On SMB, drags in the first seconds of a freeze started, from the client's cache, as they did before. AppKit then reads
+  the same files on the main thread.
+- A real server, NFSv4, AFP, and macOS 27 were not tried.
+- A UI test stops the app's own lookup helper, sees the drag refused, and sees the next drag start once the helper has
+  been replaced.
+- A test of a linked folder pressed Return before the link's kind had arrived, and failed once in a package run. It now
+  waits for the kind.
 
 ### M6: Opening files
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 
 - Looking up files on a dead drive does not delay a file from another drive, and holds none of Swift's shared threads.
   The viewers' own reads are not covered here.
@@ -379,6 +654,38 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - A saved tab file is prepared from the file that was checked, not from its path, and its lookup runs in the helper.
 - An open that could not be checked shows a message with a way to try again, and names a relaunch when no helper can
   start.
+- After a drive's helper crashes again and again, the wait before each new helper grows exponentially, up to a stated
+  longest wait. Other drives do not wait.
+- Following a link takes no more helper calls when its target lies deeper, also when the target's path goes through
+  another link.
+
+Amended 2026-12-25; see Decision Log.
+
+**As built:**
+
+- So far only the wait before a new helper is built. Its check is the one on repeated crashes. No other check is met.
+- Each drive counts the crashes of its helpers. The first has no wait. The second waits 0.5 seconds, and each further one
+  doubles that, up to 8 seconds. The count starts again once a helper has run for 10 seconds after its first reply
+  without a crash. So a lookup that fails at its eighth crash has waited 23.5 seconds in all for new helpers, when the
+  drive's count was zero at the lookup's first crash and no helper ran for 10 seconds in between. With a count that was
+  already high, it can have waited up to 56 seconds. This follows the project's rules on retries in `CLAUDE.md`.
+- The wait runs from the crash. A new helper starts only once the wait is over and the old one has exited, and only when
+  something waits for the drive.
+- Only a crash of a helper that had answered its greeting counts. A helper that uniterm ends, as stuck or for a drive
+  that is gone, starts no wait and leaves the count as it was. A drive that is gone usually drops its count with it.
+- The local disk waits too. It is still never held back by an ended helper that has not exited, which is what "At most
+  one ended helper remains for each drive" says of it.
+- A pane's lookup, a terminal's check, and a request with no pane all wait, and none is refused for the wait. A lookup
+  that is withdrawn and asked again waits the same.
+- A drag does not wait. From the second crash in a row it is refused at once, with a message that the lookup helper is
+  restarting, and so is a drag that was already out or waiting for a place. After a first crash it is sent again.
+- Reload Folder and Try Again start the helper at once, and the count stays, so the next crash waits longer still. What
+  else waits for that drive goes to that helper too. A focus or a move to another folder does not end the wait.
+- A drive that is unmounted during a wait holds nothing back. Nothing watches for unmounts, so what waited for it is
+  routed again when another lookup is next placed, or at the latest when the wait ends.
+- A helper that runs for 10 seconds or more before each crash starts the count again every time, so it never waits. That
+  costs at most one helper process every 10 seconds for such a drive. The limit of 8 crashes still ends the lookup or
+  the watch that causes it, but nothing slows a crash that no lookup or watch causes.
 
 ### M7: Folder checks for terminals and other applets
 
@@ -416,6 +723,16 @@ that is replaced while it runs can start a helper from the newer build, so both 
   its call returns, so closing and opening tabs on a dead drive never passes the limit.
 - A saved tab file's read takes its turn here too.
 - Whether uniterm quits with a read stuck on a frozen SMB share is recorded.
+
+### M10: The user's check
+
+**Status:** NOT STARTED
+
+- With a real NAS on macOS 27, unplugged, the time that a stuck call lasts and what SIGKILL does are recorded.
+- On a Mac with System Integrity Protection on, and under the sandbox profile that the helper ships under, a lookup in
+  Desktop, Documents, or Downloads prompts under uniterm's name, or uses the access that uniterm already has. A helper
+  stuck behind that prompt is ended, or the finding is recorded. When folder permissions fail under the profile, the
+  helper ships without it.
 
 ## Decision Log
 
@@ -458,6 +775,164 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - 2026-12-25: The user accepted the proposal, with the places kept for a terminal's folder check in each drive's
   helper.
 - 2026-12-24: Scheduled as UTERM-089 M1-M9 in queue.md.
+- 2026-12-24: The user confirmed that the local disk is never held back, even if a helper stuck behind a permission
+  prompt cannot be ended, and accepted that stuck helpers may pile up there.
+- 2026-12-24 (run best guess): M1's last check, "With a real NAS on macOS 27, unplugged, the time that a stuck call
+  lasts and what SIGKILL does are recorded", moved unchanged to a new M10, since it needs a person with the hardware.
+  M10 has its own queue row after M1-M9, as the user's own check.
+- 2026-12-24 (run best guess): M1's check said "A lookup in Desktop, Documents, or Downloads prompts under uniterm's
+  name, or uses the access that uniterm already has. A helper stuck behind that prompt is ended, or the finding is
+  recorded." The test VM has System Integrity Protection off and raised no folder prompt. M1 now checks which process
+  macOS holds responsible, and the check with a real prompt moved to M10.
+- 2026-12-25 (run best guess, override pending): on "The helper only looks things up, under a read-only sandbox if one
+  works", the run recommends shipping under the profile with folder permissions under it unproven, until M10 proves
+  them. The decision's text is unchanged.
+- 2026-12-25 (run best guess): M10's permission check now runs under the profile the helper ships under, and says that
+  the helper ships without the profile when permissions fail under it. It said neither before.
+
+- 2026-12-25 (run best guess, correctness fix): on "A stuck helper ends when nobody is waiting", the helper of a drive
+  that is no longer mounted is ended once it is idle. The decision's text is unchanged.
+- 2026-12-25 (run best guess, override pending): on "Panes recover by themselves when a helper goes away", the run
+  recommends failing a lookup after 8 crashes it was never alone for, since one that crashes its helper very slowly
+  beside another lookup would otherwise go round without end. The decision's text is unchanged.
+- 2026-12-25: "ADR Deviations" said of a crash of uniterm that "nothing sends the kill, so a stuck helper on any drive
+  may stay until its call returns. M2 tests whether it does." M2's VM check showed that a helper stuck on NFS exits by
+  itself, and one stuck on SMB stays until the server answers.
+- 2026-12-25 (run best guess): M3's check said "A folder's entries and its real path come from one open folder, in one
+  reply." One open folder is now answered in several messages, since a listing also arrives in batches, and its watch
+  has to be set up between the real path and the first entry.
+- 2026-12-25 (run best guess): a mount point shows no modified time, since reading one asks the server mounted there.
+- 2026-12-25 (run best guess): opening a link whose kind is not known yet is refused with a message. It may lead to a
+  folder, which would open in a tab, or to a file, which would open in another pane.
+- 2026-12-25 (run best guess, addition): the File Explorer has a Reload Folder command on Cmd-R, the menu form of Try
+  Again that the interface guidelines ask for. The browser and the text viewer use Cmd-R for the same action, and no
+  command uses it for another.
+- 2026-12-25 (run best guess, addition): `docs/interface-guidelines.md` gained a rule that binds every applet. A view
+  whose folder or file could not be checked says why and offers Try Again, whose action is also a Reload command in the
+  View menu. The user has not ruled on it.
+- 2026-12-25 (run best guess): the explorer's directory resolver is removed now, and the terminal's stays until M7.
+- 2026-12-25 (run best guess): the permission hint names no System Settings switch when its lookups cannot be done, or
+  take more than a second.
+- 2026-12-25 (run best guess): a listing read again after a crash is shown once it holds more rows than the pane shows,
+  or is complete, so the rows on screen do not shrink and grow back.
+- 2026-12-25: M3's listing cost, medians of repeated listings in a debug build in the VM, in milliseconds, before and
+  after the change.
+
+  | Folder | First rows | Listing end | Link kinds known | Longest main thread gap |
+  |---|---|---|---|---|
+  | 50,000 files | 2.0, 2.8 | 241.8, 184.1 | 241.8, 185.0 | 3.3, 2.9 |
+  | 45,000 files and 5,000 folders | 2.7, 3.4 | 309.5, 191.1 | 309.5, 192.0 | 4.1, 3.4 |
+  | 1,000 links | 11.0, 17.5 | 22.0, 33.4 | 22.0, 108.3 | 7.1, 5.7 |
+  | 20 entries | 0.2, 0.4 | 0.2, 0.4 | 0.2, 0.4 | 0.2, 0.4 |
+- 2026-12-25: A review of M3 found two costs of links that the table does not show. Medians in the VM, before and after
+  the fix. In a pane listing 40,000 files and 10,000 links, the first rows came after 19.4 and 18.8 milliseconds, and
+  every kind was placed after 1,086 and 1,064. The longest main thread gap was 14.0 and 12.3 milliseconds, at most 24.0
+  and 14.7, and 5.5 and 5.3 on a refresh. Placing the links among 50,000 rows took 1 to 3 milliseconds by a probe, and
+  is now done off the main thread. Leaving a folder with 10,000 lookups waiting held the main thread for 266.8 and 4.3
+  milliseconds.
+- 2026-12-25 (run best guess): "ADR Deviations" gained an entry for ADR-05 P4, on a call that a closed pane leaves stuck
+  in a helper that another lookup still waits on.
+- 2026-12-25: ADR candidate (cuts across the system): a lookup that could not be completed is neither a yes nor a no,
+  and uniterm concludes nothing from it. M6, M7, and M8 follow it. Undecided. Found in UTERM-089 M3.
+- 2026-12-25 (run best guess): a focused pane waits out 60 seconds since it last recovered by itself, so a drive that
+  sticks each time cannot end and start helpers in a tight loop. The recovery is delayed, never dropped. It runs only if
+  the pane is still focused then. M4's check says such a pane "watches again at once". The check's text stands, and the
+  As built block says where the build differs.
+- 2026-12-25 (run best guess): "leaving the pane that holds it" means the pane losing the keyboard, or its window
+  ceasing to be key. Only a listing that recovers a lost watch is withdrawn then. A listing the user asked for stays.
+- 2026-12-25 (run best guess, override pending): on "Panes recover by themselves when a helper goes away", a first crash
+  sets every watch up again at once. A watch with a second crash, with less than 10 seconds of running between the two,
+  is set up in a turn of its own, as lookups are sent again. A watch is given up when its helper ends with it alone on
+  it, and that is its second or later crash without 10 seconds of running in between. It is also given up after 8
+  crashes that no lookup explains. The focused pane also sets its watch up again by itself after uniterm ends a helper.
+  The decision's text is unchanged.
+- 2026-12-25 (run best guess): the count of 8 is forgotten when the user asks for the folder, or once the watch has run
+  for 10 minutes without a crash. 10 seconds of running forgets only the crashes counted toward a turn. Without the 10
+  minutes, unrelated crashes days apart would give a healthy watch up. A watch that crashes less often than that costs
+  at most one helper each 10 minutes.
+- 2026-12-25 (run best guess): while watches take turns, what a user asked for goes ahead of the next turn, and the turn
+  waits for it for half a second at most. It so stays alone when it ends its helper. A watch that is being set up again
+  by itself does not go ahead, since one more watch in the helper would keep the bad one from being found.
+- 2026-12-25 (run best guess): M4's last two checks on crashes say nothing of a watch that crashes slowly. "Fails alone"
+  holds only when the watch ends its helper within about 8 seconds of its setup. A crash during a turn is not laid to
+  that turn's watch, since a slower crasher would then take a healthy watch's name. The checks' text stands.
+- 2026-12-25 (run best guess): a crash beside a watch is laid to no lookup, since the watch can have ended the helper.
+  So that a lookup that does end it is still found, no new watch is set up beside a lookup sent again for up to 8
+  seconds, the longest wait between two sends. Without it, watches set up again at once would be beside every retry. A
+  healthy lookup had failed at its second crash, when it was slower than half a second and a bad watch ran beside it.
+- 2026-12-25 (run best guess): a running watch does not keep its drive's helper from being ended as stuck, and it does
+  not count as a pane waiting on the drive.
+- 2026-12-25 (run best guess): a watch and its listing are one request. The helper watches the folder it opened before
+  it reads a name, and replies whether it watches. The message version is 4.
+- 2026-12-25 (run best guess): a drive is told apart by its mount, not its path, so a share mounted again at the same
+  path gets a fresh helper and watch.
+- 2026-12-25 (run best guess, correctness fix): on "A stuck helper ends when nobody is waiting", a watch of a drive that
+  is no longer mounted is lost, and the drive's helper is ended, once a lookup next finds the drive gone. M3 ended such
+  a helper only when it held no watch. The decision's text is unchanged.
+- 2026-12-25 (run best guess): "Impacts" said the UTERM-087 entries "get narrower". After M4 each is narrower in one way
+  and wider in another. "ADR Deviations" gained entries for ADR-05 P4, on the end of a watch in a helper, and ADR-07 P1,
+  on a watch that ends its helper.
+- 2026-12-25: Pending override answered by the user, on "The helper only looks things up, under a read-only sandbox if
+  one works". The profile stays on until tests show that it breaks a lookup, and M10 tests folder permissions. The text
+  said that the helper runs under the profile "when M1 shows that folder permissions and file-type lookups still work
+  under it", and ships without it otherwise. The test VM never asked for a permission, so M1 could not show it.
+- 2026-12-25: Pending override answered by the user, on "Panes recover by themselves when a helper goes away". Retries
+  have an upper limit, so a lookup fails after 8 crashes even when it may have done no harm. The text set no limit. The
+  override on folder watches still waits for an answer.
+- 2026-12-25 (addition): the user recommended an exponential wait between retries, and the decision now says so. After
+  M4 a new helper starts at once after a crash. Only the time that a lookup sent again has the helper to itself doubles.
+- 2026-12-25 (run best guess): M6 gained the check on the wait, since M2 and M4 are finished. It lands before the rest
+  of M6, in a commit of its own.
+- 2026-12-25 (run best guess): the wait's numbers, for each drive. The first crash has no wait. The second waits 0.5
+  seconds, and each further crash in a row doubles that, up to 8 seconds. The count starts again once a helper has run for
+  10 seconds without a crash. There is no random part, since uniterm is the only client.
+- 2026-12-25 (run best guess): a drag check is one message with the folder and its names, and only links and mount
+  points are looked up on their own. A lookup for each of 500 files would take every place of a drive.
+- 2026-12-25 (run best guess): drag checks share the 4 places of a drive's background calls, and a stuck check counts
+  until its helper has answered or gone. A fifth stuck drag is refused at once, so it never waits in a queue past its
+  half second.
+- 2026-12-25 (run best guess): a drag check is sent while lookups are sent again after a crash, and ahead of a watch's
+  turn. A drag has half a second, and a turn can take longer. A crash with a drag check beside another call is laid to
+  neither, so finding a watch that ends its helper can take one crash more.
+- 2026-12-25 (run best guess): an input or output error, a stale file handle, and any other failure that says nothing
+  about the file now refuse a drag that started before. The popover says what happened. A file that is gone or refused
+  still counts as answered.
+- 2026-12-25 (run best guess): a drag that runs out of time withdraws its lookups, and a repeat drag looks again. It
+  does not join the check still out, as it did before.
+- 2026-12-25 (run best guess): the check "A drag waits no longer than it does today" is not fully met, and its words
+  stay. The half-second limit is unchanged. A healthy drag of many links takes longer than it did: measured with links
+  to a sibling, to absolute targets 12 names deep, and to such targets through a link.
+- 2026-12-25 (run best guess, override pending): a link's target goes whole to the helper of the drive that holds it,
+  against "A link is resolved one step at a time". One step for each name made 500 links to targets 12 names deep take
+  about 320 milliseconds, and past 500 with every core busy in 17 of 100 drags. A target that passes through a mount
+  inside another is still stepped, so no helper reaches a drive through another's. A later lookup limited by a read
+  scope must still go a step at a time.
+- 2026-12-25 (run best guess): a name a drag check cannot look at gets a reply of its own, so the popover names the row
+  and not the folder. A refusal for it is worded as a pane words the same failure.
+- 2026-12-25 (run best guess): a refused drag has no Try Again button. The user drags again, and the interface rule on
+  Try Again is for a view that could not be checked.
+- 2026-12-25 (run best guess): "Impacts" said that M5 "is planned to change the entry on stuck drag checks". It now says
+  which texts of UTERM-087 M5 changed.
+- 2026-12-25 (run best guess): a path under an automount is stepped until the table lists its share, whether it came
+  from a link or not. Sent whole, it would take the automount's helper into the share, and a share that does not answer
+  would hold up other lookups there.
+- 2026-12-25 (run best guess): a target whose path goes through another link still costs more lookups the deeper that
+  link is. M6 fixes it and not M5, since M6 changes the helper's messages and its scoped opens need the same walk. M6
+  gained a check for it.
+- 2026-12-25 (run best guess): a drag is refused during a wait for a new helper, also a drag that was out when the wait
+  began. Every wait is at least the half second a drag may take, so keeping the drag would hold the main thread for
+  nothing. After a first crash, which has no wait, drags are sent again as before.
+- 2026-12-25 (run best guess): the user's own Reload Folder and Try Again end the wait in force and keep the count. The
+  project's rule in `CLAUDE.md` says that a user's own Try Again starts at once. A focus does not end the wait, since
+  nobody asked for anything.
+- 2026-12-25 (run best guess): the local disk waits as every drive does. The wait is set for each drive. The user's
+  decision that the local disk is never held back is about ended helpers that have not exited.
+- 2026-12-25: Pending override answered by the user, on "Each drive has its own helper, and a link is looked up by the
+  drive it leads to". A link's target goes whole to the drive that holds it. The text said "A link is resolved one step
+  at a time, and each step goes to the helper of the volume it leads to."
+- 2026-12-25: Pending override answered by the user, on M5's first check. It said "A drag waits no longer than it does
+  today." The user accepted that a healthy drag of many links takes longer. A drag of 500 links takes about 55
+  milliseconds. M6 still has the check on a target whose path goes through another link.
 
 ## References
 

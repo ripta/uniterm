@@ -49,6 +49,9 @@ let package = Package(
     .library(name: "DirectoryResolution", targets: ["DirectoryResolution"]),
     .library(name: "HelperWire", targets: ["HelperWire"]),
     .library(name: "HelperHost", targets: ["HelperHost"]),
+    .library(name: "LookupWire", targets: ["LookupWire"]),
+    .library(name: "LookupServing", targets: ["LookupServing"]),
+    .library(name: "LookupPool", targets: ["LookupPool"]),
     .library(name: "ChildGuardWire", targets: ["ChildGuardWire"]),
     .library(name: "ChildGuardRuntime", targets: ["ChildGuardRuntime"]),
     .library(name: "ChildGuard", targets: ["ChildGuard"]),
@@ -269,6 +272,40 @@ let package = Package(
     // What the app shares in supervising any helper: where the executable is, spawning and reaping
     // it, reading its footprint, and the rules that tell a hung helper from a slow one.
     .target(name: "HelperHost", dependencies: ["HelperWire"]),
+    // The messages between uniterm and its lookup helper, uniterm's end of the connection, and the
+    // mount table both sides read without asking a server. It has no AppKit.
+    .target(name: "LookupWire", dependencies: ["HelperWire"]),
+    // The one call Swift's Darwin module leaves out: applying a sandbox profile.
+    .target(name: "CLookupSandbox"),
+    // The helper side of a lookup: the server, the file-system calls, and the read-only profile.
+    // The shipped helper is the Xcode target LookupHelper, and the executable target of the same
+    // name is the build that the package's tests start. Both run under the profile.
+    .target(
+      name: "LookupServing", dependencies: ["CLookupSandbox", "FileWatching", "LookupWire"]),
+    .executableTarget(name: "LookupHelper", dependencies: ["LookupServing"]),
+    // uniterm's side of the lookups: one helper for each drive, when each is started and ended, and
+    // what waits for one. It has no AppKit.
+    .target(name: "LookupPool", dependencies: ["HelperHost", "LookupWire"]),
+    // A stand-in for the app in the pool's tests and checks. It asks what it is told to, says which
+    // helpers run, and waits to quit or to be killed.
+    .executableTarget(
+      name: "LookupPoolHostFixture", dependencies: ["HelperHost", "LookupPool", "LookupWire"],
+      path: "Tests/LookupPoolHostFixture"),
+    // Lookup pools for the tests of what asks them.
+    .target(
+      name: "LookupTestSupport",
+      dependencies: ["FileWatching", "HelperHost", "LookupPool", "LookupWire"],
+      path: "Tests/LookupTestSupport"),
+    .testTarget(
+      name: "LookupPoolTests",
+      dependencies: [
+        "HelperHost", "LookupHelper", "LookupPool", "LookupPoolHostFixture", "LookupTestSupport",
+        "LookupWire",
+      ]),
+    .testTarget(name: "LookupWireTests", dependencies: ["LookupWire", "TableTestSupport"]),
+    .testTarget(
+      name: "LookupServingTests",
+      dependencies: ["HelperHost", "LookupHelper", "LookupServing", "LookupWire"]),
     // What the spawn sites share to have the app's children ended when the app dies: the kinds of
     // child, the registrar protocol a site is handed, and the wire between the app and the guard.
     // It has no AppKit and starts no process.
@@ -389,13 +426,15 @@ let package = Package(
     .target(
       name: "FileExplorerApplet",
       dependencies: [
-        "AppletKit", "DirectoryResolution", "FileWatching", "SourceAccess", "StatusKit", "Theme",
+        "AppletKit", "DirectoryResolution", "FileWatching", "LookupPool", "LookupWire",
+        "SourceAccess", "StatusKit", "Theme",
       ]),
     .testTarget(
       name: "FileExplorerAppletTests",
       dependencies: [
         "DirectoryTestSupport", "FileExplorerApplet", "AppletKit", "AppletTestSupport",
-        "FileWatching", "FileWatchingTestSupport", "SourceAccess",
+        "FileWatching", "FileWatchingTestSupport", "LookupHelper", "LookupPool",
+        "LookupTestSupport", "LookupWire", "SourceAccess",
       ]),
     .target(
       name: "AppletCatalog",
@@ -410,7 +449,7 @@ let package = Package(
     .testTarget(
       name: "AppletCatalogTests",
       dependencies: [
-        "DirectoryTestSupport",
+        "DirectoryTestSupport", "LookupHelper", "LookupPool", "LookupTestSupport", "LookupWire",
         "AppletCatalog", "FileRouting", "AppletKit", "WindowKit", "BrowserApplet", "BrowserModel",
         "Preferences", "BrowserTestSupport", "TerminalApplet", "ReplApplet", "DataViewerApplet",
         "MapViewerApplet", "CanvasApplet", "FileExplorerApplet",
@@ -679,7 +718,7 @@ let package = Package(
     .testTarget(
       name: "WindowKitTests",
       dependencies: [
-        "DirectoryTestSupport",
+        "DirectoryTestSupport", "LookupHelper", "LookupPool", "LookupTestSupport", "LookupWire",
         "WindowKit", "Theme", "Preferences", "StatusKit", "AppletKit", "PaneModel", "LayoutKit",
         "FileRouting", "GeoData", "PlaceSearch", "ScriptHost", "ScriptWire", "ScriptTestSupport",
         "AppletFixtures", "ExecDriver", "ExecTestSupport", "ScriptHelper", "ControllerPackage",

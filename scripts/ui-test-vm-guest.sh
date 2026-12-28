@@ -39,6 +39,21 @@ if [[ "$installed" != "$pinned" ]]; then
   exit 1
 fi
 
+# macOS's symbolication cache reached 40 GB in this VM within a day of being created. It is only a cache,
+# so macOS makes a new one when it is gone. The daemon holds the file open, so the space comes back only once
+# the daemon ends. A cleanup that fails never fails the run.
+symbols="/System/Library/Caches/com.apple.coresymbolicationd/data"
+symbols_limit=5000000000
+symbols_size="$(sudo -n stat -f %z "$symbols" 2>/dev/null || echo 0)"
+if [[ "$symbols_size" -gt "$symbols_limit" ]]; then
+  echo "Deleting the VM's symbolication cache, which holds $((symbols_size / 1000000000)) GB."
+  if sudo -n rm -f "$symbols"; then
+    sudo -n killall coresymbolicationd 2>/dev/null || true
+  else
+    echo "warning: could not delete $symbols in the VM, so its disk stays large." >&2
+  fi
+fi
+
 # The agent that runs this answers before the desktop is up, and UI tests need the desktop.
 for _ in $(seq 1 60); do
   if pgrep -x Dock >/dev/null; then

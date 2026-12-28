@@ -7,6 +7,8 @@ import DataViewerApplet
 import DirectoryTestSupport
 import FileExplorerApplet
 import ImageViewerApplet
+import LookupPool
+import LookupTestSupport
 import MapViewerApplet
 import QuestionsApplet
 import ReplApplet
@@ -101,15 +103,18 @@ final class CurrentDirectoryContractTests: XCTestCase {
       },
       "questions": Entry(expected: nil) { _ in [QuestionsApplet()] },
       "canvas": Entry(expected: nil) { _ in [CanvasApplet()] },
-      "file-explorer": Entry(expected: gone) { _ in
-        let lister = FolderLister()
+      "file-explorer": Entry(expected: gone) { test in
+        let home = DirectoryResolver.testing().home
+        let lister = FolderLister(looking: test.liveLookupPool())
+        let findsNothing = FolderLister(
+          looking: LookupPool.fake(
+            FakeLookups(
+              list: { _, _, _ in ENOENT }, info: { _, _ in .failure(.posix(ENOENT)) })))
         let shown = FileExplorerApplet(
-          start: .resolved(.testing(gone)), directories: .testing(), lister: lister)
-        let held = FileExplorerApplet(
-          start: .held(gone), directories: .testing(exists: { _ in false }), lister: lister)
+          start: .resolved(.testing(gone)), home: home, lister: lister)
+        let held = FileExplorerApplet(start: .held(gone), home: home, lister: findsNothing)
         let restored = try AppletRestorers([
-          FileExplorerApplet.restoration(
-            directories: .testing(exists: { _ in false }), lister: lister)
+          FileExplorerApplet.restoration(home: home, lister: findsNothing)
         ]).prepare(
           AppletDescription(
             type: "file-explorer", version: 1,

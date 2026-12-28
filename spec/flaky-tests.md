@@ -73,9 +73,11 @@ fixed ones.
 
 ## Potential
 
-### `BrowserPageUITests.testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`, one key press taken twice
+### One key press taken twice, in any test that types into a terminal
 
-- Seen: 2026-12-27, once, in UI shard 0 on GetMac's paid Macs, in attempt 1 of #323, run 52040264186, job 160907897390.
+- Tests: `BrowserPageUITests.testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing` and
+  `ScreenshotReviewUITests.testADarkTerminalsScreenshotBesideItsPaneForReview`.
+- Seen: 2026-12-27, in UI shard 0 on GetMac's paid Macs, in attempt 1 of #323, run 52040264186, job 160907897390.
   #323 changes only CI. The test was the 42nd to run in its shard. The shard's selection was
   `BrowserBlockingUITests`, `BrowserFullscreenUITests`, `BrowserPageUITests`, `BrowserRemoteUITests`,
   `BrowserUITests`, `CanvasUITests`, `CommandMarksUITests`, `CommandPaletteUITests`.
@@ -85,8 +87,39 @@ fixed ones.
   uniterm took it off its queue twice, at 02:27:37.148 and 02:27:37.149, with the same event number and timestamp. The
   key up came once. No event went unconfirmed, and uniterm was frontmost.
 - It was the only key down taken twice within 20 ms, among 6,129 in this log and 3,901 in a kept log of shard 1.
+- Seen: 2026-12-27, in UI shard 2 on GetMac's paid Macs, in attempt 1 of #332, run 52175387026, job 161341394214. The
+  test failed with "the colored lines never printed". It typed `sh ${UT_SCRATCH}-colors.sh`, and `sh` ran with
+  `-colors.sh` as its options, as it does when the name has a letter too many.
+- Evidence: the kept log `ui-test-kept-log-shard-2.txt.gz`. `testmanagerd` sent the A's key down once, as event 27077.
+  uniterm took it twice, both at 22:16:47.913 and 0.4 ms apart, with the same event number and timestamp. The key up
+  came once. It was again the only key down taken twice within 20 ms, among 5,399.
+- Both sightings are the Shift-A in `UT_SCRATCH`. In both, macOS's `AutomationModeUI` process ended close by.
+  `testmanagerd` logged its end 7 ms before the second take in one, and 26 ms after it in the other. Whether that
+  matters is not known.
 - Cause: not known. No code in `App` or in `UnitermKit`'s sources posts an event back to the queue.
-- Next sighting: look for two `input-recording` lines with one `source_userdata`, a few milliseconds apart.
+- Next sighting: find the doubled letter's `key_taken_twice` line in the kept log, by its `source_userdata`. Debug
+  builds write it since the second sighting. A `key_posted` line with the same number means code in uniterm's process
+  put the event back through `postEvent`, and the `take=post` stack names it. With no `key_posted` line, compare the
+  `take=first` and `take=second` stacks. Two takes from the plain main loop then point outside uniterm's code.
+- Other repeats in the log are harmless. AppKit's menu loop posts back the keys it held when a menu closes, such as an
+  Escape's key up. A forced failure in the test VM logged those posts with their stacks.
+
+### `BrowserInputTests.testAScrollReachesThePageAsATrustedWheelAndMovesThePage`
+
+- Seen: 2026-12-27, once, in a local full `make test-package` in the test VM. A UI run used the other VM at the time.
+  The tree's changes touch no browser code.
+- Evidence: the page's log held no wheel, so all three assertions on the wheel failed, at `BrowserInputTests.swift:223`
+  to `:225`. The wait for the page to scroll had passed, and the test ended after 0.19 s. It then passed with the rest
+  of its class alone, 26 of 26.
+- Cause: the test waited for `window.scrollY` to rise and then read the page's log once. The page's listener is
+  passive, so WebKit can scroll before the script hears the wheel. A page changed to note the wheel 500 ms late fails
+  the old test with the same three messages. That shows the test's mistake. WebKit's own late delivery was not
+  reproduced.
+- Fix: "Wait for the wheel in the page's log in the browser scroll test". The test waits for the wheel in the log and
+  for the scroll, each within the wait's usual bound. It passes against the late page.
+- No other test in the class reads a signal after waiting for one that can come first. The typed and named key tests
+  wait for the field's value, and each key is logged before it changes the field.
+- No N: one local sighting, so no Count line.
 
 ### `CommandMarksUITests`, a stripe that scrolled away while the labels were read
 
@@ -109,6 +142,45 @@ fixed ones.
   `CommandMarksUITests.testTheJumpsMoveFromPromptToPrompt` since "Read a window's command stripes from one snapshot in
   the UI tests", N 7.
 - Status: likely fixed, awaiting clean CI runs.
+
+### `LookupHelperSandboxTests.testAFolderWatchSeesAChange`, a change the watch never tells of
+
+- Seen: 2026-12-25, once, in a full local package run in the VM. A full run earlier that day passed. It did not run in
+  CI, so it adds nothing to N.
+- Evidence: the test threw `io(35)` after 30 s, the read limit of its connection to the helper. The listing's replies
+  had all arrived, and the watch's change never did.
+- Cause: the test added its file one folder below the watched one, and a folder watch tells only of the folder and of
+  its own entries. The test passed only when the events of its own setup reached the new stream late.
+- Reproduced in the VM: with 2 s between the setup and the watch, the old test failed. The test of a precomposed name,
+  which adds an entry of the watched folder, passed.
+- Fix: "Change a file the folder watch test can hear". The test adds its file to the watched folder. With the same 2 s,
+  it passed.
+- N: none. The one sighting is local.
+- Status: fixed. With no CI failure it stays under Potential.
+
+### `FolderListingTests.testAListingMarkedFirstGoesAheadOfThoseWaiting`, a place freed before the listings waited
+
+- Seen: 2026-12-25, once, in a full local package run in the VM. It did not run in CI, so it adds nothing to N.
+- Evidence: the hidden tab's listing was read where the selected one's was expected, and the two changed places.
+- Cause: a lister starts each listing on a queue of its own. The test freed the drive's one place without waiting for
+  that, so the listing marked first could be started too late to go first.
+- Reproduced in the VM: with the start of the listing marked first held for 0.5 s, the old test failed, and the fixed
+  test passed.
+- Fix: "Wait for each listing to start before a test frees a place".
+- N: none. The one sighting is local.
+- Status: fixed. With no CI failure it stays under Potential.
+
+### `MovingTests.testALinkedFolderKeepsTheLinksPath`, Return before the link's kind arrived
+
+- Seen: 2026-12-25, once, in a local package run of four test targets in the VM. A run of its class alone passed. It did
+  not run in CI, so it adds nothing to N.
+- Evidence: the pane still showed the folder's two entries where the link's target was expected.
+- Cause: a listing follows no link, so a link's row is a folder only once its drive has answered. The test pressed
+  Return without waiting for that.
+- Reproduced in the VM: with the answer held for 0.5 s, the old test failed, and the fixed test passed.
+- Fix: "Wait for a linked folder's kind before a test opens it".
+- N: none. The one sighting is local.
+- Status: fixed. With no CI failure it stays under Potential.
 
 ### `BrowserFullscreenUITests.testAPageThatClosesInFullscreenWhileTheAppIsHiddenCrashesNothing`, the app's state read after it is shown again
 
@@ -201,13 +273,30 @@ fixed ones.
   [mouseup, 1, 1, 200], [click, 1, 1, 200]`, so the mouseup and the click came with activation, where the test
   expects none. The click and the scroll still arrived after the answer, trusted. Alone in the VM it passed 3 of 3,
   at 1.9 to 2.2 s each.
-- Cause: unknown. Whether the held mouseup sees activation depends on WebKit's activation window. The test does not
-  record when the page received each event, or how long the alert held them.
-- Tracing: "Trace when a held click reaches a waiting page". Each logged event now carries its event time and the
-  page's time, and the failure names the page time before the alert and at its answer. The next sighting shows how
-  long WebKit held the click and how far apart the mousedown and mouseup arrived, set against a passing run's.
-- N: none. The only sighting is local.
-- Status: tracing landed. Waiting for the next sighting.
+- Seen again: 2026-12-25, once, in a full local `make test-package` run in the VM, on a change that does not touch the
+  browser. The test took 1.1 s. It failed at line 495.
+- Traces: each row is the event, then its event time, the page's time, and whether the page had activation. The times
+  are in milliseconds of the page's clock.
+
+  | Event | Failing run | Passing run |
+  | --- | --- | --- |
+  | Alert began after | 47 | 42 |
+  | Answer came at | 49 | 43 |
+  | `mousedown` | 48, 48, active | 43, 43, active |
+  | `wheel` | 0, 49, active | 0, 43, active |
+  | `mouseup` | 48, 49, active | 43, 44, not active |
+  | `click` | 48, 49, active | 43, 44, not active |
+
+- Cause, reproduced: the timing does not differ. The test read the page with `evaluateJavaScript` while the held events
+  arrived. WebKit runs an app's script with a user gesture and ends the page's activation when the script ends. The
+  passing runs were the ones where a read landed between the mousedown and the mouseup, so the test asserted its own
+  effect. In the VM, with 500 ms of no script after the answer, the old assertion failed 9 of 9 times, and clicks on a
+  page that does not wait kept activation in 4 of 4. That WebKit ends activation this way is inferred from those runs.
+- Fix: "Read a held click only after it arrives". The page says through its title that the click and the scroll
+  arrived, and the test runs no script until then. It now requires activation on the mousedown, mouseup, and click. With
+  the fix it passed 17 runs in a row, with holds of 0 to 5.5 s.
+- N: none. The sightings are local.
+- Status: fixed. With no CI failure it stays under Potential.
 
 ### `DataViewerUITests.testTheTabKeysAddSelectCloseAndReopenTabs`, keys into the system's open panel past the time allowance
 
@@ -3462,10 +3551,18 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   chrome code.
 - Evidence: `WindowChromeUITests.swift:51`, the window moved 52 points for an 80-point drag, outside the 20-point
   tolerance.
-- Status: unresolved. "Say where the window sat when a title bar drag falls short" makes the failure give the frame
-  before and after the drag, the frame a second later, and every screen's frame and visible frame.
-  - A frame that moved on a second later means the read came before the drag settled.
-  - A window stopped at a visible frame's edge means the screen stopped it.
+- Seen: 2026-12-27, in UI shard 2 on GetMac's paid Macs, in attempt 1 of #332, run 52184065680, job 161368931716. The
+  window moved 56 points for the 80-point drag, and had not moved further a second later.
+- Cause found: macOS holds a dragged window for a moment as its edge reaches the Dock. The window started 42 points above
+  the Dock's edge. The kept log shows it held about 40 points down while the pointer went on by about 9 more. It then
+  moved again, but stayed behind the pointer until the drag ended.
+- Reproduced in the test VM with the old window, where the Dock's edge was 30 points below it. One of three drags at the
+  test's own speed moved 62 points. Drags at 60 and 120 points a second moved 60 to 68. A window that crossed no edge
+  moved 80 points down in all 8 drags, at the same speeds. A window that crossed the screen's side was held there.
+- Fix: "Drag test windows clear of the Dock and the screen's sides". Both tests that drag a window by its top edge now
+  start from a small window with room on every side. The other is
+  `StatusBarUITests.testTopDockedBarClearsTheTrafficLightsAndTheWindowStillDrags`, which has not been seen to fail.
+- Status: fixed, awaiting clean CI runs.
 
 ### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
 

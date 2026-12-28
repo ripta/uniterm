@@ -443,6 +443,105 @@ final class FileExplorerUITests: UnitermUITestCase {
       "the listing stayed as it was, or the app is gone: \(app.state.rawValue)")
   }
 
+  /// Catches a drag that starts while the drive of its files does not answer, or that holds the app
+  /// until it does, one refused with no reason, and a drag still refused once the helper that was
+  /// stuck has been ended. The app's own lookup helper is stopped to stand in for the drive.
+  func testADragWhoseHelperDoesNotAnswerIsRefusedAndTheNextOneStarts() throws {
+    let folder = try makeFolder()
+    let listed = folder.appendingPathComponent("listed", isDirectory: true)
+    try FileManager.default.createDirectory(at: listed, withIntermediateDirectories: false)
+
+    let first = folder.appendingPathComponent("first.csv")
+
+    for file in [first, listed.appendingPathComponent("a.csv")] {
+      try Data("region,amount\neast,3\n".utf8).write(to: file)
+    }
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":500},
+      "highWaterMark":3,"focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":{"type":"file-explorer","version":1,
+      "payload":{"tabs":[{"folder":"\(listed.path)"}],"selected":0}}}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":{"type":"data-viewer","version":1,
+      "payload":{"startDirectory":"\(folder.path)","path":"\(first.path)"}}}}]}}]}
+      """)
+
+    // Long enough that a loaded machine does not refuse the drag that is expected to start.
+    let app = launchApp(
+      environment: ["UNITERM_TEST_DRAG_PATIENCE": "3"],
+      arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    let window = mainWindow(in: app)
+    let explorer = window.descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    let row = explorer.tables["file-explorer-table"].staticTexts["a.csv"]
+    XCTAssertTrue(row.appears(timeout: 20), "no listing")
+
+    let viewer = window.groups["pane-2"]
+    let middle = CGVector(dx: 0.5, dy: 0.5)
+
+    func dragToTheViewer() {
+      row.coordinate(withNormalizedOffset: middle)
+        .click(forDuration: 0.2, thenDragTo: viewer.coordinate(withNormalizedOffset: middle))
+    }
+
+    let helpers = lookupHelpersOfTheAppUnderTest()
+    XCTAssertEqual(helpers.count, 1, "the app's lookup helpers")
+    let helper = try XCTUnwrap(helpers.first)
+    let started = try XCTUnwrap(startOfProcess(helper))
+
+    // Registered before the helper is stopped, and signalling only the process that was stopped.
+    addTeardownBlock { [self] in
+      if startOfProcess(helper) == started { _ = kill(helper, SIGKILL) }
+    }
+    XCTAssertEqual(kill(helper, SIGSTOP), 0, "errno \(errno)")
+
+    dragToTheViewer()
+
+    let reason = app.staticTexts["file-explorer-drag-refusal-reason"]
+    XCTAssertTrue(reason.appears(timeout: 20), "the drag was not refused")
+    XCTAssertEqual(reason.value as? String, "listed has not answered in time.")
+    XCTAssertFalse(app.buttons["file-explorer-drag-refusal-deselect"].exists)
+    XCTAssertEqual(
+      explorer.staticTexts["file-explorer-status"].value as? String,
+      "Nothing was dragged, since listed has not answered in time")
+    XCTAssertFalse(viewer.descendants(matching: .any)["tab-1"].exists, "the drag started")
+
+    settleForScreenshot()
+    try keepForReview(
+      window, withPopoverAround: reason, margin: 60, check: "file-explorer-drag-refusal",
+      name: "unanswered")
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(reason, timeout: 5), "Escape left the popover")
+
+    // Nobody waits on the stopped helper any more, so the app ends it and starts another for the
+    // folder's watch.
+    XCTAssertTrue(
+      pollUntil(timeout: 30) {
+        let helpers = lookupHelpersOfTheAppUnderTest()
+        return !helpers.isEmpty && !helpers.contains(helper)
+      },
+      "the stopped helper was not replaced")
+
+    dragToTheViewer()
+    XCTAssertTrue(
+      viewer.descendants(matching: .any)["tab-1"].appears(timeout: 20),
+      "the next drag never started")
+  }
+
+  /// When a process that still runs was started, or nil when none has the number.
+  private func startOfProcess(_ process: pid_t) -> Int? {
+    var query: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, process]
+    var found = kinfo_proc()
+    var length = MemoryLayout<kinfo_proc>.stride
+
+    guard sysctl(&query, 4, &found, &length, nil, 0) == 0, length > 0 else { return nil }
+
+    return found.kp_proc.p_starttime.tv_sec &* 1_000_000 + Int(found.kp_proc.p_starttime.tv_usec)
+  }
+
   /// Catches a refused drag with no popover, or one that goes as the button is released, that
   /// Escape does not close, that loses the pick, or that leaves the keyboard off the listing. It is
   /// kept for a person to judge. The drag is one of too many files, the refusal a real disk allows.
@@ -588,6 +687,159 @@ final class FileExplorerUITests: UnitermUITestCase {
     XCTAssertTrue(
       waitFor(message, timeout: 10) { $0.contains("watched") },
       "the removed folder shows no message")
+  }
+
+  /// Catches a listing that stops following its folder once the helper that watched it is gone.
+  /// Nothing clicks or types after the helper is ended.
+  func testAnExplorersListingFollowsItsFolderAfterItsHelperDies() throws {
+    let folder = try makeFolder()
+    try plantExplorer(on: folder)
+
+    let app = launchApp(arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    let explorer = mainWindow(in: app).descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    let status = explorer.staticTexts["file-explorer-status"]
+    let name = folder.lastPathComponent
+
+    func assertStatus(_ count: String, _ step: String) {
+      XCTAssertTrue(
+        waitFor(status, timeout: 20) { $0 == "\(count) in \(name)" },
+        "\(step): the status line reads \(status.value ?? "nothing")")
+    }
+
+    assertStatus("0 items", "at launch")
+    try Data().write(to: folder.appendingPathComponent("first"))
+    assertStatus("1 item", "an added file")
+
+    let helpers = lookupHelpersOfTheAppUnderTest()
+    XCTAssertEqual(helpers.count, 1, "the app's lookup helpers")
+    let helper = try XCTUnwrap(helpers.first)
+
+    XCTAssertEqual(kill(helper, SIGKILL), 0, "errno \(errno)")
+    try Data().write(to: folder.appendingPathComponent("second"))
+    assertStatus("2 items", "a file added as the helper died")
+
+    try Data().write(to: folder.appendingPathComponent("third"))
+    assertStatus("3 items", "a file added under the new helper")
+    XCTAssertFalse(lookupHelpersOfTheAppUnderTest().contains(helper))
+  }
+
+  /// The lookup helpers that are children of the app this run built. No other app's helper can
+  /// match, so a test may signal these. The runner's sandbox lets it read the process table this
+  /// way, and not by the path of each process.
+  private func lookupHelpersOfTheAppUnderTest() -> [pid_t] {
+    var products = Bundle(for: Self.self).bundleURL
+
+    while products.pathComponents.count > 1, products.pathExtension != "app" {
+      products.deleteLastPathComponent()
+    }
+
+    products.deleteLastPathComponent()
+
+    let built = products.appendingPathComponent("uniterm.app").resolvingSymlinksInPath().path
+    let apps = NSWorkspace.shared.runningApplications
+      .filter { $0.bundleURL?.resolvingSymlinksInPath().path == built }
+      .map(\.processIdentifier)
+
+    var table: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
+    var length = 0
+
+    guard sysctl(&table, 3, nil, &length, nil, 0) == 0 else { return [] }
+
+    let stride = MemoryLayout<kinfo_proc>.stride
+    var processes = [kinfo_proc](repeating: kinfo_proc(), count: length / stride + 16)
+    length = processes.count * stride
+
+    guard sysctl(&table, 3, &processes, &length, nil, 0) == 0 else { return [] }
+
+    return processes.prefix(length / stride).compactMap { process in
+      var process = process
+      let name = withUnsafeBytes(of: &process.kp_proc.p_comm) {
+        String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+      }
+
+      guard name == "LookupHelper", apps.contains(process.kp_eproc.e_ppid) else { return nil }
+
+      return process.kp_proc.p_pid
+    }
+  }
+
+  private func plantExplorer(on folder: URL) throws {
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":500},
+      "highWaterMark":1,"tree":{"kind":"pane","id":1,"applet":{"type":"file-explorer",
+      "version":1,"payload":{"tabs":[{"folder":"\(folder.path)"}],"selected":0}}}}]}
+      """)
+  }
+
+  /// Catches an app whose helper is missing from its bundle or cannot be reached, so a link never
+  /// takes its kind, and one that does not exit while a helper it used still runs.
+  func testALinkTakesItsKindFromALookupHelperAndTheAppStillQuits() throws {
+    let folder = try makeFolder()
+    try FileManager.default.createDirectory(
+      at: folder.appendingPathComponent("sub"), withIntermediateDirectories: false)
+    try Data(count: 10).write(to: folder.appendingPathComponent("notes"))
+    try FileManager.default.createSymbolicLink(
+      atPath: folder.appendingPathComponent("zlink").path, withDestinationPath: "sub")
+    try plantExplorer(on: folder)
+
+    let app = launchApp(arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    let explorer = mainWindow(in: app).descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+
+    // The link moves up among the folders once it is known to lead to one.
+    let rows = explorer.tables["file-explorer-table"].tableRows
+    let second = rows.element(boundBy: 1)
+    XCTAssertTrue(
+      second.staticTexts.matching(NSPredicate(format: "value == %@", "zlink")).firstMatch
+        .appears(timeout: 20), "the link never moved among the folders")
+    XCTAssertEqual(second.images.firstMatch.label, "folder")
+
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 15), "the app did not quit")
+  }
+
+  /// Catches a pane that shows an empty folder, or home, when no lookup helper can start, and one
+  /// that offers no way to try again. It keeps the message for a person to judge.
+  func testAnExplorerWithNoHelperSaysSoAndOffersAnotherTry() throws {
+    let folder = try makeFolder()
+    try plantExplorer(on: folder)
+
+    let app = launchApp(
+      environment: ["UNITERM_LOOKUP_HELPER": folder.appendingPathComponent("none").path],
+      arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    let window = mainWindow(in: app)
+    let explorer = window.descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+
+    let message = explorer.staticTexts["file-explorer-message"]
+    XCTAssertTrue(
+      waitFor(message, timeout: 10) { $0.contains("could not start. Relaunch uniterm.") },
+      "the message reads \(message.value ?? "nothing")")
+    XCTAssertEqual(explorer.value as? String, folder.path, "the pane left its folder")
+
+    let retry = explorer.buttons["file-explorer-message-retry-button"]
+    XCTAssertTrue(retry.appears(timeout: 5), "no Try Again button")
+
+    settleForScreenshot()
+    keepForReview(window, check: "file-explorer-could-not-be-checked", name: "no-helper")
+
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+    retry.click()
+    XCTAssertTrue(
+      waitFor(message, timeout: 10) { $0.contains("could not start. Relaunch uniterm.") },
+      "the message went away")
+
+    let view = app.menuBars.menuBarItems["View"]
+    view.click()
+    let reload = view.menuItems["Reload Folder"]
+    XCTAssertTrue(reload.appears(timeout: 5), "the View menu has no Reload Folder")
+    XCTAssertTrue(reload.isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
   }
 
   /// Catches two folders of one name that read alike in the tab bar, a New Tab, Select Tab, tab

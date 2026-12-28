@@ -1,40 +1,43 @@
 import Darwin
+import Foundation
+import LookupPool
+import LookupTestSupport
+import LookupWire
 import Synchronization
 import XCTest
 
 @testable import FileExplorerApplet
 
-/// What one read of a folder reported.
-private struct ReadLog {
-  var realPath: String?
-  var batches: [[FolderEntry]] = []
-  var failure: Int32 = 0
-
-  var entries: [FolderEntry] { batches.reduce([]) { FolderOrder.merging($0, $1) } }
-}
-
-private func readLog(
-  _ path: String, batchSize: Int = FolderReader.batchSize,
-  nextEntry: FolderReader.NextEntry = { readdir($0) }
-) -> ReadLog {
-  var log = ReadLog()
-
-  log.failure = FolderReader.read(
-    path, batchSize: batchSize, nextEntry: nextEntry, isCancelled: { false },
-    report: { event in
-      switch event {
-      case .opened(let realPath): log.realPath = realPath
-      case .entries(let batch): log.batches.append(batch)
-      }
-    })
-
-  return log
-}
-
-/// What the listing reads from a folder on disk, the order it lists it in, and how the lister
-/// bounds and withdraws its reads.
+/// What the listing shows of a folder on disk, the order it lists it in, and how the lister orders
+/// and withdraws its listings. The helper's own reading is covered beside the helper.
 final class FolderListingTests: XCTestCase {
   private let manager = FileManager.default
+
+  /// The last snapshot of a listing over real helpers, once every link has its kind.
+  private func listed(_ path: String, links: Int = 0) async -> FolderSnapshot? {
+    let lister = liveLister()
+    let (answers, answered) = AsyncStream.makeStream(of: Void.self)
+    let kinds = lister.makeLinks { answered.yield() }
+    defer { kinds.stop() }
+
+    var last: FolderSnapshot?
+
+    for await snapshot in lister.list(path, links: kinds).snapshots { last = snapshot }
+
+    if links > 0, var snapshot = last {
+      // Answers are told in groups, so wait until no link is left unknown.
+      var told = answers.makeAsyncIterator()
+
+      while kinds.place(snapshot.entries).contains(where: { $0.kind == .link }) {
+        _ = await told.next()
+      }
+
+      snapshot.entries = kinds.place(snapshot.entries)
+      last = snapshot
+    }
+
+    return last
+  }
 
   private func makeFile(_ path: String, bytes: Int = 0) {
     XCTAssertTrue(manager.createFile(atPath: path, contents: Data(count: bytes)), path)
@@ -51,7 +54,7 @@ final class FolderListingTests: XCTestCase {
   /// Catches an entry left out, folders mixed with files, a name order that puts `file10` before
   /// `file2`, a package or a dangling link taken for a folder, a link to a folder taken for a file,
   /// and a size shown for a package or a link to one.
-  func testEveryEntryIsListedFoldersFirstByName() throws {
+  func testEveryEntryIsListedFoldersFirstByName() async throws {
     let base = try makeRealFolder()
 
     for name in ["zeta", "Alpha", "Tool.app"] { try makeDirectory(base + "/" + name) }
@@ -62,7 +65,7 @@ final class FolderListingTests: XCTestCase {
     try makeLink(base + "/to-package", to: "Tool.app")
     try makeLink(base + "/to-file", to: "file2")
 
-    let entries = readLog(base).entries
+    let entries = await listed(base, links: 4)?.entries ?? []
 
     XCTAssertEqual(
       entries.map(\.name),
@@ -97,136 +100,60 @@ final class FolderListingTests: XCTestCase {
 
   /// Catches a real path taken from the path as typed, so a read scope could be checked against
   /// another folder than the rows came from.
-  func testTheRealPathIsThatOfTheOpenedFolder() throws {
+  func testTheRealPathIsThatOfTheOpenedFolder() async throws {
     let base = try makeRealFolder()
     try makeDirectory(base + "/target")
     makeFile(base + "/target/inside")
     try makeLink(base + "/link", to: "target")
 
-    let log = readLog(base + "/link")
+    let last = await listed(base + "/link")
 
-    XCTAssertEqual(log.realPath, base + "/target")
-    XCTAssertEqual(log.entries.map(\.name), ["inside"])
+    XCTAssertEqual(last?.realPath, base + "/target")
+    XCTAssertEqual(last?.entries.map(\.name), ["inside"])
+    XCTAssertEqual(last?.names, [Array("inside".utf8)])
   }
 
-  /// Catches a large folder delivered in one piece.
-  func testAReadDeliversInBatches() throws {
-    let base = try makeRealFolder()
+  /// Catches a mount point, which comes with no details, shown as a file, shown with a made-up time
+  /// or size, or taken for a link still waiting for its kind.
+  func testAMountPointIsAFolderRowWithNoTimeAndNoSize() {
+    var collector = FolderCollector()
 
-    for number in 0..<7 { makeFile(base + "/\(number)") }
+    let rows = collector.entries([
+      LookupEntry(name: Data("share".utf8), kind: .folder, details: nil, contentType: nil)
+    ])
 
-    let log = readLog(base, batchSize: 3)
-
-    XCTAssertEqual(log.failure, 0)
-    XCTAssertGreaterThanOrEqual(log.batches.count, 3)
-    XCTAssertTrue(log.batches.allSatisfy { $0.count <= 3 })
-    XCTAssertEqual(log.entries.count, 7)
+    XCTAssertEqual(rows, [FolderEntry(name: "share", isFolder: true, modified: nil, size: nil)])
+    XCTAssertFalse(rows[0].isLink)
   }
 
-  /// Catches a row whose name is not valid UTF-8 taking the kind of the file its repaired name
-  /// names.
-  func testARowWithARepairedNameDoesNotTakeItsTwinsKind() throws {
-    let base = try makeRealFolder()
-    try makeDirectory(base + "/a\u{FFFD}.app")
+  /// Catches a row whose name is not valid UTF-8 taken for the file its repaired name names.
+  func testARepairedNameKeepsItsOwnBytes() {
+    var collector = FolderCollector()
+    let bytes: [[UInt8]] = [[0x61, 0xFF], [0x61, 0xFE], Array("a\u{FFFD}".utf8)]
 
-    let name = Array("a".utf8) + [0xFF] + Array(".app".utf8)
-    nonisolated(unsafe) let fake = UnsafeMutablePointer<dirent>.allocate(capacity: 1)
-    defer { fake.deallocate() }
+    let entries = collector.entries(
+      bytes.map { LookupEntry(name: Data($0), kind: .regularFile) })
 
-    fake.initialize(to: dirent())
-    fake.pointee.d_namlen = UInt16(name.count)
-    fake.pointee.d_type = UInt8(DT_DIR)
-    withUnsafeMutableBytes(of: &fake.pointee.d_name) { $0.copyBytes(from: name) }
-
-    let calls = Mutex(0)
-    var entries: [FolderEntry] = []
-
-    let failure = FolderReader.read(
-      base,
-      nextEntry: { _ in
-        calls.withLock {
-          $0 += 1
-          return $0 == 1
-        } ? fake : nil
-      },
-      status: { _, _, info, _ in
-        info.pointee = stat()
-        info.pointee.st_mode = S_IFDIR | 0o755
-        return 0
-      },
-      isCancelled: { false },
-      report: { event in
-        if case .entries(let batch) = event { entries += batch }
-      })
-
-    XCTAssertEqual(failure, 0)
-    XCTAssertEqual(entries.map(\.hasExactName), [false])
-    XCTAssertEqual(entries.map(\.isFolder), [true])
+    XCTAssertEqual(entries.map(\.name), Array(repeating: "a\u{FFFD}", count: 3))
+    XCTAssertEqual(entries.map(\.hasExactName), [false, false, true])
+    XCTAssertEqual(entries.map(\.rowKey), bytes)
   }
 
-  /// Catches a read that fails part way and passes for a short folder.
-  func testAReadThatFailsPartWayIsAFailure() async throws {
-    let base = try makeRealFolder()
-
-    for number in 0..<20 { makeFile(base + "/\(number)") }
-
-    let reads = Mutex(0)
-    let failing: FolderReader.NextEntry = { stream in
-      let number = reads.withLock {
-        $0 += 1
-        return $0
-      }
-
-      guard number <= 8 else {
-        errno = EIO
-        return nil
-      }
-
-      return readdir(stream)
-    }
-    let lister = FolderLister(read: { path, isCancelled, report in
-      FolderReader.read(
-        path, batchSize: 2, nextEntry: failing, isCancelled: isCancelled, report: report)
+  /// Catches a read that fails part way and passes for a short folder, or for a folder that is not
+  /// there when its drive merely did not answer.
+  func testAReadThatFailsPartWayShowsNoEntry() async {
+    let lister = FolderLister(read: { path, _, report in
+      report(.opened(realPath: path))
+      report(.entries([.file("early")]))
+      return EIO
     })
 
     var last: FolderSnapshot?
 
-    for await snapshot in lister.list(base).snapshots { last = snapshot }
+    for await snapshot in lister.list("/synthetic/folder").snapshots { last = snapshot }
 
-    XCTAssertEqual(last, FolderSnapshot(state: .failed(EIO), realPath: nil, entries: []))
-  }
-
-  /// Catches a folder that cannot be opened reading as an empty one.
-  func testAFolderThatCannotBeOpenedIsAFailure() throws {
-    let base = try makeRealFolder()
-    try makeDirectory(base + "/closed")
-    makeFile(base + "/closed/inside")
-    XCTAssertEqual(chmod(base + "/closed", 0), 0)
-    addTeardownBlock { _ = chmod(base + "/closed", 0o700) }
-
-    XCTAssertEqual(readLog(base + "/closed").failure, EACCES)
-    XCTAssertEqual(readLog(base + "/gone").failure, ENOENT)
-  }
-
-  /// Catches a folder that can be listed but not searched showing as empty, since no entry in it
-  /// can be read.
-  func testAnEntryThatCannotBeReadIsStillListed() throws {
-    let base = try makeRealFolder()
-    try makeDirectory(base + "/unsearchable")
-    try makeDirectory(base + "/unsearchable/folder")
-    makeFile(base + "/unsearchable/file")
-    XCTAssertEqual(chmod(base + "/unsearchable", 0o400), 0)
-    addTeardownBlock { _ = chmod(base + "/unsearchable", 0o700) }
-
-    let log = readLog(base + "/unsearchable")
-
-    XCTAssertEqual(log.failure, 0)
     XCTAssertEqual(
-      log.entries,
-      [
-        FolderEntry(name: "folder", isFolder: true, modified: nil, size: nil),
-        FolderEntry(name: "file", isFolder: false, modified: nil, size: nil),
-      ])
+      last, FolderSnapshot(state: .unchecked(.failed(EIO)), realPath: nil, entries: []))
   }
 
   /// Catches entries merged out of order, and one looked up at another's place.
@@ -257,6 +184,10 @@ final class FolderListingTests: XCTestCase {
 
     let snapshots = lister.list("/synthetic/folder").snapshots
     XCTAssertEqual(delivered.wait(timeout: .now() + 10), .success)
+
+    // Replies arrive in order, so once another listing is done this one's have all reached it.
+    for await _ in lister.list("/synthetic/other").snapshots {}
+    lister.settle()
 
     var seen: [FolderSnapshot] = []
 
@@ -316,6 +247,9 @@ final class FolderListingTests: XCTestCase {
     let later = lister.list("/selected-later", first: false)
     streams.append(later.snapshots)
     streams.append(lister.list("/selected", first: true).snapshots)
+
+    // Each is started on the lister's own queue, so all of them wait before one place is freed.
+    lister.settle()
 
     for expected in ["/selected", "/selected-later", "/hidden"] {
       parked.releaseOne()

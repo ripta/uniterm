@@ -10,9 +10,10 @@ import Theme
 /// time the tab is selected and kept until it closes. Every tab is listed and watched, shown or
 /// not, and lists its folder again when the folder changes or the pane gains focus.
 ///
-/// Nothing is read from disk on the main thread. A new pane or tab whose folder is gone starts in
-/// the home folder, as a terminal does. A restored or reopened tab keeps the folder and says it
-/// cannot be found.
+/// Nothing here reads the disk. Folders are checked and listed by the lookup helpers. A new pane or
+/// tab whose folder is gone starts in the home folder, as a terminal does. A restored or reopened tab
+/// keeps the folder and says it cannot be found. A folder that could not be checked stays in either,
+/// and says so.
 @MainActor
 public final class FileExplorerApplet: Applet {
   public let typeID = FileExplorerDescription.typeID
@@ -57,7 +58,7 @@ public final class FileExplorerApplet: Applet {
   private(set) var closed = false
   private(set) var started = false
 
-  let directories: DirectoryResolver
+  private let home: ResolvedDirectory
   private let lister: FolderLister
   private let scheduler: any WatchScheduler
   private let times: ExplorerTimes
@@ -77,20 +78,26 @@ public final class FileExplorerApplet: Applet {
   /// The question that waits for the user's answer, if one does. A test waits for it.
   private var pendingQuestion: Task<Void, Never>?
 
+  /// The look at whether the keyboard has left the pane. A test waits for it.
+  private var pendingFocusCheck: Task<Void, Never>?
+
+  /// Whether a window is the key one. A test supplies its own, since its windows are never key.
+  var windowIsKey: (NSWindow) -> Bool = { $0.isKeyWindow }
+
   /// A pane in `start`. A resolved directory shows at once, a held one is checked when the pane
   /// starts, and none shows the home folder.
   public convenience init(
-    start: StartDirectory? = nil, directories: DirectoryResolver, lister: FolderLister
+    start: StartDirectory? = nil, home: ResolvedDirectory, lister: FolderLister
   ) {
     self.init(
-      start: start, directories: directories, lister: lister, times: .system,
+      start: start, home: home, lister: lister, times: .system,
       subscribe: TimeChangeObserver.system)
   }
 
   /// A pane for a routed folder. The folder is listed with no check before it, so one that is gone
   /// or cannot be read says so and never gives way to home.
   public convenience init(
-    showing folder: String, directories: DirectoryResolver, lister: FolderLister
+    showing folder: String, home: ResolvedDirectory, lister: FolderLister
   ) {
     let directory = FileExplorerFolder(path: folder, state: .shown)
     let scheduler = DispatchWatchScheduler()
@@ -98,14 +105,14 @@ public final class FileExplorerApplet: Applet {
     self.init(
       tabs: [
         ExplorerTab(
-          folder: directory, keepsMissingFolder: false, directories: directories, lister: lister,
+          folder: directory, keepsMissingFolder: false, home: home, lister: lister,
           scheduler: scheduler)
-      ], selected: 0, closed: [], directories: directories, lister: lister, scheduler: scheduler,
+      ], selected: 0, closed: [], home: home, lister: lister, scheduler: scheduler,
       times: .system, subscribe: TimeChangeObserver.system)
   }
 
   convenience init(
-    start: StartDirectory?, directories: DirectoryResolver, lister: FolderLister,
+    start: StartDirectory?, home: ResolvedDirectory, lister: FolderLister,
     times: ExplorerTimes, subscribe: @escaping TimeChangeObserver.Subscribe,
     scheduler: any WatchScheduler = DispatchWatchScheduler()
   ) {
@@ -119,40 +126,40 @@ public final class FileExplorerApplet: Applet {
       folder = FileExplorerFolder(path: path, state: .requested)
 
     case nil:
-      folder = FileExplorerFolder(path: directories.home.path, state: .shown)
+      folder = FileExplorerFolder(path: home.path, state: .shown)
     }
 
     self.init(
       tabs: [
         ExplorerTab(
-          folder: folder, keepsMissingFolder: false, directories: directories, lister: lister,
+          folder: folder, keepsMissingFolder: false, home: home, lister: lister,
           scheduler: scheduler)
-      ], selected: 0, closed: [], directories: directories, lister: lister, scheduler: scheduler,
+      ], selected: 0, closed: [], home: home, lister: lister, scheduler: scheduler,
       times: times, subscribe: subscribe)
   }
 
   /// A pane as its saved description held it. Each folder is checked when the pane starts.
   convenience init(
-    restoring restore: FileExplorerDescription.Restore, directories: DirectoryResolver,
+    restoring restore: FileExplorerDescription.Restore, home: ResolvedDirectory,
     lister: FolderLister, scheduler: any WatchScheduler = DispatchWatchScheduler()
   ) {
     let tabs = zip(restore.folders, restore.trees).map { path, tree in
       ExplorerTab(
         folder: FileExplorerFolder(path: path, state: .requested), tree: tree,
-        keepsMissingFolder: true, directories: directories, lister: lister, scheduler: scheduler)
+        keepsMissingFolder: true, home: home, lister: lister, scheduler: scheduler)
     }
 
     self.init(
-      tabs: tabs, selected: restore.selected, closed: restore.closed, directories: directories,
+      tabs: tabs, selected: restore.selected, closed: restore.closed, home: home,
       lister: lister, scheduler: scheduler, times: .system, subscribe: TimeChangeObserver.system)
   }
 
   private init(
     tabs: [ExplorerTab], selected: Int, closed: [FileExplorerDescription.ClosedTab],
-    directories: DirectoryResolver, lister: FolderLister, scheduler: any WatchScheduler,
+    home: ResolvedDirectory, lister: FolderLister, scheduler: any WatchScheduler,
     times: ExplorerTimes, subscribe: @escaping TimeChangeObserver.Subscribe
   ) {
-    self.directories = directories
+    self.home = home
     self.lister = lister
     self.scheduler = scheduler
     self.times = times
@@ -199,7 +206,7 @@ public final class FileExplorerApplet: Applet {
     folder: FileExplorerFolder, tree: JSONValue? = nil, keepsMissingFolder: Bool
   ) -> ExplorerTab {
     let tab = ExplorerTab(
-      folder: folder, tree: tree, keepsMissingFolder: keepsMissingFolder, directories: directories,
+      folder: folder, tree: tree, keepsMissingFolder: keepsMissingFolder, home: home,
       lister: lister, scheduler: scheduler)
     wire(tab)
 
@@ -209,6 +216,31 @@ public final class FileExplorerApplet: Applet {
   private func wire(_ tab: ExplorerTab) {
     tab.onChange = { [weak self, weak tab] old in
       if let tab { self?.tabDidChange(tab, from: old) }
+    }
+    tab.isFocused = { [weak self, weak tab] in
+      guard let self, let tab else { return false }
+
+      return self.tab === tab && isPaneFocused
+    }
+  }
+
+  /// True while the user is in the pane: it holds the keyboard, and its window is key.
+  private var isPaneFocused: Bool {
+    hasFocus && container.window.map(windowIsKey) == true
+  }
+
+  /// Judged on the main actor's next turn, so a move of the keyboard inside the pane is not a loss.
+  private func focusMayHaveLeft() {
+    guard !closed, pendingFocusCheck == nil else { return }
+
+    pendingFocusCheck = Task { [weak self] in
+      guard let self else { return }
+
+      pendingFocusCheck = nil
+
+      if !closed, !isPaneFocused {
+        for tab in tabs { tab.focusLeft() }
+      }
     }
   }
 
@@ -220,12 +252,14 @@ public final class FileExplorerApplet: Applet {
     view.onBack = { [weak tab] in tab?.goBack() }
     view.onEnclosing = { [weak tab] in tab?.goToEnclosing() }
     view.onHome = { [weak tab] in tab?.goHome() }
+    view.onReload = { [weak tab] in tab?.reload() }
     view.pathBar.onGo = { [weak tab] path in tab?.go(to: path) }
     view.listing.onPick = { [weak tab] names in tab?.pick(names) }
     view.listing.onOpen = { [weak self, weak tab] in
       if let tab { self?.openPicked(in: tab) }
     }
     view.onTakeFocus = { [weak tab] in tab?.refreshForFocus() }
+    view.onLoseFocus = { [weak self] in self?.focusMayHaveLeft() }
     view.listing.onHoldChange = { [weak tab] held in tab?.setHeld(held) }
     view.listing.pathForDrag = { [weak tab] entry in tab?.dragPath(of: entry) }
     view.listing.refusesDrag = { [weak tab] entries in tab?.refuseDrag(of: entries) }
@@ -377,7 +411,7 @@ public final class FileExplorerApplet: Applet {
   }
 
   /// Brings the tab back at its former place, with a new ID and no owner. Its folder is checked
-  /// through the explorer's own resolver, and one that is gone stays and says so.
+  /// by a lookup helper, and one that is gone stays and says so.
   public func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
     -> TabReopenResult
   {
@@ -414,9 +448,10 @@ public final class FileExplorerApplet: Applet {
       return
     }
 
-    // A repaired name could be another file's, so it is opened by neither.
-    let picked = all.filter(\.hasExactName)
-    let leftOut = all.filter { !$0.hasExactName }
+    // A repaired name could be another file's, so it is opened by neither. A link whose drive has
+    // not answered may lead to a folder or a file, so it is opened as neither.
+    let picked = all.filter { $0.hasExactName && $0.kind != .link }
+    let leftOut = all.filter { !$0.hasExactName || $0.kind == .link }
 
     let folders = picked.filter(\.isFolder).map {
       FolderPath.appending($0.name, to: source.folder.path)
@@ -540,6 +575,7 @@ public final class FileExplorerApplet: Applet {
   /// Waits for what the tabs read now, and for an open question. Tests use it. The app never waits.
   func settle() async {
     await pendingQuestion?.value
+    await pendingFocusCheck?.value
 
     for tab in tabs { await tab.settle() }
   }

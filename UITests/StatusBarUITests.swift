@@ -11,7 +11,8 @@ final class StatusBarUITests: UnitermUITestCase {
 
   /// Catches a top-docked bar under the traffic lights, or one that breaks dragging the window by
   /// its top edge.
-  func testTopDockedBarClearsTheTrafficLightsAndTheWindowStillDrags() {
+  func testTopDockedBarClearsTheTrafficLightsAndTheWindowStillDrags() throws {
+    try plantWindowWithRoomToDrag()
     let app = launchApp()
     let window = app.windows["main-window"]
     let terminal = waitForTerminal(in: app)
@@ -36,14 +37,7 @@ final class StatusBarUITests: UnitermUITestCase {
       XCTAssertGreaterThanOrEqual(bar.frame.minY, light.frame.maxY - 1, "the bar is under a light")
     }
 
-    let before = window.frame
-    let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(
-      CGVector(dx: 0, dy: 10))
-    start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 120, dy: 80)))
-
-    let after = window.frame
-    XCTAssertEqual(after.origin.x - before.origin.x, 120, accuracy: 20)
-    XCTAssertEqual(after.origin.y - before.origin.y, 80, accuracy: 20)
+    dragByTopEdge(window)
 
     chooseStatusBarPosition("Bottom", in: app)
     XCTAssertTrue(

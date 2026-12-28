@@ -3,11 +3,17 @@ import AppletKit
 import DirectoryTestSupport
 import FileWatching
 import FileWatchingTestSupport
+import LookupTestSupport
+import LookupWire
 import Synchronization
 import Theme
 import XCTest
 
 @testable import FileExplorerApplet
+
+private final class AskedFolders: Sendable {
+  let folders = Mutex<[String]>([])
+}
 
 /// A drag that is refused: nothing of it travels, and a popover beside the pressed row says why. No
 /// drag session runs here, and the Escape key is not typed. `FileExplorerUITests` does both in the
@@ -37,8 +43,22 @@ final class DragRefusalTests: XCTestCase {
     return pane
   }
 
-  private func pane(_ folders: FakeFolders) async -> ExplorerPane {
-    await pane(lister: folders.lister(settingApplies: false, watching: streams.watching))
+  private func pane(
+    _ folders: FakeFolders, reach: FakeReach? = nil,
+    dragWaiting: @escaping DragWaiting = DragCheck.systemWaiting
+  ) async -> ExplorerPane {
+    await pane(
+      lister: folders.lister(
+        settingApplies: false, watching: streams.watching, reach: reach, dragWaiting: dragWaiting))
+  }
+
+  /// A `reach` that records the folder asked about.
+  private func recording(_ asked: AskedFolders) -> FakeReach {
+    { folder, _ in
+      asked.folders.withLock { $0.append(folder) }
+
+      return .success([])
+    }
   }
 
   private func refresh(
@@ -50,11 +70,7 @@ final class DragRefusalTests: XCTestCase {
   }
 
   private func repaired(_ name: String, _ byte: UInt8 = 0xFF) -> FolderEntry {
-    var entry = FolderEntry.file(name)
-    entry.hasExactName = false
-    entry.repairedFrom = Array(name.utf8) + [byte]
-
-    return entry
+    FolderEntry.file(name).repaired(byte)
   }
 
   private func row(_ pane: ExplorerPane, _ name: String, exact: Bool = true) throws -> Int {
@@ -112,13 +128,8 @@ final class DragRefusalTests: XCTestCase {
   /// Catches a drag that carries the good files of a pick and leaves the rest behind, a popover or
   /// status line that does not say why, and a look at the files of a drag refused for their names.
   func testAPickWithABadNameDragsNothingAndSaysWhy() async throws {
-    let pane = await pane(FakeFolders(["/s": mixed]))
-    let asked = Mutex<[String]>([])
-    pane.tab.reachProbe = { path in
-      asked.withLock { $0.append(path) }
-
-      return true
-    }
+    let asked = AskedFolders()
+    let pane = await pane(FakeFolders(["/s": mixed]), reach: recording(asked))
     var said: [String] = []
     pane.view.postAnnouncement = { said.append($0) }
     pickAll(pane)
@@ -145,7 +156,7 @@ final class DragRefusalTests: XCTestCase {
     XCTAssertEqual(pane.view.status.stringValue, status)
     XCTAssertEqual(said, [status], "read more than once, or not at all")
     XCTAssertEqual(pickedKeys(pane), picked, "the refusal changed the pick")
-    XCTAssertEqual(asked.withLock { $0 }, [], "the files were looked at")
+    XCTAssertEqual(asked.folders.withLock { $0 }, [], "the files were looked at")
   }
 
   /// Catches a button that takes rows out of the pick by where they stood, takes a real file whose
@@ -247,29 +258,85 @@ final class DragRefusalTests: XCTestCase {
   /// Catches a refusal for files that do not answer, or for checks stuck, with no popover.
   func testADragOfFilesThatDoNotAnswerShowsThePopover() async throws {
     let files = (0..<5).map { FolderEntry.file("f\($0)") }
-    let pane = await pane(FakeFolders(["/s": files]))
-    let release = DispatchSemaphore(value: 0)
-    defer { release.signal() }
-    pane.tab.dragSlots = DragCheckSlots()
-    pane.tab.patience = 0.01
-    pane.tab.reachProbe = { _ in
-      release.wait()
-      release.signal()
-
-      return true
-    }
+    let stuck = StuckReach()
+    defer { stuck.release() }
+    let pane = await pane(
+      FakeFolders(["/s": files]), reach: stuck.reach, dragWaiting: stuck.waiting)
 
     XCTAssertEqual(drag(pane, from: 0), 0)
     XCTAssertEqual(
       words(try popover(pane)), ["Nothing was dragged", "s has not answered in time."])
     XCTAssertNil(try popover(pane).deselectButton)
 
-    for row in 1..<5 { drag(pane, from: row) }
+    for row in 1..<4 { drag(pane, from: row) }
+
+    stuck.expectAnswers()
+    drag(pane, from: 4)
 
     XCTAssertEqual(
       words(try popover(pane)),
       ["Nothing was dragged", "Earlier drags still wait for files that do not answer."])
     XCTAssertNil(try popover(pane).deselectButton)
+  }
+
+  /// Catches a refusal that does not say what happened: one that blames a drive or the folder for
+  /// something else, or runs a sentence of its own into the title's.
+  func testEachRefusalSaysWhatHappened() {
+    let cases: [(DragRefusal.Cause, String, String)] = [
+      (
+        .noAnswer(what: "s", others: 0), "s has not answered in time.",
+        "Nothing was dragged, since s has not answered in time"
+      ),
+      (
+        .noAnswer(what: "x", others: 1), "x and 1 other item have not answered in time.",
+        "Nothing was dragged, since x and 1 other item have not answered in time"
+      ),
+      (
+        .noAnswer(what: "x", others: 2), "x and 2 other items have not answered in time.",
+        "Nothing was dragged, since x and 2 other items have not answered in time"
+      ),
+      (
+        .notChecked(.failed(EIO), what: "x"),
+        "x could not be checked. The drive is not answering.",
+        "Nothing was dragged. x could not be checked. The drive is not answering."
+      ),
+      (
+        .notChecked(.failed(EMFILE), what: "x"),
+        "x could not be checked. The lookup failed: Too many open files.",
+        "Nothing was dragged. x could not be checked. The lookup failed: Too many open files."
+      ),
+      (
+        .notChecked(.cannotStart, what: "s"),
+        "s could not be checked. The lookup helper could not start. Relaunch uniterm.",
+        "Nothing was dragged. s could not be checked. The lookup helper could not start. "
+          + "Relaunch uniterm."
+      ),
+      (
+        .notChecked(.quitting, what: "s"), "s could not be checked. uniterm is quitting.",
+        "Nothing was dragged. s could not be checked. uniterm is quitting."
+      ),
+    ]
+
+    for (cause, sentence, status) in cases {
+      let refusal = DragRefusal(cause: cause, dragged: [.file("x")])
+
+      XCTAssertEqual(refusal.sentence, sentence)
+      XCTAssertEqual(refusal.statusText, status)
+      XCTAssertEqual(refusal.deselects, [], "\(cause)")
+    }
+  }
+
+  /// Catches an error on one file said of the whole folder, or worded unlike a pane words it.
+  func testAFileThatCouldNotBeCheckedIsNamed() async throws {
+    let pane = await pane(
+      FakeFolders(["/s": [.file("a"), .file("b")]]),
+      reach: { _, _ in .failure(LookupReachFailure(row: 1, failure: .posix(EIO))) })
+    pickAll(pane)
+
+    XCTAssertEqual(drag(pane, from: 0), 0)
+    XCTAssertEqual(
+      try popover(pane).reasonLabel.stringValue,
+      "b could not be checked. The drive is not answering.")
   }
 
   /// Catches a popover that stays up over another folder or tab, after its tab or pane has gone,
@@ -430,17 +497,10 @@ final class DragRefusalTests: XCTestCase {
 
   /// Catches a popover with no button that takes Return from the listing.
   func testReturnOpensAsUsualWithNoButton() async throws {
-    let pane = await pane(FakeFolders(["/s": [.file("a")]]))
-    let release = DispatchSemaphore(value: 0)
-    defer { release.signal() }
-    pane.tab.dragSlots = DragCheckSlots()
-    pane.tab.patience = 0.01
-    pane.tab.reachProbe = { _ in
-      release.wait()
-      release.signal()
-
-      return true
-    }
+    let stuck = StuckReach()
+    defer { stuck.release() }
+    let pane = await pane(
+      FakeFolders(["/s": [.file("a")]]), reach: stuck.reach, dragWaiting: stuck.waiting)
     pickAll(pane)
     drag(pane, from: 0)
     XCTAssertNil(try popover(pane).deselectButton)

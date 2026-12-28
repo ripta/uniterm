@@ -1,6 +1,9 @@
 import AppKit
 import AppletKit
 import DirectoryTestSupport
+import LookupPool
+import LookupTestSupport
+import LookupWire
 import PaneModel
 import ScriptHost
 import ScriptWire
@@ -15,24 +18,25 @@ import XCTest
 /// request, listed under a read scope, and kept when its description is refused.
 @MainActor
 final class FileExplorerWindowTests: XCTestCase {
+  private func liveLister() -> FolderLister { FolderLister(looking: liveLookupPool()) }
+
   private var folders: [String: String] = [:]
   private var explorers: [FileExplorerApplet] = []
 
   private func makeFixture(
-    lister: FolderLister = FolderLister(),
-    directoryExists: @escaping @Sendable (String) -> Bool = { _ in true },
-    explorerDirectories: DirectoryResolver? = nil
+    lister: FolderLister? = nil,
+    directoryExists: @escaping @Sendable (String) -> Bool = { _ in true }
   ) -> ScriptingFixture {
     let fixture = ScriptingFixture(
       directoryExists: directoryExists,
       declarations: ScriptingFixture.declarations + [FileExplorerApplet.typeDeclaration])
-    let directories = explorerDirectories ?? fixture.directories
 
+    let lister = lister ?? liveLister()
     fixture.makeReal = { [unowned self, unowned fixture] choice in
       guard choice == .fileExplorer else { return nil }
 
       let applet = FileExplorerApplet(
-        start: fixture.requestedStarts.last ?? nil, directories: directories,
+        start: fixture.requestedStarts.last ?? nil, home: fixture.directories.home,
         lister: lister)
       explorers.append(applet)
 
@@ -41,6 +45,11 @@ final class FileExplorerWindowTests: XCTestCase {
 
     addTeardownBlock { @MainActor in fixture.cleanUp() }
     return fixture
+  }
+
+  /// A lister whose helper lists as `list` says.
+  private func faking(_ list: @escaping FakeListing) -> FolderLister {
+    FolderLister(looking: LookupPool.fake(FakeLookups(list: list)))
   }
 
   private func record(_ value: ScriptValue) throws -> [String: ScriptValue] {
@@ -199,11 +208,10 @@ final class FileExplorerWindowTests: XCTestCase {
 
     let asked = Mutex<[String]>([])
     let fixture = makeFixture(
-      lister: FolderLister(read: { path, isCancelled, report in
-        asked.withLock { $0.append(path) }
-
-        return FolderReader.read(path, isCancelled: isCancelled, report: report)
-      }))
+      lister: FolderLister(
+        looking: liveLookupPool(sent: { message in
+          if case .list(_, _, let path) = message { asked.withLock { $0.append(path.text ?? "") } }
+        })))
     let (controller, pane) = try fixture.openWindow()
 
     _ = try await fixture.openPane(
@@ -252,11 +260,11 @@ final class FileExplorerWindowTests: XCTestCase {
   func testAWindowBecomingKeyListsTheExplorerThatHoldsTheKeyboard() async throws {
     let asked = Mutex(0)
     let fixture = makeFixture(
-      lister: FolderLister(read: { path, _, report in
+      lister: faking { path, _, report in
         asked.withLock { $0 += 1 }
         report(.opened(realPath: path))
         return 0
-      }))
+      })
     let (controller, pane) = try fixture.openWindow()
 
     _ = try await fixture.openPane(
@@ -292,15 +300,15 @@ final class FileExplorerWindowTests: XCTestCase {
     let released = DispatchSemaphore(value: 0)
     defer { released.signal() }
 
-    let pending = FolderLister(read: { path, _, report in
+    let pending = faking { path, _, report in
       _ = released.wait(timeout: .now() + 10)
       report(.opened(realPath: path))
       return 0
-    })
-    let failed = FolderLister(read: { _, _, report in
+    }
+    let failed = faking { _, _, report in
       report(.opened(realPath: nil))
       return 0
-    })
+    }
 
     for (lister, state) in [(pending, "pending"), (failed, "failed")] {
       explorers = []
@@ -416,15 +424,21 @@ final class FileExplorerWindowTests: XCTestCase {
   func testAnOpenTabWithNoDirectoryNeverAsksTheSharedResolver() async throws {
     let shared = Mutex<[String]>([])
     let own = Mutex<[String]>([])
+    let checking = FakeLookups(
+      list: { path, _, report in
+        report(.opened(realPath: path))
+        return 0
+      },
+      info: { path, _ in
+        own.withLock { $0.append(path) }
+        return .success(FakeLookups.folder(path))
+      })
     let fixture = makeFixture(
+      lister: FolderLister(looking: LookupPool.fake(checking)),
       directoryExists: { path in
         shared.withLock { $0.append(path) }
         return true
-      },
-      explorerDirectories: .testing(exists: { path in
-        own.withLock { $0.append(path) }
-        return true
-      }))
+      })
     let (_, pane) = try fixture.openWindow()
     let created = try record(
       try await fixture.openPane(
@@ -449,10 +463,10 @@ final class FileExplorerWindowTests: XCTestCase {
   /// pane's revision moves, so each kind of change has to move it: another folder, another selected
   /// tab, and another folder of the same name, which changes no tab entry.
   func testAMoveAndASelectionAreEachSaved() async throws {
-    let lister = FolderLister(read: { path, _, report in
+    let lister = faking { path, _, report in
       report(.opened(realPath: path))
       return 0
-    })
+    }
     let fixture = makeFixture(lister: lister)
     let (controller, pane) = try fixture.openWindow()
     _ = try await fixture.openPane(
@@ -495,7 +509,8 @@ final class FileExplorerWindowTests: XCTestCase {
   func testARefusedDescriptionKeepsItsExactBytes() throws {
     let restorers = AppletRestorers([
       FileExplorerApplet.restoration(
-        directories: .testing(), lister: FolderLister())
+        home: DirectoryResolver.testing().home,
+        lister: liveLister())
     ])
 
     for (raw, version, payload) in [

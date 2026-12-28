@@ -1,6 +1,7 @@
 import Darwin
-import FileWatching
 import Foundation
+import LookupPool
+import LookupWire
 import Synchronization
 
 /// One state of a listing. Every snapshot holds all that was read so far, in order, so a reader may
@@ -13,6 +14,9 @@ struct FolderSnapshot: Sendable, Equatable {
     /// The `errno` of the failure. A failed listing holds no entries, so it never passes for a
     /// short or an empty folder.
     case failed(Int32)
+
+    /// The folder could not be checked, so nothing is concluded about it.
+    case unchecked(LookupUnchecked)
   }
 
   var state: State
@@ -22,6 +26,10 @@ struct FolderSnapshot: Sendable, Equatable {
 
   var entries: [FolderEntry]
 
+  /// How much the links had answered when the rows were given their places. A tab places them again
+  /// once the links have answered more.
+  var linksVersion = 0
+
   /// The bytes of every entry's name, for a complete listing. It is built with the listing, off the
   /// main thread, so a pick is pruned at the cost of the pick and not of the folder.
   var names: Set<[UInt8]> = []
@@ -30,201 +38,488 @@ struct FolderSnapshot: Sendable, Equatable {
   var settingApplies = false
 }
 
+/// What a check of a folder found, before a tab shows it.
+enum FolderCheck: Sendable, Equatable {
+  case folder
+
+  /// Not there, or not a folder.
+  case notFolder
+
+  case unchecked(LookupUnchecked)
+
+  /// Nobody wants the answer any more.
+  case withdrawn
+}
+
+/// Where a check under way stands in line, which selecting its tab moves.
+final class FolderCheckPlace: Sendable {
+  private let state: Mutex<(first: Bool, ticket: (any FolderTicket)?)>
+
+  init(first: Bool) {
+    state = Mutex((first, nil))
+  }
+
+  var priority: LookupPriority { state.withLock { $0.first ? .first : .normal } }
+
+  func setFirst(_ first: Bool) {
+    let ticket = state.withLock { state in
+      state.first = first
+
+      return state.ticket
+    }
+
+    ticket?.setPriority(first ? .first : .normal)
+  }
+
+  /// Takes the lookup started at `priority`, and moves it when the check has moved since.
+  func take(_ ticket: any FolderTicket, startedAt priority: LookupPriority) {
+    state.withLock { $0.ticket = ticket }
+
+    if self.priority != priority { ticket.setPriority(self.priority) }
+  }
+}
+
 /// One listing under way.
 struct FolderListingRequest: Sendable {
   /// The listing as it grows. The stream keeps only the newest snapshot, so a slow reader holds no
   /// backlog.
   let snapshots: AsyncStream<FolderSnapshot>
 
-  /// Withdraws a listing that waits for a slot before this returns, and stops one that runs at its
-  /// next entry. Cancelling the task that reads the snapshots does the same, once that task runs.
+  /// Withdraws the listing. Cancelling the task that reads the snapshots does the same, once that
+  /// task runs.
   let cancel: @Sendable () -> Void
 
-  /// Moves a listing that waits for a slot ahead of those that are not first, or back among them.
+  /// Moves a listing that waits for its drive ahead of those that are not first, or back among
+  /// them.
   let setFirst: @Sendable (Bool) -> Void
+
+  /// Starts the drive's helper at once, where it waits to be started again. Only the user's own
+  /// Reload and Try Again call it.
+  let skipRestartWait: @Sendable () -> Void
 }
 
-/// Lists folders off the main thread, on a queue of the explorer's own.
+/// Rows with the links placed among them, and how much the links had answered by then.
+struct PlacedRows: Sendable {
+  var rows: [FolderEntry]?
+  var linksVersion: Int
+}
+
+/// Runs a piece of work away from the main thread. A test supplies its own, to hold the work.
+typealias FolderPlacing = @Sendable (@escaping @Sendable () -> Void) -> Void
+
+/// Lists folders through the lookup helpers. The app has one.
 ///
-/// A listing can park its thread for as long as a dead network mount or a permission prompt takes
-/// to answer. At most `maximumInFlight` run at once, so parked listings cannot use up every thread.
-/// A listing beyond the bound waits for a slot to free. Those marked first, as the selected tab's
-/// is, go before the others, and otherwise they go in the order they arrived. One cancelled while it
-/// waits leaves the line and never starts. One already in the kernel cannot be ended, and it stops
-/// at its next entry. The app has one.
+/// Nothing here looks at a folder. The helper of the folder's drive opens it and reads it, so a
+/// drive that stops answering holds up only its own listings. Each drive's helper bounds how many
+/// run at once, and those marked first, as the selected tab's is, go before the others that wait.
 ///
-/// A listing also starts the watch of the folder it opens, before it reads an entry, so no change
-/// falls between the two. Starting a watch can block as the open does, so it takes the listing's
-/// slot.
+/// A listing given a watch has the helper start it before it reads an entry, so no change falls
+/// between the two. The watch runs in the helper, so starting and ending it block nothing here.
 public final class FolderLister: Sendable {
-  typealias Read =
-    @Sendable (
-      _ path: String, _ isCancelled: () -> Bool, _ report: (FolderReadEvent) -> Void
-    ) -> Int32
-
   /// Says whether System Settings has a switch for a folder macOS refused.
-  typealias SettingApplies = @Sendable (_ path: String) -> Bool
+  typealias SettingApplies = @Sendable (_ path: String) async -> Bool
 
-  public static let defaultMaximumInFlight = 8
-
-  /// How long a drag waits for its files to answer. See `ExplorerTab.allowsDrag`.
+  /// How long a drag waits for its files to answer. See `ExplorerTab.refuseDrag`.
   public static let defaultDragPatience: TimeInterval = 0.5
 
-  private final class Request: Sendable {
-    let path: String
-    let continuation: AsyncStream<FolderSnapshot>.Continuation
-    let cancelled = Atomic<Bool>(false)
-    let first: Atomic<Bool>
-    let watch: FolderWatcher?
-
-    init(
-      path: String, first: Bool, watch: FolderWatcher?,
-      continuation: AsyncStream<FolderSnapshot>.Continuation
-    ) {
-      self.path = path
-      self.watch = watch
-      self.first = Atomic(first)
-      self.continuation = continuation
-    }
-  }
-
-  private struct State {
-    var running = 0
-    var queued: [Request] = []
-  }
+  /// How long a refusal waits to learn whether to name a setting. It names none past this, so a
+  /// home folder on a drive that does not answer cannot hold the message back.
+  static let settingBound: Duration = .seconds(1)
 
   /// The wait of a drag from any folder this lists. Only a UI test gives the app another.
   let dragPatience: TimeInterval
 
-  private let read: Read
+  private let looking: any FolderLooking
   private let settingApplies: SettingApplies
-  private let maximumInFlight: Int
-  private let watching: FolderWatching?
-  private let queue = DispatchQueue(
-    label: "dev.uniterm.file-explorer.listing", qos: .userInitiated, attributes: .concurrent)
-  private let state = Mutex(State())
+  private let schedule: LookupSchedule
+  private let dragWaiting: DragWaiting
 
-  public convenience init(dragPatience: TimeInterval = FolderLister.defaultDragPatience) {
-    self.init(
-      read: { path, isCancelled, report in
-        FolderReader.read(path, isCancelled: isCancelled, report: report)
-      }, watching: .system, dragPatience: dragPatience)
-  }
+  /// Runs the placing of a pane's links among its rows, off the main thread.
+  private let placing: FolderPlacing
 
-  /// With no `watching`, no folder is watched.
-  init(
-    read: @escaping Read, maximumInFlight: Int = FolderLister.defaultMaximumInFlight,
-    settingApplies: @escaping SettingApplies = { FilesAndFolders.holds($0) },
-    watching: FolderWatching? = nil,
-    dragPatience: TimeInterval = FolderLister.defaultDragPatience
+  /// Starts each lookup, since a start reads the mount table.
+  private let starting = DispatchQueue(
+    label: "dev.uniterm.file-explorer.lookups", qos: .userInitiated)
+
+  /// Holds what every listing still has to take in.
+  private let taking = DispatchGroup()
+
+  public convenience init(
+    looking: LookupPool, dragPatience: TimeInterval = FolderLister.defaultDragPatience
   ) {
+    self.init(looking: looking as any FolderLooking, dragPatience: dragPatience)
+  }
+
+  init(
+    looking: any FolderLooking, settingApplies: SettingApplies? = nil,
+    dragPatience: TimeInterval = FolderLister.defaultDragPatience,
+    schedule: @escaping LookupSchedule = LookupPool.systemSchedule,
+    placing: @escaping FolderPlacing = FolderLister.placeInBackground,
+    dragWaiting: @escaping DragWaiting = DragCheck.systemWaiting
+  ) {
+    self.looking = looking
     self.dragPatience = dragPatience
-    self.read = read
-    self.settingApplies = settingApplies
-    self.maximumInFlight = max(1, maximumInFlight)
-    self.watching = watching
+    self.schedule = schedule
+    self.dragWaiting = dragWaiting
+    self.placing = placing
+    self.settingApplies =
+      settingApplies ?? { path in
+        guard let path = LookupPath(path) else { return false }
+
+        return await FilesAndFolders.holds(path, looking: looking)
+      }
   }
 
-  /// A watch for one folder, which a listing that is given it starts. `onChange` runs off the main
+  static let placeInBackground: FolderPlacing = { work in
+    DispatchQueue.global(qos: .userInitiated).async(execute: work)
+  }
+
+  /// A watch for one folder, which a listing that is given it starts. `onEvent` runs off the main
   /// thread.
-  func makeWatch(onChange: @escaping @Sendable () -> Void) -> FolderWatcher? {
-    watching.map { FolderWatcher($0, onChange: onChange) }
+  func makeWatch(
+    onEvent: @escaping @Sendable (LookupWatchEvent) -> Void
+  ) -> LookupWatchHandle {
+    looking.makeFolderWatch(deliver: onEvent)
   }
 
-  func list(_ path: String, first: Bool = true, watch: FolderWatcher? = nil) -> FolderListingRequest
-  {
+  /// What the links of one folder lead to, which each listing that is given it asks.
+  func makeLinks(onChange: @escaping @Sendable () -> Void) -> FolderLinks {
+    FolderLinks(looking: looking, schedule: schedule, onChange: onChange)
+  }
+
+  /// Places the links that have answered among `rows`, off the caller's actor. The rows are nil
+  /// when none of them moves or changes.
+  func place(_ rows: [FolderEntry], with links: FolderLinks) async -> PlacedRows {
+    await withCheckedContinuation { continuation in
+      placing {
+        let version = links.version
+        let placed = links.place(rows)
+
+        continuation.resume(
+          returning: PlacedRows(rows: placed == rows ? nil : placed, linksVersion: version))
+      }
+    }
+  }
+
+  /// Whether a folder and these names in it answer within `patience`. It blocks the caller until
+  /// then at the latest, and needs nothing from the main thread, which calls it. See `DragCheck`.
+  func checkDrag(folder: LookupPath, names: [Data], patience: TimeInterval) -> DragCheck.Result {
+    DragCheck(
+      looking: looking, folder: folder, names: names, patience: patience, waiting: dragWaiting
+    ).wait()
+  }
+
+  /// What is at a path, as a folder to show. A cancelled task withdraws the check.
+  ///
+  /// Checks and listings start in the order they are asked for. The check runs on its caller's actor
+  /// up to its first wait, so that order holds for it too.
+  func check(
+    _ path: String, place: FolderCheckPlace, isolation: isolated (any Actor)? = #isolation
+  ) async -> FolderCheck {
+    guard let asked = LookupPath(path) else { return .notFolder }
+
+    let waiting = LookupWaiting()
+    let answer = await withTaskCancellationHandler {
+      await withCheckedContinuation(isolation: isolation) { continuation in
+        waiting.set(continuation)
+
+        starting.async { [looking] in
+          let priority = place.priority
+          let ticket = looking.look(up: .info(asked, followsLink: true), priority: priority) {
+            if case .finished(let answer) = $0 { waiting.resume(answer) }
+          }
+
+          place.take(ticket, startedAt: priority)
+          waiting.set { ticket.withdraw() }
+        }
+      }
+    } onCancel: {
+      waiting.cancel()
+    }
+
+    switch answer {
+    case .yes(.info(let info, _)): return info.kind == .folder ? .folder : .notFolder
+    case .yes, .no: return .notFolder
+    case .unchecked(.withdrawn), .unchecked(.quitting): return .withdrawn
+    case .unchecked(let reason): return .unchecked(reason)
+    }
+  }
+
+  func list(
+    _ path: String, first: Bool = true, watch: LookupWatchHandle? = nil, links: FolderLinks? = nil
+  ) -> FolderListingRequest {
     let (stream, continuation) = AsyncStream.makeStream(
       of: FolderSnapshot.self, bufferingPolicy: .bufferingNewest(1))
-    let request = Request(path: path, first: first, watch: watch, continuation: continuation)
-    let cancel: @Sendable () -> Void = { [weak self] in
-      request.cancelled.store(true, ordering: .relaxed)
-      self?.withdraw(request)
-      request.continuation.finish()
-    }
+    let listing = Listing(
+      lister: self, first: first, watch: watch, links: links, continuation: continuation)
 
     continuation.onTermination = { termination in
-      if case .cancelled = termination { cancel() }
+      if case .cancelled = termination { listing.cancel() }
     }
 
-    let start = state.withLock { state -> Bool in
-      // A cancel that came before this lock found nothing to withdraw, so it is seen here.
-      guard !request.cancelled.load(ordering: .relaxed) else { return false }
+    if let asked = LookupPath(path) {
+      starting.async { listing.start(asked) }
+    } else {
+      continuation.yield(FolderSnapshot(state: .failed(ENOENT), realPath: nil, entries: []))
+      continuation.finish()
+    }
 
-      guard state.running < maximumInFlight else {
-        state.queued.append(request)
+    return FolderListingRequest(
+      snapshots: stream, cancel: { listing.cancel() }, setFirst: { listing.setFirst($0) },
+      skipRestartWait: { listing.skipRestartWait() })
+  }
+
+  /// Returns once every listing and check asked for so far has started its lookup, and what has
+  /// reached a listing or a watch is handed on. Tests use it.
+  func settle() {
+    starting.sync {}
+    looking.settle()
+    taking.wait()
+  }
+
+  private func settingApplies(within path: String) async -> Bool {
+    await withTaskGroup(of: Bool.self) { group in
+      group.addTask { await self.settingApplies(path) }
+      group.addTask {
+        await self.pass(Self.settingBound)
         return false
       }
 
-      state.running += 1
-      return true
-    }
+      let first = await group.next() ?? false
+      group.cancelAll()
 
-    if start { launch(request) }
-
-    return FolderListingRequest(
-      snapshots: stream, cancel: cancel,
-      setFirst: { request.first.store($0, ordering: .relaxed) })
-  }
-
-  private func withdraw(_ request: Request) {
-    state.withLock { state in
-      state.queued.removeAll { $0 === request }
+      return first
     }
   }
 
-  private func launch(_ request: Request) {
-    queue.async { [self] in
-      run(request)
-      finish()
-    }
+  /// Returns once `duration` has passed, or the task is cancelled.
+  private func pass(_ duration: Duration) async {
+    let (passed, pass) = AsyncStream.makeStream(of: Void.self)
+    let cancel = schedule(duration) { pass.finish() }
+
+    for await _ in passed {}
+
+    cancel()
   }
 
-  private func run(_ request: Request) {
-    let isCancelled = { request.cancelled.load(ordering: .relaxed) }
+  /// One listing, from its lookup to its last snapshot.
+  private final class Listing: Sendable {
+    private struct Control {
+      var ticket: (any FolderTicket)?
+      var isCancelled = false
+      var first: Bool
 
-    guard !isCancelled() else { return }
+      var skipsRestartWait = false
 
-    var realPath: String?
-    var entries: [FolderEntry] = []
+      /// The path the listing was asked for.
+      var asked: String?
+    }
 
-    let failure = read(request.path, isCancelled) { event in
+    /// What has arrived. Only `queue` changes it.
+    private struct Collected {
+      var collector = FolderCollector()
+      var realPath: LookupPath?
+      var entries: [FolderEntry] = []
+      var isOpen = false
+
+      /// The most entries a snapshot of this listing has held.
+      var shown = 0
+
+      /// How much the links had answered when `entries` were last placed.
+      var linksVersion = 0
+    }
+
+    private let lister: FolderLister
+    private let watch: LookupWatchHandle?
+    private let links: FolderLinks?
+    private let continuation: AsyncStream<FolderSnapshot>.Continuation
+    private let control: Mutex<Control>
+    private let collected = Mutex(Collected())
+
+    /// Takes the events in order and off the pool's queue, which every lookup shares.
+    private let queue = DispatchQueue(
+      label: "dev.uniterm.file-explorer.listing", qos: .userInitiated)
+
+    init(
+      lister: FolderLister, first: Bool, watch: LookupWatchHandle?, links: FolderLinks?,
+      continuation: AsyncStream<FolderSnapshot>.Continuation
+    ) {
+      self.lister = lister
+      self.watch = watch
+      self.links = links
+      self.continuation = continuation
+      control = Mutex(Control(first: first))
+    }
+
+    private var isCancelled: Bool { control.withLock { $0.isCancelled } }
+
+    func start(_ path: LookupPath) {
+      let (cancelled, first) = control.withLock { control in
+        control.asked = path.text
+
+        return (control.isCancelled, control.first)
+      }
+
+      guard !cancelled else { return }
+
+      let ticket = lister.looking.look(
+        up: .list(path, watch: watch), priority: first ? .first : .normal
+      ) { event in
+        self.queue.async(group: self.lister.taking) { self.take(event) }
+      }
+
+      let after = control.withLock { control in
+        control.ticket = ticket
+
+        return (control.isCancelled, control.first, control.skipsRestartWait)
+      }
+
+      if after.0 { ticket.withdraw() }
+      if after.1 != first { ticket.setPriority(after.1 ? .first : .normal) }
+      if after.2 { ticket.skipRestartWait() }
+    }
+
+    func cancel() {
+      let ticket = control.withLock { control in
+        control.isCancelled = true
+
+        return control.ticket
+      }
+
+      ticket?.withdraw()
+      continuation.finish()
+    }
+
+    func setFirst(_ first: Bool) {
+      let ticket = control.withLock { control in
+        control.first = first
+
+        return control.ticket
+      }
+
+      ticket?.setPriority(first ? .first : .normal)
+    }
+
+    func skipRestartWait() {
+      let ticket = control.withLock { control in
+        control.skipsRestartWait = true
+
+        return control.ticket
+      }
+
+      ticket?.skipRestartWait()
+    }
+
+    private func take(_ event: LookupEvent) {
+      guard !isCancelled else { return }
+
       switch event {
-      case .opened(let opened):
-        realPath = opened
+      case .opened(let realPath, _):
+        open(realPath)
 
-        if let opened { request.watch?.arm(opened) }
+      case .restarted:
+        collected.withLock { $0.entries = [] }
 
       case .entries(let batch):
-        entries = FolderOrder.merging(entries, batch)
-        request.continuation.yield(
-          FolderSnapshot(state: .reading, realPath: realPath, entries: entries))
+        add(batch)
+
+      case .finished(let answer):
+        finish(answer)
+
+      case .watching, .changed, .watchLost:
+        break
       }
     }
 
-    var last =
-      failure == 0
-      ? FolderSnapshot(state: .complete, realPath: realPath, entries: entries)
-      : FolderSnapshot(state: .failed(failure), realPath: nil, entries: [])
+    private func open(_ realPath: LookupPath?) {
+      collected.withLock { collected in
+        // A second one follows a crash, and the listing starts over.
+        if collected.isOpen { collected.entries = [] }
 
-    if failure == 0 { last.names = Set(entries.lazy.map(\.rowKey)) }
-    if failure == EPERM { last.settingApplies = settingApplies(realPath ?? request.path) }
-
-    request.continuation.yield(last)
-    request.continuation.finish()
-  }
-
-  private func finish() {
-    let next = state.withLock { state -> Request? in
-      guard !state.queued.isEmpty else {
-        state.running -= 1
-        return nil
+        collected.isOpen = true
+        collected.realPath = realPath
       }
-
-      let next = state.queued.firstIndex { $0.first.load(ordering: .relaxed) }
-
-      return state.queued.remove(at: next ?? state.queued.startIndex)
     }
 
-    if let next { launch(next) }
+    private func add(_ batch: [LookupEntry]) {
+      let (entries, snapshot, folder) = collected.withLock { collected in
+        var entries = collected.collector.entries(batch)
+
+        // The rows held keep their places, so only a link that answered since the last batch moves.
+        if let links {
+          let version = links.version
+
+          if version != collected.linksVersion {
+            collected.linksVersion = version
+            collected.entries = links.place(collected.entries)
+          }
+
+          links.apply(to: &entries)
+        }
+
+        collected.entries = FolderOrder.merging(collected.entries, entries)
+
+        // After a crash the rows on screen stay until the new read has as many.
+        var snapshot: FolderSnapshot?
+
+        if collected.entries.count > collected.shown {
+          collected.shown = collected.entries.count
+          snapshot = FolderSnapshot(
+            state: .reading, realPath: collected.realPath?.text, entries: collected.entries,
+            linksVersion: collected.linksVersion)
+        }
+
+        return (entries, snapshot, collected.realPath)
+      }
+
+      if let folder { links?.look(up: entries, in: folder) }
+      if let snapshot { continuation.yield(snapshot) }
+    }
+
+    private func finish(_ answer: LookupAnswer) {
+      let (realPath, entries) = collected.withLock { ($0.realPath, $0.entries) }
+
+      switch answer {
+      case .yes:
+        // Read first, so an answer that comes while the rows are placed is placed again.
+        let version = links?.version ?? 0
+        var last = FolderSnapshot(
+          state: .complete, realPath: realPath?.text,
+          entries: links?.place(entries) ?? entries, linksVersion: version)
+        last.names = Set(entries.lazy.map(\.rowKey))
+        links?.keep(Set(entries.lazy.filter(\.isLink).map(\.nameBytes)))
+        deliver(last)
+
+      case .no(let failure):
+        let code: Int32 =
+          if case .posix(let code) = failure { code } else { ENOTDIR }
+        links?.keep([])
+
+        guard code == EPERM, let path = realPath?.text ?? asked else {
+          deliver(FolderSnapshot(state: .failed(code), realPath: nil, entries: []))
+          return
+        }
+
+        Task {
+          var last = FolderSnapshot(state: .failed(code), realPath: nil, entries: [])
+          last.settingApplies = await lister.settingApplies(within: path)
+          deliver(last)
+        }
+
+      case .unchecked(.withdrawn), .unchecked(.quitting):
+        continuation.finish()
+
+      case .unchecked(let reason):
+        links?.keep([])
+        deliver(FolderSnapshot(state: .unchecked(reason), realPath: nil, entries: []))
+      }
+    }
+
+    private var asked: String? { control.withLock { $0.asked } }
+
+    private func deliver(_ last: FolderSnapshot) {
+      continuation.yield(last)
+      continuation.finish()
+    }
   }
 }

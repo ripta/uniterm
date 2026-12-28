@@ -19,7 +19,7 @@ extension FileExplorerApplet: TabOpening, GroupMarkedTabOwning {
   public var tabsStartInDirectory: Bool { true }
 
   /// Opens a tab after the selected one and selects it. With no directory named it starts in the
-  /// selected tab's folder, which the explorer checks through its own resolver, so this answers at
+  /// selected tab's folder, which a lookup helper checks, so this answers at
   /// once. The user's own tab takes the keyboard. A program's tab takes it only when the pane held
   /// it.
   @discardableResult

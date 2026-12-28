@@ -177,11 +177,12 @@ final class FolderWatcherTests: XCTestCase {
     let watcher = watcher()
 
     streams.fail(true)
-    watcher.arm("/w/g")
+    XCTAssertFalse(watcher.arm("/w/g"))
     XCTAssertEqual(streams.live, [])
 
     streams.fail(false)
-    watcher.arm("/w/g")
+    XCTAssertTrue(watcher.arm("/w/g"))
+    XCTAssertTrue(watcher.arm("/w/g"))
     XCTAssertEqual(streams.live, ["/w/g"])
     watcher.stop()
   }
@@ -193,7 +194,7 @@ final class FolderWatcherTests: XCTestCase {
     streams.deliver(to: "/w/f", [("/w/f/a", kFSEventStreamEventFlagItemCreated)])
     watcher.stop()
     streams.clock.advance(by: 60)
-    watcher.arm("/w/g")
+    XCTAssertFalse(watcher.arm("/w/g"))
 
     XCTAssertEqual(reports.total, 0)
     XCTAssertEqual(streams.opened, ["/w/f"])

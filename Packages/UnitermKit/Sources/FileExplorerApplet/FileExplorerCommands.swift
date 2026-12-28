@@ -29,5 +29,9 @@ extension FileExplorerApplet {
         name: "go-home", title: "Go to Home Folder", home: .applet,
         isAvailable: { $0 is FileExplorerApplet },
         run: { ($0 as? FileExplorerApplet)?.tab.goHome() }),
+      AppletCommand(
+        name: "reload", title: "Reload Folder", key: KeyChord("r"), home: .view,
+        isAvailable: { ($0 as? FileExplorerApplet)?.folder.state == .shown },
+        run: { ($0 as? FileExplorerApplet)?.tab.reload() }),
     ])
 }

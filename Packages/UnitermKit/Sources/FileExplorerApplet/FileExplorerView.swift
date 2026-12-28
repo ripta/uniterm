@@ -24,6 +24,7 @@ final class FileExplorerView: NSView {
   private(set) var problemBack = NSButton()
   private(set) var problemEnclosing = NSButton()
   private(set) var problemHome = NSButton()
+  private(set) var problemRetry = NSButton()
 
   /// The message and its ways out.
   private let problemStack = NSStackView()
@@ -51,10 +52,19 @@ final class FileExplorerView: NSView {
   /// window becomes key while the keyboard is here.
   var onTakeFocus: (() -> Void)?
 
+  /// Runs when the pane may have lost focus: the keyboard moved, the window stopped being key, or
+  /// the view left it. The keyboard may only have moved inside the pane.
+  var onLoseFocus: (() -> Void)?
+
+  private var responderWatch: NSKeyValueObservation?
+
   /// The ways out the path bar, the waiting view, and the message offer.
   var onBack: (() -> Void)?
   var onEnclosing: (() -> Void)?
   var onHome: (() -> Void)?
+
+  /// Runs when the user asks for a folder that could not be checked to be listed again.
+  var onReload: (() -> Void)?
 
   /// Asks VoiceOver to read a failure as it appears. A test reads what would be said.
   var postAnnouncement: (String) -> Void = { text in
@@ -87,12 +97,26 @@ final class FileExplorerView: NSView {
 
     let center = NotificationCenter.default
     center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+    center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+    responderWatch = nil
 
     if let window {
       center.addObserver(
         self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification,
         object: window)
+      center.addObserver(
+        self, selector: #selector(windowResignedKey), name: NSWindow.didResignKeyNotification,
+        object: window)
+      responderWatch = window.observe(\.firstResponder) { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.onLoseFocus?() }
+      }
+    } else {
+      onLoseFocus?()
     }
+  }
+
+  @objc private func windowResignedKey() {
+    onLoseFocus?()
   }
 
   @objc private func windowBecameKey() {
@@ -156,12 +180,21 @@ final class FileExplorerView: NSView {
       title: "Go to Home Folder", identifier: "file-explorer-message-home-button"
     ) { [weak self] in self?.onHome?() }
 
+    // macOS asks once about a folder it protects, so only a folder that could not be checked offers
+    // another try.
+    //
+    // The button refuses focus under the first case of "Keyboard Focus" in the interface guidelines.
+    // The pane beside it keeps the keyboard, and Reload Folder in the View menu does what it does.
+    problemRetry = PaneActionButton(
+      title: "Try Again", identifier: "file-explorer-message-retry-button"
+    ) { [weak self] in self?.onReload?() }
+
     problemStack.orientation = .vertical
     problemStack.alignment = .centerX
     problemStack.spacing = 10
     problemStack.translatesAutoresizingMaskIntoConstraints = false
 
-    for view in [message, problemBack, problemEnclosing, problemHome] {
+    for view in [message, problemRetry, problemBack, problemEnclosing, problemHome] {
       problemStack.addArrangedSubview(view)
     }
 
@@ -240,6 +273,7 @@ final class FileExplorerView: NSView {
       switch (folder.state, tab.listing?.state) {
       case (.shown, .failed(let code)):
         FolderProblem(failure: code, settingApplies: tab.listing?.settingApplies ?? false)
+      case (.shown, .unchecked(let reason)): .unchecked(reason)
       default: nil
       }
     let failure = problem?.message(folder: path)
@@ -268,6 +302,13 @@ final class FileExplorerView: NSView {
     message.stringValue = failure ?? ""
     message.isHidden = failure == nil
     problemStack.isHidden = failure == nil
+
+    if case .unchecked = problem {
+      problemRetry.isHidden = false
+    } else {
+      problemRetry.isHidden = true
+    }
+
     problemScroll.isHidden = failure == nil
 
     listing.show(listed?.entries ?? [], picked: tab.picked, visit: tab.visit)

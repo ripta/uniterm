@@ -9,6 +9,7 @@ import DirectoryResolution
 import FileExplorerApplet
 import FileRouting
 import ImageViewerApplet
+import LookupPool
 import MapViewerApplet
 import OSLog
 import PlaceSearch
@@ -36,10 +37,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// The app's resolver of directories. Every terminal start, panel start folder, script, layout,
   /// and reopen checks a directory through it, off the main thread.
   private let directories: DirectoryResolver
-
-  /// The resolver only File Explorer panes check through, with its own queue and bound. An explorer
-  /// folder parked on a dead mount therefore holds back no terminal's check.
-  private let explorerDirectories: DirectoryResolver
   private var appearance: AppearanceController?
   private var appearanceToken: UUID?
   private var paletteSync: TerminalPaletteSync?
@@ -47,6 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// Ends the app's children if the app dies without cleaning up. An orderly quit stands it down.
   private var childGuard: ChildGuardClient?
+
+  /// The one owner of the lookup helpers. A helper starts with the first lookup on its drive.
+  private let lookupPool = LookupPool()
   private var windowSet: WindowSet?
   private var routedOpener: RoutedOpener?
   private var launchOpens: LaunchOpenCoordinator?
@@ -96,7 +96,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     self.defaults = defaults
     self.settings = SettingsStore(defaults: defaults)
     self.directories = Self.makeDirectoryResolver(debugEnvironment)
-    self.explorerDirectories = Self.makeDirectoryResolver(debugEnvironment)
     super.init()
 
     #if DEBUG
@@ -166,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   #endif
 
-  /// One of the app's two resolvers. UI tests set `UNITERM_TEST_STALLED_DIRECTORY` to a folder whose checks
+  /// The app's resolver of directories. UI tests set `UNITERM_TEST_STALLED_DIRECTORY` to a folder whose checks
   /// never answer, as a dead network mount's would. Only debug builds honor it.
   private static func makeDirectoryResolver(_ environment: [String: String]) -> DirectoryResolver {
     #if DEBUG
@@ -180,14 +179,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// The lister that every File Explorer pane shares. UI tests set `UNITERM_TEST_DRAG_PATIENCE` to
   /// raise how long its drags wait. Only debug builds honor it.
-  private static func makeFolderLister(_ environment: [String: String]) -> FolderLister {
+  private static func makeFolderLister(
+    _ environment: [String: String], looking: LookupPool
+  ) -> FolderLister {
     #if DEBUG
       if let patience = DragPatienceTestHook.patience(environment: environment) {
-        return FolderLister(dragPatience: patience)
+        return FolderLister(looking: looking, dragPatience: patience)
       }
     #endif
 
-    return FolderLister()
+    return FolderLister(looking: looking)
   }
 
   /// UI tests set `UNITERM_TERMINAL_DIR` so the generated terminal config stays out of the
@@ -692,8 +693,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     let directories = self.directories
-    let explorerDirectories = self.explorerDirectories
-    let folderLister = Self.makeFolderLister(debugEnvironment)
+    let folderLister = Self.makeFolderLister(debugEnvironment, looking: lookupPool)
     let canvasExportPicker = canvasSavePicker()
 
     // Canvases keep their scenes beside the layout file. The layout's persistence turns the store's
@@ -716,8 +716,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       ReplApplet.restoration(engine: engine, services: replServices, directories: directories),
       QuestionsApplet.restoration(),
       CanvasApplet.restoration(sidecars: canvasSidecars, savePicker: canvasExportPicker),
-      FileExplorerApplet.restoration(
-        directories: explorerDirectories, lister: folderLister),
+      FileExplorerApplet.restoration(home: directories.home, lister: folderLister),
     ]
 
     #if DEBUG
@@ -769,9 +768,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return CanvasApplet(savePicker: canvasExportPicker, sidecars: canvasSidecars)
 
       case .fileExplorer:
-        return FileExplorerApplet(
-          start: directory, directories: explorerDirectories,
-          lister: folderLister)
+        return FileExplorerApplet(start: directory, home: directories.home, lister: folderLister)
 
       case .hosted(let typeID):
         #if DEBUG
@@ -862,8 +859,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           file, startDirectory: startDirectory, directories: directories, picker: picker)
       },
       FileExplorerApplet.typeDeclaration.typeID: { folder, _ in
-        FileExplorerApplet(
-          showing: folder.path, directories: explorerDirectories, lister: folderLister)
+        FileExplorerApplet(showing: folder.path, home: directories.home, lister: folderLister)
       },
     ]
 
@@ -1098,6 +1094,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     scriptHost?.stop()
     layoutPersistence?.saveForQuit()
     terminalEngine?.removeConfigFile()
+    lookupPool.endAll()
 
     // Last, so the guard sweeps nothing of an app that ended in order. After a crash it does what an
     // orderly quit does to a terminal: it continues and hangs up the session, then ends the login.

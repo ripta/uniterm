@@ -214,6 +214,12 @@ final class BrowserInputTests: XCTestCase {
 
     XCTAssertEqual(reply["events"], .number(2), "a change and the end of the gesture")
 
+    // The page listens passively, so WebKit can scroll before the page's script hears the wheel.
+    // Neither one says that the other has happened.
+    await harness.eventuallyAsync("the wheel reaches the page") {
+      ((try? await self.log(owned)) ?? []).contains { $0.first as? String == "wheel" }
+    }
+
     await harness.eventuallyAsync("the page scrolls") {
       ((try? await self.value(owned, "window.scrollY")) as? Double ?? 0) > 0
     }

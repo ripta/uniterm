@@ -43,6 +43,24 @@ combination is proven here.
 - Read [docs/saved-state.md](docs/saved-state.md) before changing what uniterm or an applet saves. It says when a
   version is bumped and what a build keeps when it cannot read saved data.
 
+## Retries
+
+These rules cover retries in uniterm's own code. "Flaky Tests" below covers tests and CI jobs.
+
+- Every automatic retry has a limit on its tries or its total time. When the limit runs out, the failure is shown with a
+  way to try again.
+- A retry may go on without a limit only when it is cheap, its wait is capped, and it ends with its owner, such as a
+  pane. Its design says why.
+- Waits grow exponentially, up to a stated longest wait. The first retry may be immediate. A short wait for something
+  local, such as a lock, may use a fixed interval with a limit on the total.
+- Who is waiting sets the longest wait. When a user is waiting, it is a few seconds, and the total is limited too.
+  Background work may wait minutes or hours.
+- State when the count of failures resets, such as after 10 seconds of healthy running. A user's own Try Again starts at
+  once.
+- A server's `Retry-After` can lengthen a wait, never shorten it. Add jitter when many clients could retry against the
+  same server.
+- Retry only what is safe to repeat and might succeed the next time. A refusal or invalid input fails at once.
+
 ## UI Feedback
 
 uniterm is UI-heavy, so the user's hands-on reviews produce a steady stream of tweaks.

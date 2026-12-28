@@ -43,9 +43,16 @@ final class FileExplorerCommandsTests: XCTestCase {
     }
 
     XCTAssertEqual(
-      folderCommands.map(\.title), ["Back", "Enclosing Folder", "Go to Home Folder"])
-    XCTAssertEqual(folderCommands.map(\.key), [nil, KeyChord("\u{F700}"), nil])
-    XCTAssertTrue(folderCommands.allSatisfy { $0.listedInPalette && $0.home == .applet })
+      folderCommands.map(\.title),
+      ["Back", "Enclosing Folder", "Go to Home Folder", "Reload Folder"])
+    XCTAssertEqual(folderCommands.map(\.key), [nil, KeyChord("\u{F700}"), nil, KeyChord("r")])
+    XCTAssertTrue(folderCommands.allSatisfy(\.listedInPalette))
+    XCTAssertEqual(folderCommands.map(\.home), [.applet, .applet, .applet, .view])
+
+    // Reload reads alike wherever it is, and sits in the same menu.
+    let reload = try XCTUnwrap(commandSet("browser").commands.first { $0.name == "reload" })
+    XCTAssertEqual(folderCommands.last?.key, reload.key)
+    XCTAssertEqual(folderCommands.last?.home, reload.home)
 
     XCTAssertEqual(
       folderCommands.first?.title,

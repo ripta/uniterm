@@ -53,8 +53,8 @@ Terms used across uniterm's docs and specs. Each entry links to the proposal or 
 - **External wire.** A wire to a program deployed apart from uniterm, ScriptWire and the exec wire. Its version is an
   external version. At version 0 it makes no compatibility promise. From version 1 it stays compatible across versions,
   per ADR-13.
-- **Internal wire.** A wire whose two ends ship in the uniterm bundle, DocumentWire, ImageWire, and ListWire. Its
-  version is an internal version, and it refuses any version but its own.
+- **Internal wire.** A wire whose two ends ship in the uniterm bundle, DocumentWire, ImageWire, ListWire, and
+  LookupWire. Its version is an internal version, and it refuses any version but its own.
 - **External version.** A version that a program or file uniterm does not build names or checks. These are
   ScriptWire's, the exec wire's, each applet command schema's, `uniterm/api-version`, the controller descriptor
   format. It stays at 0 until uniterm's maintainers declare it version 1, per UTERM-063.

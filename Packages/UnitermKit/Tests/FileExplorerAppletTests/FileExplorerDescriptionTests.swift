@@ -10,7 +10,7 @@ import XCTest
 final class FileExplorerDescriptionTests: XCTestCase {
   private let restorers = AppletRestorers([
     FileExplorerApplet.restoration(
-      directories: .testing(), lister: .testing()
+      home: testHome, lister: .testing()
     )
   ])
 
@@ -36,8 +36,7 @@ final class FileExplorerDescriptionTests: XCTestCase {
   /// later one could then not read.
   func testANewPaneSavesItsFolderAsPayloadVersionOne() {
     let applet = FileExplorerApplet(
-      start: .resolved(.testing("/synthetic/project")), directories: .testing(),
-      lister: .testing())
+      start: .resolved(.testing("/synthetic/project")), home: testHome, lister: .testing())
 
     XCTAssertEqual(applet.describe(), description(tabs: [tab("/synthetic/project")]))
   }
@@ -61,8 +60,8 @@ final class FileExplorerDescriptionTests: XCTestCase {
     defer { gate.openAll() }
 
     let applet = FileExplorerApplet(
-      restoring: try FileExplorerDescription.restore(saved), directories: gate.resolver(),
-      lister: .testing())
+      restoring: try FileExplorerDescription.restore(saved), home: testHome,
+      lister: .testing(info: gate.info))
 
     XCTAssertEqual(applet.title, "two")
     XCTAssertEqual(applet.publishedTabs.all.map(\.title), ["one", "two"])

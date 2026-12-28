@@ -8,26 +8,19 @@
 # own file, no `Codable`, and no literal conformance. The resolver itself is built in one place in
 # the app, so no resolver checks directories on its own.
 #
-# The app builds two. One checks for every terminal, panel, script, and layout. The other is File
-# Explorer's alone, with its own queue and bound, so a folder parked on a dead mount there holds back
-# no terminal's check.
-#
 # The checks:
 #   1. TerminalLaunch.workingDirectory and TerminalLaunch.fallbackDirectory are ResolvedDirectory.
 #   2. ResolvedDirectory has only a fileprivate initializer.
 #   3. No type conforms ResolvedDirectory to Codable, Decodable, Encodable, or a literal protocol.
 #   4. DirectoryResolver is constructed only in the app delegate and its debug hook, and in the
 #      resolver's own module.
-#   5. The app delegate makes its two resolvers once each, as `directories` and
-#      `explorerDirectories`, and builds one only inside `makeDirectoryResolver`. Every File Explorer
-#      call takes `explorerDirectories`, and the delegate names it nowhere else.
+#   5. The app delegate makes its one resolver once, as `directories`, and builds one only inside
+#      `makeDirectoryResolver`.
 #
 # The checks read text and do not parse Swift, so they miss what only types or values show:
 #   - A construction with an inferred type, such as `.init()`, or through a type alias.
-#   - A construction or a use inside a string interpolation. A string nested in an interpolation,
+#   - A construction inside a string interpolation. A string nested in an interpolation,
 #     or a regex literal that holds a quote or `//`, can also hide the code after it.
-#   - The explorer's resolver reaching another caller as a value, such as through a closure that
-#     captures `self` or what a function returns.
 #
 # Usage: scripts/check-resolved-directory.sh [root]
 #        scripts/check-resolved-directory.sh --self-test
@@ -38,7 +31,7 @@ set -euo pipefail
 RESOLVER="Packages/UnitermKit/Sources/DirectoryResolution/DirectoryResolver.swift"
 LAUNCH="Packages/UnitermKit/Sources/TerminalSurface/TerminalSession.swift"
 
-# Prints one finding per line for the resolvers the app delegate makes and where it hands them.
+# Prints one finding per line for the resolvers the app delegate makes.
 # Comments go and strings are emptied first, so neither hides a line of code nor passes for one.
 scan_delegate() {
   perl -0777 -e '
@@ -57,15 +50,12 @@ scan_delegate() {
           | (?<block> /\* (?: (?&block) | (?! /\* | \*/ ) . )*+ \*/ ) )
     }{ defined $+{string} ? q("") : " " }gsex;
 
-    # Each resolver is made once, by the maker.
-    my %made;
+    # The resolver is made once, by the maker.
     my $mentions = () = $text =~ /(?<!func )\bmakeDirectoryResolver\b/g;
-    $made{$_}++
-      for $text =~ /\bself\.(directories|explorerDirectories)\s*=\s*Self\.makeDirectoryResolver\s*\(/g;
-    my $kept = ($made{directories} || 0) + ($made{explorerDirectories} || 0);
+    my $kept = () = $text =~ /\bself\.directories\s*=\s*Self\.makeDirectoryResolver\s*\(/g;
 
-    if ($mentions != $kept || grep { $_ > 1 } values %made) {
-      print "makes a resolver beyond directories and explorerDirectories.\n";
+    if ($mentions != $kept || $kept > 1) {
+      print "makes a resolver beyond directories.\n";
     }
 
     # Only the body of the maker builds one.
@@ -76,32 +66,6 @@ scan_delegate() {
       print "constructs a DirectoryResolver outside makeDirectoryResolver.\n";
     }
 
-    # File Explorer takes the resolver of its own. Its own argument counts, not one of a nested call.
-    my $bare = 0;
-    $text =~ s{
-      \b FileExplorerApplet (?: \.restoration | \.init )? \s* (?<args> \( (?: [^()]++ | (?&args) )* \) )
-    }{
-      my $call = $&;
-      my $own = substr($+{args}, 1, -1);
-      1 while $own =~ s/\([^()]*\)//g;
-
-      $bare++ unless $own =~ /\bdirectories:\s*explorerDirectories\s*(?:,|$)/;
-      $call =~ s/\bdirectories:\s*explorerDirectories\b(?!\s*[.?!])/directories: handed/;
-      $call;
-    }gex;
-
-    if ($bare) {
-      print "builds File Explorer without explorerDirectories.\n";
-    }
-
-    # Any other mention, such as an alias, could carry it elsewhere.
-    $text =~ s/\bprivate\s+let\s+explorerDirectories\s*:\s*DirectoryResolver\b//g;
-    $text =~ s/\bself\.explorerDirectories\s*=\s*Self\.makeDirectoryResolver\b//g;
-    $text =~ s/\blet\s+explorerDirectories\s*=\s*self\.explorerDirectories\b(?!\s*[.?!])//g;
-
-    if ($text =~ /\bexplorerDirectories\b/) {
-      print "hands explorerDirectories to something other than File Explorer.\n";
-    }
   ' "$1"
 }
 
@@ -214,17 +178,12 @@ self_test() {
     delegate
   }
 
-  # An app delegate that makes both resolvers, with any extra lines after.
+  # An app delegate that makes its resolver, with any extra lines after.
   delegate() {
     {
       printf 'private let directories: DirectoryResolver\n'
-      printf 'private let explorerDirectories: DirectoryResolver\n'
       printf 'self.directories = Self.makeDirectoryResolver(environment)\n'
-      printf 'self.explorerDirectories = Self.makeDirectoryResolver(environment)\n'
       printf 'func makeDirectoryResolver() -> DirectoryResolver {\n  return DirectoryResolver()\n}\n'
-      printf 'let explorerDirectories = self.explorerDirectories\n'
-      printf 'FileExplorerApplet.restoration(directories: explorerDirectories)\n'
-      printf 'FileExplorerApplet(\n  start: directory, directories: explorerDirectories)\n'
       printf '%s\n' "$@"
     } >"$scratch/case/App/AppDelegate.swift"
   }
@@ -305,35 +264,19 @@ self_test() {
   expect "a second resolver" reject "constructs a DirectoryResolver"
 
   seed
-  delegate 'let third = Self.makeDirectoryResolver(environment)'
-  expect "a third resolver" reject "beyond directories and explorerDirectories"
+  delegate 'let second = Self.makeDirectoryResolver(environment)'
+  expect "a second resolver from the maker" reject "beyond directories"
 
   seed
   delegate 'self.directories = Self.makeDirectoryResolver(environment)'
-  expect "a resolver made again" reject "beyond directories and explorerDirectories"
+  expect "a resolver made again" reject "beyond directories"
 
   seed
   delegate 'let third = DirectoryResolver()'
   expect "a resolver built in place" reject "outside makeDirectoryResolver"
 
   seed
-  delegate 'FileExplorerApplet(start: nil, directories: directories)'
-  expect "an explorer on the app's resolver" reject "without explorerDirectories"
-
-  seed
-  delegate 'TerminalApplet(directories: explorerDirectories)'
-  expect "a terminal on the explorer's resolver" reject "other than File Explorer"
-
-  seed
-  delegate 'FileExplorerApplet(start: start(of: pick(1)), directories: explorerDirectories)'
-  expect "an argument in parentheses before the resolver" accept
-
-  seed
-  delegate 'FileExplorerApplet(start: f(directories: explorerDirectories), directories: directories)'
-  expect "the resolver handed to a nested call only" reject "without explorerDirectories"
-
-  seed
-  delegate '/* FileExplorerApplet(start: nil) /* nested */ DirectoryResolver() */'
+  delegate '/* outer /* nested */ DirectoryResolver() */'
   expect "calls in a block comment" accept
 
   seed
@@ -350,11 +293,7 @@ self_test() {
 
   seed
   delegate 'let make = Self.makeDirectoryResolver'
-  expect "the maker taken as a value" reject "beyond directories and explorerDirectories"
-
-  seed
-  delegate 'let shared = explorerDirectories' 'TerminalApplet(directories: shared)'
-  expect "an alias of the explorer's resolver" reject "other than File Explorer"
+  expect "the maker taken as a value" reject "beyond directories"
 
   seed
   printf 'let second = DirectoryResolver.init(home: "/tmp")\n' \

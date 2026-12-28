@@ -14,6 +14,7 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
   static let folderIcon = NSImage(
     systemSymbolName: "folder.fill", accessibilityDescription: "folder")
   static let fileIcon = NSImage(systemSymbolName: "doc", accessibilityDescription: "file")
+  static let linkIcon = NSImage(systemSymbolName: "link", accessibilityDescription: "link")
 
   private enum Column: String, CaseIterable {
     case name, modified, size
@@ -593,7 +594,12 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
     switch column {
     case .name:
       cell.label.stringValue = entry.name
-      cell.icon?.image = entry.isFolder ? Self.folderIcon : Self.fileIcon
+      cell.icon?.image =
+        switch entry.kind {
+        case .folder: Self.folderIcon
+        case .file: Self.fileIcon
+        case .link: Self.linkIcon
+        }
 
     case .modified:
       cell.label.stringValue = entry.modified.map(modifiedText.short) ?? ""

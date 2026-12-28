@@ -2,6 +2,9 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
+import LookupPool
+import LookupTestSupport
+import LookupWire
 import SourceAccess
 import Synchronization
 import XCTest
@@ -19,13 +22,11 @@ final class FileExplorerAppletTests: XCTestCase {
     return restore.folders[restore.selected]
   }
 
-  private func restored(
-    _ folder: String, directories: DirectoryResolver
-  ) -> FileExplorerApplet {
+  private func restored(_ folder: String, lister: FolderLister = .testing()) -> FileExplorerApplet {
     FileExplorerApplet(
       restoring: .init(
         trees: [FileExplorerDescription.tree(folder: folder)], selected: 0, folders: [folder]),
-      directories: directories, lister: .testing())
+      home: testHome, lister: lister)
   }
 
   /// Catches a pane that does not start where the pane it came from was, or that has no folder
@@ -37,7 +38,7 @@ final class FileExplorerAppletTests: XCTestCase {
       (nil, "/synthetic/home"),
     ] {
       let applet = FileExplorerApplet(
-        start: start, directories: .testing(), lister: .testing())
+        start: start, home: testHome, lister: .testing())
 
       applet.start(origin: .user)
       await applet.settle()
@@ -52,7 +53,7 @@ final class FileExplorerAppletTests: XCTestCase {
   func testTheTitleIsTheFoldersNameAndTheRootIsItself() {
     for (folder, title) in [("/synthetic/project", "project"), ("/", "/")] {
       let applet = FileExplorerApplet(
-        start: .resolved(.testing(folder)), directories: .testing(), lister: .testing())
+        start: .resolved(.testing(folder)), home: testHome, lister: .testing())
 
       XCTAssertEqual(applet.title, title)
     }
@@ -65,7 +66,7 @@ final class FileExplorerAppletTests: XCTestCase {
     defer { gate.openAll() }
 
     let applet = FileExplorerApplet(
-      start: .held("/synthetic/share"), directories: gate.resolver(), lister: .testing())
+      start: .held("/synthetic/share"), home: testHome, lister: .testing(info: gate.info))
 
     applet.start(origin: .user)
 
@@ -94,7 +95,7 @@ final class FileExplorerAppletTests: XCTestCase {
 
     let host = RecordingHost()
     let applet = FileExplorerApplet(
-      start: .held("/synthetic/share"), directories: gate.resolver(), lister: .testing())
+      start: .held("/synthetic/share"), home: testHome, lister: .testing(info: gate.info))
     applet.host = host
     applet.start(origin: .user)
 
@@ -120,11 +121,9 @@ final class FileExplorerAppletTests: XCTestCase {
   /// Catches a new pane left on a folder that is gone, and a restored one that moves to home and
   /// forgets the folder the user had.
   func testAGoneFolderFallsHomeForANewPaneAndStaysForARestoredOne() async throws {
-    let directories = DirectoryResolver.testing(exists: { $0 != "/synthetic/gone" })
-    let new = FileExplorerApplet(
-      start: .held("/synthetic/gone"), directories: directories, lister: .testing())
-    let back = restored(
-      "/synthetic/gone", directories: directories)
+    let lister = FolderLister.testing(info: fakeInfo(exists: { $0 != "/synthetic/gone" }))
+    let new = FileExplorerApplet(start: .held("/synthetic/gone"), home: testHome, lister: lister)
+    let back = restored("/synthetic/gone", lister: lister)
     let saved = back.describe()
 
     new.start(origin: .user)
@@ -164,7 +163,7 @@ final class FileExplorerAppletTests: XCTestCase {
 
     func shown(_ folder: String, lister: FolderLister) async -> Bool {
       let applet = FileExplorerApplet(
-        start: .resolved(.testing(folder)), directories: .testing(), lister: lister)
+        start: .resolved(.testing(folder)), home: testHome, lister: lister)
 
       applet.start(origin: .user)
       await applet.settle()
@@ -172,8 +171,8 @@ final class FileExplorerAppletTests: XCTestCase {
       return access.mayShow(source: applet.userFileSource)
     }
 
-    let inside = await shown(scopeFolder + "/inside", lister: FolderLister())
-    let linked = await shown(scopeFolder + "/link", lister: FolderLister())
+    let inside = await shown(scopeFolder + "/inside", lister: liveLister())
+    let linked = await shown(scopeFolder + "/link", lister: liveLister())
     let failed = await shown(scopeFolder + "/inside", lister: .testing(realPath: { _ in nil }))
 
     XCTAssertTrue(inside)
@@ -184,7 +183,7 @@ final class FileExplorerAppletTests: XCTestCase {
     defer { parked.release() }
 
     let pending = FileExplorerApplet(
-      start: .resolved(.testing(scopeFolder + "/inside")), directories: .testing(),
+      start: .resolved(.testing(scopeFolder + "/inside")), home: testHome,
       lister: FolderLister(read: parked.read()))
     pending.start(origin: .user)
 
@@ -206,7 +205,7 @@ final class FileExplorerAppletTests: XCTestCase {
       defer { gate.openAll() }
 
       let applet = FileExplorerApplet(
-        start: .held("/synthetic/share"), directories: gate.resolver(), lister: .testing())
+        start: .held("/synthetic/share"), home: testHome, lister: .testing(info: gate.info))
       let elsewhere = NSTextView(frame: NSRect(x: 0, y: 300, width: 400, height: 100))
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.borderless],
@@ -242,39 +241,6 @@ final class FileExplorerAppletTests: XCTestCase {
     }
   }
 
-  /// Catches explorer checks parked on dead paths that hold back a terminal's directory check. The
-  /// app gives the explorer a resolver of its own, which `scripts/check-resolved-directory.sh`
-  /// holds it to. This shows what that buys.
-  func testExplorerChecksParkedOnDeadPathsDoNotDelayATerminalsCheck() async {
-    let gate = DirectoryGate()
-    defer { gate.openAll() }
-
-    let explorers = gate.resolver()
-    let terminals = DirectoryResolver.testing()
-    let count = DirectoryResolver.defaultMaximumChecksInFlight + 1
-    let panes = (0..<count).map {
-      restored(
-        "/synthetic/dead-\($0)", directories: explorers)
-    }
-
-    for pane in panes { pane.start(origin: .restore) }
-
-    for _ in 0..<explorers.maximumChecksInFlight {
-      let parked = await gate.waitForCheck()
-      XCTAssertTrue(parked)
-    }
-
-    XCTAssertEqual(gate.checkedPaths.count, explorers.maximumChecksInFlight)
-
-    let answered = await terminals.check("/synthetic/project")
-
-    XCTAssertEqual(answered?.path, "/synthetic/project")
-    XCTAssertTrue(panes.allSatisfy { $0.folder.state == .checking })
-
-    gate.openAll()
-    for pane in panes { await pane.settle() }
-  }
-
   /// Catches a closed pane's folder check that still waits for a slot and starts a kernel call once
   /// one frees. A call already in the kernel cannot be ended, and a waiting one can.
   func testAClosedPanesWaitingCheckNeverStarts() async {
@@ -294,11 +260,9 @@ final class FileExplorerAppletTests: XCTestCase {
     let gate = DirectoryGate()
     defer { gate.openAll() }
 
-    let directories = DirectoryResolver(
-      exists: gate.check, home: "/synthetic/home", maximumChecksInFlight: 1)
+    let lister = FolderLister.testing(info: gate.info, maximumInFlight: 1)
     let panes = ["/synthetic/parked", "/synthetic/given-up", "/synthetic/next"].map {
-      FileExplorerApplet(
-        start: .held($0), directories: directories, lister: .testing())
+      FileExplorerApplet(start: .held($0), home: testHome, lister: lister)
     }
 
     panes[0].start(origin: .user)
@@ -327,14 +291,10 @@ final class FileExplorerAppletTests: XCTestCase {
     let gate = DirectoryGate()
     defer { gate.openAll() }
 
-    let directories = DirectoryResolver(
-      exists: gate.check, home: "/synthetic/home", maximumChecksInFlight: 1)
-    let parked = restored(
-      "/synthetic/parked", directories: directories)
-    let closing = restored(
-      "/synthetic/shared", directories: directories)
-    let staying = restored(
-      "/synthetic/shared", directories: directories)
+    let lister = FolderLister.testing(info: gate.info, maximumInFlight: 1)
+    let parked = restored("/synthetic/parked", lister: lister)
+    let closing = restored("/synthetic/shared", lister: lister)
+    let staying = restored("/synthetic/shared", lister: lister)
 
     parked.start(origin: .restore)
     let isParked = await gate.waitForCheck()

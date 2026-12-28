@@ -188,7 +188,7 @@ final class ImageHelperConnection {
     }
 
     do {
-      let spawned = try HelperProcess.spawn(executable: url)
+      let spawned = try HelperProcess.spawn(executable: url, reaping: settings.reaping)
       generation += 1
 
       let current = generation
@@ -202,7 +202,10 @@ final class ImageHelperConnection {
         deliver: { event in
           stream.continuation.yield(event)
 
-          if case .exited = event { stream.continuation.finish() }
+          switch event {
+          case .exitDelayed, .exited: stream.continuation.finish()
+          case .message, .violation, .closed: break
+          }
         })
 
       process = spawned
@@ -488,6 +491,12 @@ final class ImageHelperConnection {
 
     case .violation(let text):
       end(.misbehaved(text), lost: queue.inFlight)
+
+    case .closed:
+      break
+
+    case .exitDelayed:
+      end(.crashed("The image decoder stopped."), lost: queue.inFlight)
 
     case .exited(let status):
       end(

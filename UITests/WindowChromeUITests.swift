@@ -36,36 +36,13 @@ final class WindowChromeUITests: UnitermUITestCase {
 
   /// Catches a full-size content view that eats mouse-downs in the title bar, so the window no
   /// longer drags by its top edge.
-  func testWindowDragsByTopEdge() {
+  func testWindowDragsByTopEdge() throws {
+    try plantWindowWithRoomToDrag()
     let app = launchApp()
     let window = app.windows["main-window"]
     XCTAssertTrue(window.appears(timeout: 10))
 
-    let before = window.frame
-    let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(
-      CGVector(dx: 0, dy: 10))
-    let end = start.withOffset(CGVector(dx: 120, dy: 80))
-    start.press(forDuration: 0.2, thenDragTo: end)
-
-    let after = window.frame
-    let moved = CGVector(dx: after.origin.x - before.origin.x, dy: after.origin.y - before.origin.y)
-
-    // CI once saw the window move short of the drag. A read a second later says whether the
-    // window was still moving, and the screens say whether an edge stopped it.
-    var report = ""
-
-    if abs(moved.dx - 120) > 20 || abs(moved.dy - 80) > 20 {
-      Thread.sleep(forTimeInterval: 1)
-
-      let screens = NSScreen.screens.map { "\($0.frame) visible \($0.visibleFrame)" }
-      report =
-        "The window went from \(before) to \(after), and a second later sat at "
-        + "\(window.frame). The screens were \(screens)"
-    }
-
-    XCTAssertEqual(moved.dx, 120, accuracy: 20, report)
-    XCTAssertEqual(moved.dy, 80, accuracy: 20, report)
-    XCTAssertEqual(after.size.width, before.size.width, accuracy: 1)
+    dragByTopEdge(window)
   }
 
   /// Catches a missing Cmd-, binding, a Settings window that does not write the setting, and a

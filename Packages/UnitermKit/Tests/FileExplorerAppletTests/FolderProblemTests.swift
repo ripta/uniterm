@@ -1,3 +1,6 @@
+import LookupPool
+import LookupTestSupport
+import LookupWire
 import Synchronization
 import XCTest
 
@@ -28,7 +31,7 @@ final class FolderProblemTests: XCTestCase {
 
   /// Catches a setting named for a folder that has no switch there, and none named for Desktop,
   /// Documents, Downloads, what they hold, or a network volume, however the path spells them.
-  func testOnlyTheFoldersWithASwitchNameOne() throws {
+  func testOnlyTheFoldersWithASwitchNameOne() async throws {
     let home = try makeRealFolder()
     let manager = FileManager.default
 
@@ -38,28 +41,25 @@ final class FolderProblemTests: XCTestCase {
     try manager.createSymbolicLink(
       atPath: "\(home)/shortcut", withDestinationPath: "\(home)/Documents")
 
-    func holds(_ path: String, local: Bool = true) -> Bool {
-      FilesAndFolders.holds(path, home: home, isLocal: { _ in local })
-    }
-
     for name in ["Desktop", "Documents", "Downloads", "Documents/inner", "shortcut/inner"] {
-      XCTAssertTrue(holds("\(home)/\(name)"), name)
+      let holds = await holds("\(home)/\(name)", home: home)
+      XCTAssertTrue(holds, name)
     }
 
-    for name in ["Library/Mail", "Desktopish", "Library"] {
-      XCTAssertFalse(holds("\(home)/\(name)"), name)
+    for path in [
+      "\(home)/Library/Mail", "\(home)/Desktopish", "\(home)/Library", home, "/synthetic/nowhere",
+    ] {
+      let holds = await holds(path, home: home)
+      XCTAssertFalse(holds, path)
     }
 
-    XCTAssertFalse(holds(home))
-    XCTAssertFalse(holds("/synthetic/nowhere"))
-    XCTAssertTrue(holds("/synthetic/share", local: false))
-    XCTAssertTrue(FilesAndFolders.isOnLocalVolume(home))
-    XCTAssertTrue(FilesAndFolders.isOnLocalVolume("/synthetic/nowhere"))
+    let onAShare = await holds("/synthetic/share", home: home, isLocal: false)
+    XCTAssertTrue(onAShare)
   }
 
   /// Catches the setting named for what is under the user's Library when the home folder is on a
   /// network volume. Such a folder may have no switch there.
-  func testNothingUnderTheLibraryNamesTheSetting() throws {
+  func testNothingUnderTheLibraryNamesTheSetting() async throws {
     let home = try makeRealFolder()
     let manager = FileManager.default
 
@@ -69,16 +69,83 @@ final class FolderProblemTests: XCTestCase {
     try manager.createSymbolicLink(
       atPath: "\(home)/mail", withDestinationPath: "\(home)/Library/Mail")
 
-    func holds(_ path: String) -> Bool {
-      FilesAndFolders.holds(path, home: home, isLocal: { _ in false })
-    }
-
     for name in ["Library", "Library/Mail", "mail"] {
-      XCTAssertFalse(holds("\(home)/\(name)"), name)
+      let holds = await holds("\(home)/\(name)", home: home, isLocal: false)
+      XCTAssertFalse(holds, name)
     }
 
-    XCTAssertTrue(holds("\(home)/Libraryish"))
-    XCTAssertTrue(holds(home))
+    for path in ["\(home)/Libraryish", home] {
+      let holds = await holds(path, home: home, isLocal: false)
+      XCTAssertTrue(holds, path)
+    }
+  }
+
+  /// Catches a setting guessed at when a folder could not be checked.
+  func testAFolderThatCannotBeCheckedNamesNoSetting() async {
+    let looking = LookupPool.fake(
+      FakeLookups(list: { _, _, _ in 0 }, info: { _, _ in .failure(.posix(EIO)) }), isLocal: false)
+
+    let holds = await FilesAndFolders.holds(
+      LookupPath("/synthetic/share")!, home: "/synthetic/home", looking: looking)
+
+    XCTAssertFalse(holds)
+  }
+
+  /// Catches a volume that the mount table does not have taken for a network one, which would name
+  /// a setting on a guess.
+  func testAVolumeTheMountTableDoesNotHaveCountsAsLocal() async {
+    let local = await holds("/synthetic/elsewhere", home: "/synthetic/home", isLocal: nil)
+    let remote = await holds("/synthetic/elsewhere", home: "/synthetic/home", isLocal: false)
+
+    XCTAssertFalse(local)
+    XCTAssertTrue(remote)
+  }
+
+  /// Catches a refusal held back, or shown with a setting, while the drive that the question looks
+  /// at does not answer.
+  func testAQuestionThatTakesLongerThanASecondNamesNoSetting() async {
+    let parked = ParkedRead()
+    defer { parked.release() }
+
+    let delays = Mutex<[Duration]>([])
+    let bound = Mutex<(@Sendable () -> Void)?>(nil)
+    let scheduled = expectation(description: "the question was given a bound")
+    let lister = FolderLister(
+      read: { _, _, _ in EPERM },
+      info: { path, _ in
+        parked.park()
+        return .success(FakeLookups.folder(path))
+      },
+      schedule: { delay, body in
+        delays.withLock { $0.append(delay) }
+        bound.withLock { $0 = body }
+        scheduled.fulfill()
+
+        return {}
+      })
+    let listed = Task {
+      var last: FolderSnapshot?
+
+      for await snapshot in lister.list("/synthetic/f").snapshots { last = snapshot }
+
+      return last
+    }
+
+    let isParked = await parked.waitUntilParked()
+    XCTAssertTrue(isParked)
+
+    await fulfillment(of: [scheduled], timeout: 5)
+    bound.withLock { $0 }?()
+    let last = await listed.value
+
+    XCTAssertEqual(delays.withLock { $0 }, [.seconds(1)])
+    XCTAssertEqual(last?.state, .failed(EPERM))
+    XCTAssertEqual(last?.settingApplies, false)
+  }
+
+  private func holds(_ path: String, home: String, isLocal: Bool? = true) async -> Bool {
+    await FilesAndFolders.holds(
+      LookupPath(path)!, home: home, looking: Volume(isLocal: isLocal, pool: liveLookupPool()))
   }
 
   /// Catches the question asked on the main thread, asked for a failure that is no refusal, or its
@@ -119,18 +186,32 @@ private final class AskedPaths: Sendable {
   }
 }
 
-extension FolderProblemTests {
-  /// Catches a setting named from a repaired real path, which is another path.
-  func testARealPathThatIsNotUTF8NamesNoSettingByItsRepair() throws {
-    let home = try makeRealFolder()
+/// Real helpers, over a volume that is local or not as the test says.
+private struct Volume: FolderLooking {
+  /// Nil for a volume that the mount table does not have.
+  let isLocal: Bool?
+  let pool: LookupPool
 
-    try FileManager.default.createDirectory(
-      atPath: "\(home)/Documents", withIntermediateDirectories: true)
+  func look(
+    up lookup: Lookup, for asker: LookupAsker, priority: LookupPriority,
+    deliver: @escaping @Sendable (LookupEvent) -> Void
+  ) -> any FolderTicket {
+    pool.look(up: lookup, for: asker, priority: priority, deliver: deliver)
+  }
 
-    let real = Array("\(home)/Documents/a".utf8) + [0xFF]
+  func makeFolderWatch(
+    deliver: @escaping @Sendable (LookupWatchEvent) -> Void
+  ) -> LookupWatchHandle {
+    pool.makeFolderWatch(deliver: deliver)
+  }
 
-    XCTAssertFalse(
-      FilesAndFolders.holds(
-        "\(home)/elsewhere", home: home, isLocal: { _ in true }, reading: { _ in real }))
+  func settle() { pool.settle() }
+
+  func volume(of path: LookupPath) -> MountedVolume? {
+    isLocal.map {
+      MountedVolume(
+        mountPoint: Data("/".utf8), source: Data("/dev/fake".utf8), fileSystemType: "apfs",
+        identifier: 1, isLocal: $0)
+    }
   }
 }
