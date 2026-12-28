@@ -453,7 +453,9 @@ let package = Package(
     .testTarget(name: "StatusKitTests", dependencies: ["StatusKit"]),
     .testTarget(
       name: "FileRoutingTests",
-      dependencies: ["FileRouting", "AppletKit", "DefaultsTestSupport", "RoutingTestSupport"]),
+      dependencies: [
+        "FileRouting", "AppletKit", "DefaultsTestSupport", "RoutingTestSupport", "SourceAccess",
+      ]),
     .testTarget(
       name: "AppletCatalogTests",
       dependencies: [
@@ -464,6 +466,7 @@ let package = Package(
         "MapViewerApplet", "CanvasApplet", "FileExplorerApplet",
         "ImageViewerApplet", "TextViewerApplet", "QuestionsApplet", "DefaultsTestSupport",
         "TerminalSurface", "Theme", "RoutingTestSupport",
+        "SourceAccess", "ControllerPackage",
       ]),
     // Ends a test process whose `swift test` is gone, so a hung test cannot outlive a cancelled
     // run. Every test target links into one bundle, so one test target's dependency guards all.
@@ -573,12 +576,15 @@ let package = Package(
     // compared against, and the app never loads it.
     .testTarget(
       name: "QuestionFormTests",
-      dependencies: ["ControllerPackage", "QuestionForm", "ScriptWire", "TableTestSupport"],
+      dependencies: [
+        "ControllerPackage", "QuestionForm", "ScriptWire", "TableTestSupport", "SourceAccess",
+      ],
       linkerSettings: [.linkedFramework("JavaScriptCore")]),
     .testTarget(
       name: "QuestionsAppletTests",
       dependencies: [
         "QuestionsApplet", "QuestionForm", "AppletKit", "StatusKit", "Theme", "AppletTestSupport",
+        "SourceAccess", "ControllerPackage",
       ]),
     .testTarget(
       name: "TableDataTests",
@@ -613,12 +619,14 @@ let package = Package(
         "SourceAccess", "StatusKit",
         "Theme", "TableTestSupport", "AppletTestSupport", "ExecDriver", "ScriptWire",
         "BrowserTestSupport", "LookupWire",
+        "ControllerPackage",
       ]),
     .testTarget(
       name: "CanvasAppletTests",
       dependencies: [
         "CanvasApplet", "CanvasModel", "AppletKit", "AppletTestSupport", "ExecDriver",
         "LayoutKit", "StatusKit", "Theme",
+        "SourceAccess", "ControllerPackage",
       ]),
     .testTarget(name: "BrowserModelTests", dependencies: ["BrowserModel", "LogTestSupport"]),
     .testTarget(
@@ -678,7 +686,8 @@ let package = Package(
       name: "DocumentDecodingTests",
       dependencies: ["DocumentDecoding", "DocumentWire", "DocumentTestSupport"]),
     .testTarget(name: "DocumentWireTests", dependencies: ["DocumentWire", "TableTestSupport"]),
-    .testTarget(name: "TextViewerModelTests", dependencies: ["TextViewerModel", "AppletKit"]),
+    .testTarget(
+      name: "TextViewerModelTests", dependencies: ["TextViewerModel", "AppletKit", "SourceAccess"]),
     .testTarget(
       name: "TextViewerAppletTests",
       dependencies: [
@@ -716,6 +725,7 @@ let package = Package(
         "ReplApplet", "AppletKit", "ScriptHost", "ScriptWire", "StatusKit", "TerminalSurface",
         "WindowKit", "Preferences", "AppletTestSupport", "ScriptTestSupport", "DefaultsTestSupport",
         "ProcessInspection", "ScriptHelper", "TerminalTestSupport",
+        "SourceAccess", "ControllerPackage",
       ]),
     .testTarget(name: "PaneModelTests", dependencies: ["PaneModel"]),
     .testTarget(name: "ProcessInspectionTests", dependencies: ["ProcessInspection"]),
@@ -734,7 +744,8 @@ let package = Package(
         "SourceAccess", "StatusKit", "TableTestSupport", "ExecTestSupport", "ProcessInspection",
         "ProcessTestSupport",
       ]),
-    .testTarget(name: "LayoutKitTests", dependencies: ["LayoutKit", "AppletKit", "PaneModel"]),
+    .testTarget(
+      name: "LayoutKitTests", dependencies: ["LayoutKit", "AppletKit", "PaneModel", "SourceAccess"]),
     .testTarget(
       name: "TerminalAppletTests",
       dependencies: [
@@ -742,6 +753,7 @@ let package = Package(
         "TerminalApplet", "AppletKit", "StatusKit", "TerminalSurface", "Theme", "WindowKit",
         "Preferences", "AppletTestSupport", "ScriptHost", "ScriptWire", "DefaultsTestSupport",
         "SourceAccess",
+        "ControllerPackage",
       ]),
     .testTarget(
       name: "SettingsKitTests", dependencies: ["SettingsKit", "Preferences", "DefaultsTestSupport"]),
