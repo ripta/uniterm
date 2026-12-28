@@ -3551,10 +3551,18 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   chrome code.
 - Evidence: `WindowChromeUITests.swift:51`, the window moved 52 points for an 80-point drag, outside the 20-point
   tolerance.
-- Status: unresolved. "Say where the window sat when a title bar drag falls short" makes the failure give the frame
-  before and after the drag, the frame a second later, and every screen's frame and visible frame.
-  - A frame that moved on a second later means the read came before the drag settled.
-  - A window stopped at a visible frame's edge means the screen stopped it.
+- Seen: 2026-12-27, in UI shard 2 on GetMac's paid Macs, in attempt 1 of #332, run 52184065680, job 161368931716. The
+  window moved 56 points for the 80-point drag, and had not moved further a second later.
+- Cause found: macOS holds a dragged window for a moment as its edge reaches the Dock. The window started 42 points above
+  the Dock's edge. The kept log shows it held about 40 points down while the pointer went on by about 9 more. It then
+  moved again, but stayed behind the pointer until the drag ended.
+- Reproduced in the test VM with the old window, where the Dock's edge was 30 points below it. One of three drags at the
+  test's own speed moved 62 points. Drags at 60 and 120 points a second moved 60 to 68. A window that crossed no edge
+  moved 80 points down in all 8 drags, at the same speeds. A window that crossed the screen's side was held there.
+- Fix: "Drag test windows clear of the Dock and the screen's sides". Both tests that drag a window by its top edge now
+  start from a small window with room on every side. The other is
+  `StatusBarUITests.testTopDockedBarClearsTheTrafficLightsAndTheWindowStillDrags`, which has not been seen to fail.
+- Status: fixed, awaiting clean CI runs.
 
 ### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
 
