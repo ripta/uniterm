@@ -3707,6 +3707,22 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Checked: nothing beyond the log. The test was not run alone.
 - Status: unresolved. No tracing was added.
 
+### `FileExplorerUITests.testADragOfManyPickedRowsLeavesTheAppRunning`, past the time a test may take
+
+- Seen: 2026-12-28, once, in CI `app (1)` attempt 3 of #333, run 52209512326, on a GitHub runner. The job ran shard 1 of
+  3, and the test did not run first. #333 changes how files open, and not the explorer's drags.
+- Evidence: "exceeded execution time allowance of 1 minute" at 60 s, on the last wait of the test. No assertion failed.
+  XCTest ended the runner and went on in a new one, so the last totals show no failure.
+- Cause: the test's own cost. Each lookup of an element reads the whole listing of 501 rows. The test made two drags
+  and about 25 lookups. A lookup took 2 s or more in this run, and about 1 s on the test VM. The whole test took 27 and
+  36 s in two runs on the VM.
+- Fix: "Split the test that drags every row of a long listing". One test drags 501 files and expects the refusal. The
+  other drags 500 and expects the tabs. Every check stays, and the limit stays at 1 minute.
+- Also changed: the two `testARefusedDragShowsAPopover...` tests took 48 and 41 s in the same job. They now set the
+  theme at launch, with no lookup in Settings beside the long listing.
+- N is not counted yet.
+- Status: fixed, awaiting clean CI runs.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`
