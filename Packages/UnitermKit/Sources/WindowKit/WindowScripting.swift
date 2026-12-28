@@ -1095,7 +1095,7 @@ public final class WindowScripting: ScriptWindowAPI {
 
         var source: PreparedSource
 
-        let read = await router.noticed(name, in: place.controller) {
+        let read = await router.noticed(name, at: real, in: place.controller) {
           await router.read(handed, type: type, typeID: typeID)
         }
 
@@ -1290,7 +1290,7 @@ public final class WindowScripting: ScriptWindowAPI {
     in controller: MainWindowController, as name: String,
     stillAllowed: @MainActor () throws -> Void
   ) async throws -> OpenedPath {
-    let opened = await router.noticed(name, in: controller) { [self] in
+    let opened = await router.noticed(name, at: path, in: controller) { [self] in
       await walk([("path", path)], for: caller.connection, in: access)
     }
 
@@ -1883,7 +1883,7 @@ public final class WindowScripting: ScriptWindowAPI {
     }
 
     let name = OpenApprovalText.display((first.path as NSString).lastPathComponent)
-    let opened = await router.noticed(name, in: controller) { [self] in
+    let opened = await router.noticed(name, at: first.path, in: controller) { [self] in
       await walk(paths, for: caller.connection, in: access)
     }
 

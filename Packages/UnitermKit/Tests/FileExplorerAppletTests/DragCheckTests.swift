@@ -70,6 +70,15 @@ final class DragCheckTests: XCTestCase {
     XCTAssertEqual(check(looking, waiting: answered).wait(), .late(.folder))
   }
 
+  /// Catches a drive's name turning a drive known not to answer into another failure.
+  func testADriveKnownNotToAnswerIsLateWhenItIsNamed() {
+    let looking = ScriptedLooking { _ in
+      .unchecked(.onDrive("\u{201C}s\u{201D}", .driveNotAnswering))
+    }
+
+    XCTAssertEqual(check(looking, waiting: answered).wait(), .late(.folder))
+  }
+
   /// Catches a lookup that stays out after its drag gave up, rows named that answered, and a lookup
   /// started for an answer that came after the deadline.
   func testWhatHasNotAnsweredAtTheDeadlineIsWithdrawnAndNamed() {

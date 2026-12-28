@@ -180,9 +180,11 @@ struct ScopedLookupOpen {
 
   /// Where a folder leads, asked as whoever waits for the open.
   private func leads(_ folder: String, tracing: Bool = false) async -> FolderResolution {
-    await LookupFolderResolver.resolve(
-      folder, over: pool, for: waiting.asker, priority: waiting.priority, again: waiting.again,
-      tracing: tracing)
+    await OpenSteps.step(folder) {
+      await LookupFolderResolver.resolve(
+        folder, over: pool, for: waiting.asker, priority: waiting.priority, again: waiting.again,
+        tracing: tracing)
+    }
   }
 
   /// The protected places with the home folder's links resolved. A failure says that they could not
@@ -235,10 +237,12 @@ struct ScopedLookupOpen {
       }
 
       let isLast = queue.isEmpty
-      let answer = await pool.answer(
-        isLast ? .openHeld(path) : .info(path, followsLink: false), for: waiting.asker,
-        priority: waiting.priority, links: .report, skippingRestartWait: waiting.again,
-        folder: isLast ? folder : nil)
+      let answer = await OpenSteps.step("/" + candidate.joined(separator: "/")) {
+        await pool.answer(
+          isLast ? .openHeld(path) : .info(path, followsLink: false), for: waiting.asker,
+          priority: waiting.priority, links: .report, skippingRestartWait: waiting.again,
+          folder: isLast ? folder : nil)
+      }
       let link: (at: Int, target: Data)
 
       switch answer {

@@ -202,7 +202,7 @@ final class StuckFixture {
   let reading = SlowRead()
 
   /// The turns a preparation's read takes, apart from every other test's.
-  let reads = DriveReads()
+  let reads: DriveReads
 
   /// The titles of the prepared questions that were asked.
   private(set) var asked: [String] = []
@@ -244,13 +244,20 @@ final class StuckFixture {
   /// With `ambiguous`, two applets claim plain text, and the router asks `choose`.
   /// With `prepares`, a file is read through `reading` before its pane opens.
   init(
-    ambiguous: Bool = false, prepares: Bool = false,
+    ambiguous: Bool = false, prepares: Bool = false, namesDrive: Bool = false,
     confirmBatch: @escaping CloseConfirmer = { _, _ in true }
   ) throws {
     let routing = try RoutingFixture()
     let slow = SlowDrive(backing: routing.directory)
     self.routing = routing
     self.slow = slow
+
+    // The reads know the slow drive by name only where a test asks, since a test that holds a
+    // drive's places holds those of the real device.
+    let share = MountedVolume(
+      mountPoint: Data(slow.mount.utf8), source: Data("server:/share".utf8),
+      fileSystemType: "nfs", identifier: 2, isLocal: false)
+    reads = namesDrive ? DriveReads(volumes: { [share] }) : DriveReads()
 
     let fake = FakeLookups(
       list: { _, _, _ in 0 },

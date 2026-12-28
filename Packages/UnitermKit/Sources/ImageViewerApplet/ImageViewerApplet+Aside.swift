@@ -296,6 +296,13 @@ extension ImageTab {
 
       job.image = image
 
+      do {
+        job.image = try await readable(image, as: .view)
+      } catch let failure as ImageReadFailure {
+        throw AsideFailure(code: failure.code, message: failure.text, path: image.realPath)
+      }
+
+      try requireCurrent(job)
       try await decodeAside(job)
 
     case .folder:
@@ -513,7 +520,8 @@ extension ImageTab {
       return
     }
 
-    if loadingName != nil, let file = openFile {
+    // An image still being opened or copied is handed to the helper once it is ready.
+    if loadingName != nil, navTask == nil, let file = openFile {
       guard !loadReopened else {
         problem(
           "The image decoder dropped \u{201C}\(file.name)\u{201D} before it was decoded.",

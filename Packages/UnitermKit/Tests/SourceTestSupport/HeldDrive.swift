@@ -11,24 +11,28 @@ public final class HeldDrive {
   private var held: [Task<Void, any Error>] = []
 
   /// The drive of the files on `device`, which a test makes up to stand for a drive of its own.
-  public init(_ reads: DriveReads, device: UInt64) async {
+  /// A test of the place a read leaves free holds fewer than all of them, with reads of that kind.
+  public init(
+    _ reads: DriveReads, device: UInt64, places: Int = DriveReads.placesPerDrive,
+    as kind: ReadKind = .view
+  ) async {
     self.reads = reads
 
     let identity = FileIdentity(device: device, inode: 1)
     let before = reads.held
     let gate = gate
 
-    for _ in 0..<DriveReads.placesPerDrive {
+    for _ in 0..<places {
       held.append(
         Task {
-          try await reads.run(onDriveOf: identity, as: .view) { _ in
+          try await reads.run(onDriveOf: identity, as: kind) { _ in
             gate.wait()
             gate.signal()
           }
         })
     }
 
-    while reads.held < before + DriveReads.placesPerDrive { await Task.yield() }
+    while reads.held < before + places { await Task.yield() }
   }
 
   public func release() async {

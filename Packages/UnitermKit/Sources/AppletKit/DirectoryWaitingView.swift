@@ -1,4 +1,5 @@
 import AppKit
+import SourceAccess
 import StatusKit
 import Theme
 
@@ -71,13 +72,22 @@ public final class DirectoryWaitingView: NSView {
   public var folder = "" {
     didSet {
       folderLabel.stringValue = StatusText.bounded(folder, maximumBytes: Self.maximumFolderBytes)
+
+      if folder != oldValue { nameDrive() }
     }
   }
+
+  /// The quoted name of the drive that a check of the folder waits on, or nil where none is known.
+  package var driveOf: @MainActor (String) -> String? = { DriveReads.shared.driveName(of: $0) }
+
+  /// The wait between two looks for the drive's name. Tests replace it, so no test sleeps.
+  package var pause: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
   /// Why the folder could not be checked, or nil while the view waits for an answer.
   public var failure: String? {
     didSet {
-      showHeading()
+      if (failure == nil) != (oldValue == nil) { nameDrive() } else { showHeading() }
+
       failureLabel.stringValue = failure ?? ""
       failureLabel.isHidden = failure == nil
     }
@@ -113,8 +123,43 @@ public final class DirectoryWaitingView: NSView {
     let failed =
       isFolderGone
       ? Self.goneHeading : isFolderAnswering ? Self.answeringHeading : Self.failedHeading
-    heading.stringValue = failure == nil ? waitingHeading : failed
+    let waiting = waitingHeading + (drive.map { " on \($0)" } ?? "")
+    heading.stringValue = failure == nil ? waiting : failed
   }
+
+  private var drive: String?
+  private var naming: Task<Void, Never>?
+
+  /// Names the drive of the folder the view waits on. A check reaches a drive behind a link only
+  /// after it has read the link, so a folder with no name yet is asked about again, a few times.
+  private func nameDrive() {
+    naming?.cancel()
+    naming = nil
+    drive = failure == nil && !folder.isEmpty ? driveOf(folder) : nil
+    showHeading()
+
+    guard failure == nil, !folder.isEmpty, drive == nil else { return }
+
+    let pause = pause
+
+    naming = Task { [weak self] in
+      for wait in Self.namingWaits {
+        do { try await pause(wait) } catch { return }
+
+        guard !Task.isCancelled, let self else { return }
+
+        if let found = driveOf(folder) {
+          drive = found
+          showHeading()
+          return
+        }
+      }
+    }
+  }
+
+  private static let namingWaits: [Duration] = [
+    .milliseconds(500), .seconds(1), .seconds(2), .seconds(4),
+  ]
 
   /// The text the label shows, so a test can read what the user reads.
   package var shownFolder: String { folderLabel.stringValue }
@@ -139,6 +184,19 @@ public final class DirectoryWaitingView: NSView {
     onGiveUpKeyboard?()
 
     return true
+  }
+
+  /// A view that comes into sight asks after the drive again, since its check may have reached one
+  /// meanwhile.
+  public override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+
+    if window != nil { nameDrive() }
+  }
+
+  public override func viewDidUnhide() {
+    super.viewDidUnhide()
+    nameDrive()
   }
 
   /// The view takes the keyboard only when the applet asks for it or the user clicks it. It stays out

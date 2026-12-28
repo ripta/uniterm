@@ -202,6 +202,24 @@ public final class LookupPool: @unchecked Sendable {
     return MountTable.volume(of: path, in: volumes)
   }
 
+  /// The drive that a lookup of `path`, still out, has reached. Nil when none is out.
+  public func drive(waitingOn path: LookupPath) -> LookupWaitDrive? {
+    lock.lock()
+    defer { lock.unlock() }
+
+    let keys = Set(
+      requests.values.filter { self.path(of: $0.lookup) == path }.compactMap(\.call?.drive.key))
+
+    guard let key = keys.first else { return nil }
+
+    // Lookups of one path that are on different drives say nothing sure of either.
+    guard keys.count == 1, let name = mounts().flatMap({ key.shownName(in: $0) }) else {
+      return .unnamed
+    }
+
+    return .named(name)
+  }
+
   /// A watch that nothing runs yet. A listing or a `watch` lookup that names it starts it.
   /// `deliver` gets its events as a lookup's does.
   public func makeWatch(
@@ -333,6 +351,15 @@ public final class LookupPool: @unchecked Sendable {
     let ticket = request.handle
 
     delivery.async { ticket.report(event) }
+  }
+
+  /// `answer`, naming the drive of `key` where it says that the drive does not answer.
+  private func naming(_ answer: LookupAnswer, on key: LookupDriveKey) -> LookupAnswer {
+    guard case .unchecked(let reason) = answer, reason.saysNoAnswer,
+      let name = mounts().flatMap({ key.shownName(in: $0) })
+    else { return answer }
+
+    return .unchecked(.onDrive("\u{201C}\(name)\u{201D}", reason))
   }
 
   private func finish(_ request: Request, _ answer: LookupAnswer) {
@@ -648,7 +675,7 @@ public final class LookupPool: @unchecked Sendable {
     drives[key] = drive
 
     if request.asker == .noPane, drive.ended != nil, drive.isEndedDelayed {
-      finish(request, .unchecked(.driveNotAnswering))
+      finish(request, naming(.unchecked(.driveNotAnswering), on: key))
       return
     }
 
@@ -1541,7 +1568,9 @@ public final class LookupPool: @unchecked Sendable {
       drive.line.removeAll { $0.request.asker == .noPane }
       for call in refused { drive.queue.remove(call) }
 
-      for call in refused { finish(call.request, .unchecked(.driveNotAnswering)) }
+      for call in refused {
+        finish(call.request, naming(.unchecked(.driveNotAnswering), on: key))
+      }
 
     case .exited:
       if drive.ended === helper {
@@ -1748,7 +1777,7 @@ public final class LookupPool: @unchecked Sendable {
 
     case .opened(_, let facts):
       if incoming.isUnchecked {
-        finish(request, .unchecked(.driveNotAnswering))
+        finish(request, naming(.unchecked(.driveNotAnswering), on: call.drive.key))
       } else if let at = call.path {
         let opened = LookupOpened(
           info: facts.info, realPath: facts.realPath, file: incoming.file,
@@ -1772,7 +1801,7 @@ public final class LookupPool: @unchecked Sendable {
       break
 
     case .failed(_, let failure) where call.purpose == .step:
-      walkFailed(request, LookupAnswer(failure: failure))
+      walkFailed(request, naming(LookupAnswer(failure: failure), on: call.drive.key))
 
     case .failed(_, .posix(ELOOP)) where call.purpose == .whole:
       // Another link is on the way. It is looked for a name at a time, from what is already known.
@@ -1796,7 +1825,7 @@ public final class LookupPool: @unchecked Sendable {
         request.walk = Walk(remaining: MountPaths.components(at.bytes))
         advance(request)
       } else {
-        finish(request, LookupAnswer(failure: failure))
+        finish(request, naming(LookupAnswer(failure: failure), on: call.drive.key))
       }
 
     case .hello, .refused, .folder, .entries, .changed, .unwatched, .withdrawn:

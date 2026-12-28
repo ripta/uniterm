@@ -78,6 +78,8 @@ public enum PDFPageIndexer {
       return .failure(failure)
     } catch let error as LocalCopyError {
       return .failure(.helper(error.message(for: "The PDF")))
+    } catch FileReadError.access(let error) where error.stoppedDriveReason != nil {
+      return .failure(.helper("The PDF could not be read: \(error.stoppedDriveReason ?? "")."))
     } catch {
       return .failure(.helper("The PDF could not be opened."))
     }

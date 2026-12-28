@@ -765,12 +765,31 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     refresh(tab)
   }
 
+  /// Draws the words once more for an open whose drive a link may still hide from them.
+  private func redrawOpeningWords(of tab: DataTab) {
+    var opens: [String] = []
+
+    if tab.session.phase == .idle || tab.session.phase == .loading, let path = tab.displayed.path {
+      opens.append(path)
+    }
+
+    if let aside = tab.aside, !aside.isShown { opens.append(aside.file.path) }
+
+    guard !opens.isEmpty else { return tab.openingRedraw.end() }
+
+    tab.openingRedraw.after(opens, in: sources.reads) { [weak self, weak tab] in
+      if let tab { self?.refresh(tab) }
+    }
+  }
+
   /// Brings the tab's view, its notices, its published entry, and the host up to date. Only the
   /// selected tab's view changes, so a hidden tab's load costs its notices and its entry.
   func refresh(_ tab: DataTab) {
     guard !closed, !tab.closed, tabByID[tab.id] === tab else { return }
 
     let session = tab.session
+
+    redrawOpeningWords(of: tab)
 
     if session.phase == .loaded || session.phase == .stoppedAtBudget
       || session.phase == .stoppedLowMemory
@@ -864,7 +883,9 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
       return .table
     }
 
-    let opening = "Opening \(tab.fileName ?? "the file")\u{2026}"
+    let drive = tab.displayed.path.flatMap { sources.reads.driveName(of: $0) }
+    let on = drive.map { " on \($0)" } ?? ""
+    let opening = "Opening \(tab.fileName ?? "the file")\(on)\u{2026}"
 
     switch session.phase {
     case .idle:
@@ -1033,7 +1054,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
 
     guard let aside = tab.aside, !aside.isShown else { return base }
 
-    return base + [.opening(aside.file)]
+    return base + [.opening(aside.file, drive: sources.reads.driveName(of: aside.file.path))]
   }
 
   private func tableSegments(of tab: DataTab) -> [AppletSegment] {

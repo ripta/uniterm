@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import SourceAccess
 import Theme
 import WebKit
 
@@ -172,22 +173,23 @@ final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate, Controller
   /// built.
   static func make(
     assets: MarkdownAssets, limits: TextViewerLimits, pageDrawer: PageDrawer? = nil,
-    sanitizerBypass: Bool = false
+    reads: DriveReads = .shared, sanitizerBypass: Bool = false
   ) async -> MarkdownView? {
     guard let rules = await MarkdownRules.compiled() else { return nil }
 
     return MarkdownView(
-      assets: assets, limits: limits, pageDrawer: pageDrawer, rules: rules,
+      assets: assets, limits: limits, pageDrawer: pageDrawer, reads: reads, rules: rules,
       sanitizerBypass: sanitizerBypass)
   }
 
   private init(
-    assets: MarkdownAssets, limits: TextViewerLimits, pageDrawer: PageDrawer?,
+    assets: MarkdownAssets, limits: TextViewerLimits, pageDrawer: PageDrawer?, reads: DriveReads,
     rules: WKContentRuleList, sanitizerBypass: Bool
   ) {
     self.assets = assets
 
-    scheme = MarkdownSchemeHandler(assets: assets, limits: limits, pageDrawer: pageDrawer)
+    scheme = MarkdownSchemeHandler(
+      assets: assets, limits: limits, pageDrawer: pageDrawer, reads: reads)
     controller = WKUserContentController()
 
     let configuration = WKWebViewConfiguration()

@@ -267,9 +267,13 @@ struct ChosenSwap {
 }
 
 extension AppletSegment {
-  /// The segment a viewer shows while it loads `file` beside what the pane still shows.
-  public static func opening(_ file: URL) -> AppletSegment {
-    AppletSegment(symbolName: "arrow.down.circle", text: "Opening \(file.lastPathComponent)")
+  /// The segment a viewer shows while it loads `file` beside what the pane still shows. `drive` is
+  /// the quoted name of the file's drive, where it has one.
+  public static func opening(_ file: URL, drive: String? = nil) -> AppletSegment {
+    let on = drive.map { " on \($0)" } ?? ""
+
+    return AppletSegment(
+      symbolName: "arrow.down.circle", text: "Opening \(file.lastPathComponent)\(on)")
   }
 }
 

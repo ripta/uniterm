@@ -52,6 +52,14 @@ An applet that needs something the app already has uses the shared one. It adds 
 - A view whose read waits for its turn on a drive keeps its usual loading state. After half a second it also says
   which drive it waits for, with `ReadWaitNotice` in `AppletKit`. The words take no keyboard or click, VoiceOver hears
   them once, and they go with the wait.
+- An open that waits, or fails because a drive stopped answering, names the drive where uniterm knows it: the banner of
+  files that wait, the status bar, the pane's opening words, the heading of the view that waits for a folder, and the
+  failure message. The name is the one Finder shows, told from the mount table in memory, so no drive is asked for it.
+  A name over 40 characters loses its middle. Where none is known, and on the startup disk, the words name no drive.
+- A link can lead to a drive that the path does not show. That drive is known once a lookup or a read has reached it.
+  So a viewer draws its opening words once more after half a second, with `OpeningRedraw` in `SourceAccess`. The view
+  that waits for a folder asks again a few times, and when it comes into sight. The banner of a program's open follows
+  the step the open is on.
 - A line about something that went wrong while the content stays on screen, with a button, uses `NoticeBar` in
   `AppletKit`.
 - Tabs use the shared tab bar, `AppletTabBar` in `AppletKit`.

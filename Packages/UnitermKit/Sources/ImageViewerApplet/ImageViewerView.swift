@@ -109,6 +109,10 @@ final class ImageViewerView: NSView {
   private let notice = NoticeBar(
     identifier: "image-viewer-notice",
     retryButton: NSButton(title: "Try Again", target: nil, action: nil))
+
+  /// Says what a read of an image waits for.
+  let readWait = ReadWaitNotice()
+
   /// The zoom and pan of the image on screen, or nil while there is none.
   private(set) var viewport: ZoomViewport?
 
@@ -190,6 +194,16 @@ final class ImageViewerView: NSView {
       notice.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
     ])
 
+    readWait.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(readWait)
+
+    NSLayoutConstraint.activate([
+      readWait.centerXAnchor.constraint(equalTo: centerXAnchor),
+      readWait.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+      readWait.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16),
+      readWait.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
+    ])
+
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("image-viewer")
@@ -227,6 +241,7 @@ final class ImageViewerView: NSView {
     layer?.backgroundColor = palette[.base].cgColor
     messageLabel.textColor = palette[.subtext1].nsColor
     notice.apply(palette)
+    readWait.apply(palette)
   }
 
   /// Says something over the image that stays on screen, with a way to try again.

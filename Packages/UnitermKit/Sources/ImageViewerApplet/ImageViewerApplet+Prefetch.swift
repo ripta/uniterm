@@ -54,7 +54,25 @@ extension ImageTab {
     let opener = prefetchOpener
 
     prefetchTask = Task { [weak self] in
-      let result = await opener(folder, name)
+      var result = await opener(folder, name)
+
+      // It waits behind what somebody opened, and takes no last place of its drive.
+      if case .success(let file) = result, !Task.isCancelled {
+        guard let copy = self?.startPrefetchCopy(of: file) else { return }
+
+        do {
+          let local = try await withTaskCancellationHandler {
+            try await copy.task.value
+          } onCancel: {
+            copy.withdraw()
+          }
+
+          result = .success(local)
+        } catch {
+          result = .failure(
+            .access(.unreadable(path: file.path, reason: error.localizedDescription)))
+        }
+      }
 
       guard let self, !Task.isCancelled, !self.closed else { return }
 
@@ -91,6 +109,21 @@ extension ImageTab {
     prefetchTask = nil
 
     if prefetch?.source == nil { prefetch = nil }
+  }
+
+  /// The copy under way for the prefetch of `image`, which is the caller's from here on. Nil when no
+  /// copy has its turn yet, and the prefetch is then withdrawn and asked for as the step's own.
+  func takeOverPrefetchCopy(of image: ListedImage) -> PrefetchCopy? {
+    guard let job = prefetch, job.name == image.name, job.modified == image.modified,
+      job.source == nil, let copy = prefetchCopy, copy.start.hasHappened
+    else { return nil }
+
+    copy.takeOver()
+    prefetchTask?.cancel()
+    prefetchTask = nil
+    prefetch = nil
+
+    return copy
   }
 
   /// Forgets a prefetch decode that a newer request replaced in the scheduler.
@@ -180,7 +213,15 @@ extension ImageTab {
       bitmapBudget.giveBack(entry.value.bytes, lease: lease)
     }
 
-    if let job = prefetch, !job.promoted { prefetch = nil }
+    guard prefetch?.promoted != true else { return }
+
+    // One the helper does not have yet may still be copying its image.
+    if prefetch?.source == nil {
+      prefetchTask?.cancel()
+      prefetchTask = nil
+    }
+
+    prefetch = nil
   }
 
   func prefetchArrived(_ request: DecodeRequest, _ header: ImageHeader, _ pixels: Data) {

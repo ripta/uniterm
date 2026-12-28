@@ -1,6 +1,7 @@
 import AppKit
 import AppletFixtures
 import AppletTestSupport
+import SourceTestSupport
 import XCTest
 
 @testable import AppletKit
@@ -113,6 +114,51 @@ final class ControlDispatcherImageFolderTests: XCTestCase {
     XCTAssertEqual(spy.reads.first?.relative, ["talk", "deck"])
     XCTAssertEqual(spy.reads.first?.name, "a.png")
     XCTAssertEqual(spy.reads.first?.limit, 100)
+  }
+
+  /// Catches a read of a granted folder outside its drive's turns, and one that serves what it
+  /// read after the grant was revoked.
+  func testAGrantRevokedWhileItsReadWaitsServesNothing() async throws {
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-grant-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+    let canonical = try XCTUnwrap(realpath(folder.path, nil).map { String(cString: $0) })
+    let file = folder.appendingPathComponent("a.png")
+    try Data("image".utf8).write(to: file)
+
+    var found = stat()
+    XCTAssertEqual(stat(file.path, &found), 0)
+
+    let reads = DriveReads()
+    let applet = PathsFixture()
+    let held = Cell<AppletInputFolder?>(nil)
+
+    held.value = AppletInputFolder(
+      folder: canonical, comparison: .exact, protected: ProtectedLocations(home: "/g/home"),
+      lookup: diskImageFolderLookup, reads: reads)
+
+    _ = submit(base(canonical), to: applet) {
+      CommandCaller(identity: nil, inputFolder: held.value)
+    }
+
+    let grant = try XCTUnwrap(applet.imageFolder)
+    let standing = await grant.readImage(named: "a.png", limit: 100)
+
+    XCTAssertEqual(standing, Data("image".utf8))
+
+    let stuck = await HeldDrive(reads, device: FileIdentity(found).device)
+    let read = Task { await grant.readImage(named: "a.png", limit: 100) }
+
+    while reads.waiting == 0 { await Task.yield() }
+
+    held.value = nil
+    await stuck.release()
+
+    let revoked = await read.value
+
+    XCTAssertNil(revoked)
   }
 
   /// Catches a base folder outside the grant that gets as far as a read. Each outside spelling is

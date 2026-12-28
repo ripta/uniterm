@@ -896,3 +896,32 @@ input folders follow approved links covers it.
 
 The 36 UI tests that part 2 of M9 still owed passed after its commit: 2 for files opened by other apps, 26 for maps, and
 8 for presentations.
+
+### Images, and naming the drive
+
+Every image off the startup disk takes its turn for its drive. It is then copied to an unnamed local file before the
+decoder gets it, so the decoder never holds a file of a dead drive. The limit is 1 GiB. An image on the startup disk
+takes no turn, since the decoder maps it. Markdown and run-folder images are read inside turns too, with their checks
+unchanged.
+
+An open that waits or is stuck now names the drive, as the user decided on 2026-12-27. The name comes from the mount
+table in memory, or from the drive that the lookup has reached. When it is not known, the words stay without one.
+
+The review found one regression before the commit. A step onto a neighbor whose copy was under way threw the copy away
+and started again. The step now takes over that copy. A prefetch also never takes the last place of a drive.
+
+Measured on a disk image mounted in the VM, in a debug build, over three rounds each. A 201 MB picture showed after 0.18
+to 0.24 s, against 0.55 to 0.66 s before this part. Ten steps through 50 MB files took 0.58 to 0.62 s, against 1.49 to
+1.62 s. A network drive was not measured.
+
+Known gaps, also under As built: a lookup that reaches the drive only after half a second leaves a viewer's opening
+words as they were. A link from one share into another can show the first share's name for a moment. The text for a PDF
+page index that fails to read has no test, since nothing can inject a failed read there.
+
+Best guesses: USB disks are copied too. The waiting folder view asks for the name again a few times over about 7.5
+seconds, then stops. A failed prefetch says nothing. A name longer than 40 characters loses its middle.
+
+Checks: 9,211 package tests on a clean build, with 50 skipped, 37 helper sandbox tests, and 84 UI tests. The last fixes
+to the drive names came after that. For them, 2,557 package tests, with 12 skipped, and 76 UI tests ran. The screenshot
+review class passed before the review fixes, and did not run again. The crash reports all came from faults that tests
+inject into helpers. No UI run reached a process outside the build.

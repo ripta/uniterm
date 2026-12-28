@@ -135,6 +135,10 @@ public final class DriveReads {
       // drive hold back no file that somebody opens.
       if kind.leavesAPlaceFree, leavingAPlaceFree >= DriveReads.placesPerDrive - 1 { return false }
 
+      // A prefetch takes no last place whatever holds the others, since nobody has asked for it and
+      // the user's next open is to find one.
+      if kind == .prefetch, held >= DriveReads.placesPerDrive - 1 { return false }
+
       // Loads stopped for low memory come back one at a time, not in one burst.
       return kind != .resumedTableLoad || resumedLoads == 0
     }
@@ -152,14 +156,25 @@ public final class DriveReads {
   nonisolated public let lookedFiles = CheckedFileBudget()
 
   private let volumes: @Sendable () -> [MountedVolume]
+  nonisolated private let lookups = Mutex<(@Sendable (String) -> LookupWaitDrive?)?>(nil)
+  /// The drives of the reads under way, by path and then by read, for words that are asked for off
+  /// the main actor.
+  nonisolated private let reading = Mutex<[String: [UInt64: LookupDriveKey]]>([:])
   private var lines: [LookupDriveKey: Line] = [:]
   private var arrivals: UInt64 = 0
 
+  /// How long a viewer's words for an open stand before the drive is asked after again.
+  nonisolated let openingPause: @Sendable () async throws -> Void
+
   /// `volumes` is the mount table, which is read without asking any server.
   nonisolated public init(
-    volumes: @escaping @Sendable () -> [MountedVolume] = { MountTable.read() ?? [] }
+    volumes: @escaping @Sendable () -> [MountedVolume] = { MountTable.read() ?? [] },
+    openingPause: @escaping @Sendable () async throws -> Void = {
+      try await Task.sleep(for: .milliseconds(500))
+    }
   ) {
     self.volumes = volumes
+    self.openingPause = openingPause
   }
 
   /// How many places are held now, over all drives.
@@ -170,6 +185,64 @@ public final class DriveReads {
     lines.values.reduce(0) { total, line in
       total + line.waiting.count { !$0.granted.isAnswered }
     }
+  }
+
+  /// True where a file of `device` is on the startup disk, which a process can map and read without
+  /// waiting on a drive that stopped answering. A file there that a sync service has not downloaded
+  /// can still make its reader wait.
+  public func isOnStartupDisk(device: UInt64) -> Bool {
+    drive(of: device) == .startupDisk
+  }
+
+  /// Gives `driveName` what the lookups know of the drive one of them waits on.
+  nonisolated public func askLookups(
+    _ find: @escaping @Sendable (String) -> LookupWaitDrive?
+  ) {
+    lookups.withLock { $0 = find }
+  }
+
+  /// The name, in quotes, of the drive that holds `path`, told with no call on any drive. Nil on the
+  /// startup disk and where no name is known.
+  ///
+  /// A lookup of the path that is still out says which drive it has reached, links followed. A read
+  /// of it under way knows the drive of its file, and so does a caller that gives the `device` of the
+  /// open file or folder. With none of these, the mount table tells it from the path as written.
+  nonisolated public func driveName(of path: String, heldOn device: UInt64? = nil) -> String? {
+    switch lookups.withLock({ $0 })?(path) {
+    case .named(let name): return "\u{201C}\(name)\u{201D}"
+    case .unnamed: return nil
+    case nil: break
+    }
+
+    let volumes = volumes()
+    var held = reading.withLock { Set($0[path, default: [:]].values) }
+
+    if held.isEmpty, let device {
+      held = [LookupDriveKey.holding(device: device, in: volumes)]
+    }
+
+    let drive: LookupDriveKey
+
+    if let first = held.first {
+      // Reads of one path that are on different drives say nothing sure of either.
+      guard held.count == 1 else { return nil }
+
+      drive = first
+    } else {
+      guard let path = LookupPath(path), let volume = MountTable.volume(of: path, in: volumes)
+      else { return nil }
+
+      drive = LookupDriveKey(volume: volume)
+    }
+
+    return drive.shownName(in: volumes).map { "\u{201C}\($0)\u{201D}" }
+  }
+
+  /// What a viewer says in place of content while it opens the file at `path`.
+  nonisolated public func openingText(of path: String?) -> String {
+    guard let path, let drive = driveName(of: path) else { return "Opening\u{2026}" }
+
+    return "Opening \u{201C}\((path as NSString).lastPathComponent)\u{201D} on \(drive)\u{2026}"
   }
 
   /// Runs `body` over the file of `source`, on a thread of the file's drive, once that drive has a
@@ -220,6 +293,13 @@ public final class DriveReads {
       throw Self.noFile(source)
     }
 
+    arrivals += 1
+
+    let number = arrivals
+    let path = source.url.path
+    note(drive(of: seen), of: path, for: number)
+    defer { note(nil, of: path, for: number) }
+
     var place: Place? = try await wait(
       on: drive(of: seen), as: kind, isSelected: isSelected, waiting: waiting)
     defer { if let place { giveBack(place) } }
@@ -231,6 +311,7 @@ public final class DriveReads {
     // A file that was looked up again can be on another drive by now, and waits in that line. The
     // file is held meanwhile, so it cannot move again.
     let drive = drive(of: file.identity)
+    note(drive, of: path, for: number)
 
     if let held = place, held.drive != drive {
       place = nil
@@ -263,10 +344,11 @@ public final class DriveReads {
   /// does what it does for `read`.
   public func run<Value: Sendable>(
     onDriveOf identity: FileIdentity, as kind: ReadKind,
-    isSelected: @escaping @MainActor () -> Bool = { false },
+    isSelected: @escaping @MainActor () -> Bool = { false }, waiting: DriveWaiting? = nil,
     _ body: @escaping @Sendable (ReadTurn) throws -> Value
   ) async throws -> Value {
-    try await run(on: drive(of: identity), as: kind, isSelected: isSelected, body)
+    try await run(
+      on: drive(of: identity), as: kind, isSelected: isSelected, waiting: waiting, body)
   }
 
   /// As above, for a file that is held open and whose drive nothing has looked up. The drive is told
@@ -279,19 +361,26 @@ public final class DriveReads {
     let device = MountTable.device(ofOpen: descriptor, in: volumes())
 
     return try await run(
-      on: LookupDriveKey.holding(device: device, in: volumes()), as: kind, isSelected: isSelected,
-      body)
+      on: drive(of: device), as: kind, isSelected: isSelected, waiting: nil, body)
   }
 
   private func run<Value: Sendable>(
     on drive: LookupDriveKey, as kind: ReadKind, isSelected: @escaping @MainActor () -> Bool,
-    _ body: @escaping @Sendable (ReadTurn) throws -> Value
+    waiting: DriveWaiting?, _ body: @escaping @Sendable (ReadTurn) throws -> Value
   ) async throws -> Value {
-    let place = try await wait(on: drive, as: kind, isSelected: isSelected, waiting: nil)
+    let place = try await wait(on: drive, as: kind, isSelected: isSelected, waiting: waiting)
     let made = try await run(on: place, body)
     giveBack(place)
 
     return try made.get()
+  }
+
+  private func note(_ drive: LookupDriveKey?, of path: String, for number: UInt64) {
+    reading.withLock { reading in
+      reading[path, default: [:]][number] = drive
+
+      if reading[path]?.isEmpty == true { reading[path] = nil }
+    }
   }
 
   private static func noFile(_ source: SourceFile) -> any Error {
@@ -300,27 +389,19 @@ public final class DriveReads {
   }
 
   private func drive(of identity: FileIdentity) -> LookupDriveKey {
-    LookupDriveKey.holding(device: identity.device, in: volumes())
+    drive(of: identity.device)
+  }
+
+  private func drive(of device: UInt64) -> LookupDriveKey {
+    LookupDriveKey.holding(device: device, in: volumes())
   }
 
   /// What a drive is called where uniterm says that it waits for it, from the mount table alone.
   private func name(of drive: LookupDriveKey) -> String {
     if drive == .startupDisk { return "the startup disk" }
 
-    let volume = volumes().last { LookupDriveKey(volume: $0) == drive }
-    let name = volume.map {
-      String(decoding: $0.mountPoint.split(separator: UInt8(ascii: "/")).last ?? [], as: UTF8.self)
-    }
-
-    // A volume's name is whatever its server calls it.
-    let shown = String(
-      String.UnicodeScalarView(
-        (name ?? "").unicodeScalars.filter {
-          ![.control, .format, .lineSeparator, .paragraphSeparator].contains(
-            $0.properties.generalCategory)
-        }))
-
-    return shown.isEmpty ? "a drive that is not answering" : "\u{201C}\(shown)\u{201D}"
+    return drive.shownName(in: volumes()).map { "\u{201C}\($0)\u{201D}" }
+      ?? "a drive that is not answering"
   }
 
   private func wait(
@@ -449,6 +530,7 @@ public final class DriveReads {
     }
 
     let turn = ReadTurn(isOnStartupDisk: place.drive == .startupDisk)
+    let told = ReadDrive(drive: place.drive, volumes: volumes)
     let answer = Answer<Result<Value, any Error>>()
 
     place.queue.async {
@@ -456,7 +538,7 @@ public final class DriveReads {
         Result { () throws -> Value in
           if turn.isCancelled { throw CancellationError() }
 
-          return try body(turn)
+          return try ReadDrive.$current.withValue(told) { try body(turn) }
         })
 
       DispatchQueue.main.async {

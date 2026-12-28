@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import LookupWire
+import Synchronization
 
 /// Why the local copy of a file was not made, where the file itself could be read.
 public enum LocalCopyError: Error, Equatable, Sendable, LocalizedError {
@@ -37,6 +38,59 @@ public enum LocalCopyError: Error, Equatable, Sendable, LocalizedError {
 /// descriptor closes, however uniterm ends.
 public enum LocalCopy {
   public typealias Writer = @Sendable (Int32, UnsafeRawPointer, Int) -> Int
+  public typealias Reader = (LookupFile, UnsafeMutableRawPointer, Int, off_t) -> Int
+
+  /// What a copy under way has written. The caller of a cancelled copy lets the bytes go here, and
+  /// so their disk space, while the copy may still be inside a read that a dead drive has not
+  /// answered.
+  public final class Held: Sendable {
+    private struct State {
+      /// The copy's writing descriptor, set only while the copy runs.
+      var writing: Int32?
+      var isDropped = false
+    }
+
+    private let state = Mutex(State())
+
+    public init() {}
+
+    /// Lets the bytes go, and takes no more.
+    public func drop() {
+      state.withLock { state in
+        state.isDropped = true
+
+        if let writing = state.writing { _ = ftruncate(writing, 0) }
+      }
+    }
+
+    /// How many bytes the copy under way holds now.
+    public var count: Int {
+      state.withLock { state in
+        var info = stat()
+
+        guard let writing = state.writing, fstat(writing, &info) == 0 else { return 0 }
+
+        return Int(info.st_size)
+      }
+    }
+
+    fileprivate func hold(_ writing: Int32) {
+      state.withLock { $0.writing = writing }
+    }
+
+    fileprivate func letGo() {
+      state.withLock { $0.writing = nil }
+    }
+
+    /// False once dropped. A write that was under way as the drop came is taken back here.
+    fileprivate func keeps() -> Bool {
+      state.withLock { state in
+        if state.isDropped, let writing = state.writing { _ = ftruncate(writing, 0) }
+
+        return !state.isDropped
+      }
+    }
+  }
 
   /// The copies' close queue, under a number no drive has. A close that hangs on a passed file then
   /// keeps no copy open, and so none of its disk space.
@@ -48,16 +102,23 @@ public enum LocalCopy {
   ///
   /// It reads the drive, so it runs inside the file's turn.
   public static func make(
-    of source: LookupFile, path: String, size: Int, limit: Int,
-    isCancelled: () -> Bool = { false }, write: Writer = { Darwin.write($0, $1, $2) },
-    closer: LookupFileCloser = .shared
+    of source: LookupFile, path: String, size: Int, limit: Int, held: Held = Held(),
+    isCancelled: () -> Bool = { false },
+    read: Reader = { source, bytes, count, offset in
+      source.withDescriptor { pread($0, bytes, count, offset) }
+    },
+    write: Writer = { Darwin.write($0, $1, $2) }, closer: LookupFileCloser = .shared
   ) throws -> (file: LookupFile, size: Int) {
     guard size <= limit else {
       throw FileReadError.tooLarge(path: path, bytes: size, limit: limit)
     }
 
     let (writing, reading) = try unnamedFile()
-    defer { Darwin.close(writing) }
+    held.hold(writing)
+    defer {
+      held.letGo()
+      Darwin.close(writing)
+    }
 
     let copy = LookupFile(descriptor: reading, device: closingQueue, closer: closer)
     var copied = 0
@@ -69,12 +130,13 @@ public enum LocalCopy {
       // One byte past the limit is enough to know that a file which grew passes it.
       let wanted = min(chunk.count - 1, limit - copied) + 1
       let count = chunk.withUnsafeMutableBytes { bytes in
-        source.withDescriptor { pread($0, bytes.baseAddress, wanted, off_t(copied)) }
+        read(source, bytes.baseAddress!, wanted, off_t(copied))
       }
 
       if count == 0 {
         // A file cut short would be handed on as a whole one, and read as damaged.
         guard copied >= size else { throw LocalCopyError.changed }
+        guard held.keeps() else { throw CancellationError() }
 
         return (copy, copied)
       }
@@ -102,6 +164,8 @@ public enum LocalCopy {
           }
         }
       }
+
+      guard held.keeps() else { throw CancellationError() }
 
       copied += count
     }

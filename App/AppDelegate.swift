@@ -98,6 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     self.directories = Self.makeDirectoryResolver(debugEnvironment, looking: lookupPool)
     super.init()
 
+    HelperFolderLooker.nameWaits(over: lookupPool)
+
     #if DEBUG
       ImageViewerScrollLog.enabled = debugEnvironment["UNITERM_DEBUG_SCROLL"] == "1"
     #endif

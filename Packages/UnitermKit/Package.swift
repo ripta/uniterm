@@ -118,7 +118,8 @@ let package = Package(
     .target(
       name: "AppletKit",
       dependencies: [
-        "DirectoryResolution", "ProcessInspection", "SourceAccess", "StatusKit", "Theme",
+        "DirectoryResolution", "LookupWire", "ProcessInspection", "SourceAccess", "StatusKit",
+        "Theme",
       ]),
     .target(name: "PaneModel"),
     .target(name: "LayoutKit", dependencies: ["AppletKit", "AtomicFile", "PaneModel"]),
@@ -736,6 +737,7 @@ let package = Package(
       name: "AppletKitTests",
       dependencies: [
         "DirectoryTestSupport", "AppletKit", "AppletTestSupport", "AppletFixtures", "SourceAccess",
+        "SourceTestSupport",
       ]),
     .testTarget(
       name: "ExecDriverTests",

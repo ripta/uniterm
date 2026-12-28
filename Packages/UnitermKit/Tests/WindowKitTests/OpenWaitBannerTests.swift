@@ -425,6 +425,65 @@ final class OpenWaitBannerTests: XCTestCase {
       ["\u{201C}one.txt\u{201D} opened in another window."])
   }
 
+  /// Catches a banner that leaves the user to find out which drive a file waits on.
+  func testTheBannerNamesTheDriveOfAFileThatWaits() async throws {
+    let fixture = try StuckFixture(namesDrive: true)
+    addTeardownBlock { @MainActor in fixture.cleanUp() }
+    let window = try fixture.routing.windows.open()
+    let drive = (fixture.slow.mount as NSString).lastPathComponent
+
+    let report = await fixture.opener.openNearest(
+      [try fixture.stuck("one.txt")], from: fixture.routing.windows.launchAnchor())
+
+    XCTAssertEqual(
+      window.openWaits.waitingText,
+      "Still opening \u{201C}one.txt\u{201D} on \u{201C}\(drive)\u{201D}.")
+
+    fixture.slow.comeBack()
+    await report.waiting?.value
+  }
+
+  /// Catches a banner that names the drive of the path a program gave, and not the one that the
+  /// present step of its open is on.
+  func testTheBannerNamesTheDriveOfTheStepThatAProgramsOpenIsOn() async throws {
+    let fixture = try StuckFixture(namesDrive: true)
+    addTeardownBlock { @MainActor in fixture.cleanUp() }
+    let window = try fixture.routing.windows.open()
+    let drive = (fixture.slow.mount as NSString).lastPathComponent
+    let onShare = fixture.slow.mount + "/folder"
+    let (first, endFirst) = AsyncStream.makeStream(of: Void.self)
+    let (second, endSecond) = AsyncStream.makeStream(of: Void.self)
+
+    let open = Task {
+      await fixture.opener.noticed("link", at: "/Users/nobody/link", in: window) {
+        await OpenSteps.current?.during(onShare) { for await _ in first {} }
+        await OpenSteps.current?.during("/Users/nobody/file") { for await _ in second {} }
+
+        return true
+      }
+    }
+
+    let named = "Still opening \u{201C}link\u{201D} on \u{201C}\(drive)\u{201D}."
+
+    for _ in 0..<500 where window.openWaits.waitingText != named {
+      try await Task.sleep(for: .milliseconds(2))
+    }
+
+    XCTAssertEqual(window.openWaits.waitingText, named)
+
+    endFirst.finish()
+
+    for _ in 0..<500 where window.openWaits.waitingText == named {
+      try await Task.sleep(for: .milliseconds(2))
+    }
+
+    XCTAssertEqual(window.openWaits.waitingText, "Still opening \u{201C}link\u{201D}.")
+
+    endSecond.finish()
+    _ = await open.value
+    XCTAssertNil(window.openWaits.waitingText)
+  }
+
   /// Catches a row whose icon takes the spare width, which leaves the name far from its symbol at
   /// the far side of the window.
   func testEachRowReadsFromItsSymbol() async throws {
@@ -432,7 +491,7 @@ final class OpenWaitBannerTests: XCTestCase {
     let window = try fixture.routing.windows.open()
     let banner = window.contentController.openWaitBanner
 
-    _ = window.openWaits.add([(name: "report.csv", cancel: {})])
+    _ = window.openWaits.add([(name: "report.csv", drive: nil, cancel: {})])
     window.contentController.view.layoutSubtreeIfNeeded()
 
     func descendants(of view: NSView) -> [NSView] {

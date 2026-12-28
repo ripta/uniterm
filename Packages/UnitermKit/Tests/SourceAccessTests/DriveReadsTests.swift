@@ -124,6 +124,117 @@ final class DriveReadsTests: XCTestCase {
     tasks = []
   }
 
+  /// What a read of a file on `device` says when a system call in it fails with `code`.
+  private func failure(_ code: Int32, on device: UInt64) async throws -> String? {
+    try await reads.run(onDriveOf: FileIdentity(device: device, inode: 1), as: .view) { _ in
+      SourceAccessError.posix(code, path: "/x/c.png").errorDescription
+    }
+  }
+
+  /// Catches a read that fails because its drive stopped answering and names no drive, and one that
+  /// names a drive for a failure of another kind.
+  func testAReadThatItsDriveStoppedAnsweringNamesTheDrive() async throws {
+    for code in [ETIMEDOUT, EIO, ESTALE, EHOSTDOWN] {
+      let said = try await failure(code, on: Self.driveA)
+
+      XCTAssertEqual(
+        said,
+        "\u{201C}c.png\u{201D} could not be read: the drive \u{201C}a\u{201D} is not answering.")
+    }
+
+    for (code, device) in [(EISDIR, Self.driveA), (ETIMEDOUT, 900)] {
+      let said = try await failure(code, on: device)
+
+      XCTAssertEqual(
+        said,
+        "\u{201C}c.png\u{201D} could not be read: \(String(cString: strerror(code))).")
+    }
+  }
+
+  /// Catches a path that a link leads to another drive, which the words of its read under way name
+  /// no drive for.
+  func testAReadUnderWayTellsTheDriveOfItsPath() async throws {
+    let source = try source(on: Self.driveA)
+    let path = source.url.path
+    let stuck = gate()
+
+    XCTAssertNil(reads.driveName(of: path))
+
+    let read = run { try await self.reads.read(source, as: .view) { _, turn in stuck.hold(turn) } }
+
+    await settle("the body") { stuck.entered == 1 }
+    XCTAssertEqual(reads.driveName(of: path), "\u{201C}a\u{201D}")
+
+    stuck.open()
+    _ = await read.result
+    XCTAssertNil(reads.driveName(of: path))
+  }
+
+  /// Catches a drive told by its path or its server's name rather than by what Finder calls it, and
+  /// a name made up for the startup disk or a drive that is not mounted.
+  func testADriveIsNamedByItsMountPoint() {
+    XCTAssertEqual(reads.driveName(of: "/Volumes/a/b/c.png"), "\u{201C}a\u{201D}")
+    XCTAssertEqual(
+      reads.openingText(of: "/Volumes/b/c.png"),
+      "Opening \u{201C}c.png\u{201D} on \u{201C}b\u{201D}\u{2026}")
+    XCTAssertNil(reads.driveName(of: "/Users/x/c.png"))
+    XCTAssertNil(reads.driveName(of: "not/absolute"))
+    XCTAssertEqual(reads.openingText(of: "/Users/x/c.png"), "Opening\u{2026}")
+    XCTAssertEqual(reads.openingText(of: nil), "Opening\u{2026}")
+  }
+
+  /// Catches a prefetch that takes the place a file somebody opens would need, whatever holds the
+  /// others.
+  func testAPrefetchNeverTakesTheLastPlace() async throws {
+    let held = (0..<3).map { _ in gate() }
+
+    for gate in held { try start(on: Self.driveA, at: gate) }
+
+    await settle("three bodies") { self.reads.held == 3 }
+
+    let prefetched = gate()
+    try start(on: Self.driveA, at: prefetched, as: .prefetch)
+
+    await settle("the prefetch in line") { self.reads.waiting == 1 || prefetched.entered == 1 }
+    XCTAssertEqual(prefetched.entered, 0)
+
+    let opened = gate()
+    try start(on: Self.driveA, at: opened)
+
+    await settle("the open has the last place") { opened.entered == 1 }
+    XCTAssertEqual(prefetched.entered, 0)
+  }
+
+  /// Catches a link into a share that names no drive, and a share's name said for a lookup that is
+  /// stuck on the startup disk.
+  func testTheDriveThatALookupWaitsOnIsNamedBeforeWhatThePathSays() {
+    reads.askLookups { path in
+      switch path {
+      case "/Users/x/link/c.png": .named("share")
+      case "/Volumes/a/c.png": .unnamed
+      default: nil
+      }
+    }
+
+    XCTAssertEqual(reads.driveName(of: "/Users/x/link/c.png"), "\u{201C}share\u{201D}")
+    XCTAssertNil(reads.driveName(of: "/Volumes/a/c.png"))
+    XCTAssertEqual(reads.driveName(of: "/Volumes/a/d.png"), "\u{201C}a\u{201D}")
+  }
+
+  /// Catches a server's name long enough to fill the pane.
+  func testALongDriveNameLosesItsMiddle() {
+    let long = String(repeating: "a", count: 100) + String(repeating: "z", count: 100)
+    let volume = MountedVolume(
+      mountPoint: Data("/Volumes/\(long)".utf8), source: Data("server:/long".utf8),
+      fileSystemType: "nfs", identifier: 9, isLocal: false)
+    let reads = DriveReads(volumes: { [volume] })
+
+    XCTAssertEqual(
+      reads.driveName(of: "/Volumes/\(long)/c.png"),
+      "\u{201C}" + String(repeating: "a", count: 20) + "\u{2026}"
+        + String(repeating: "z", count: 19) + "\u{201D}")
+  }
+
   /// Catches one limit for the whole app, under which a dead drive holds back every file.
   func testFourStuckReadsOnOneDriveHoldBackNoOtherDrive() async throws {
     let stuck = gate()
@@ -423,8 +534,14 @@ final class DriveReadsTests: XCTestCase {
 
     held[0].open()
 
-    await settle("all four ran") { order.value.count == 4 }
-    XCTAssertEqual(order.value, ["view", "prefetch", "renewal", "resumed"])
+    // The prefetch takes no last place, so it waits until a second one is free.
+    await settle("all but the prefetch ran") { order.value.count == 3 }
+    XCTAssertEqual(order.value, ["view", "renewal", "resumed"])
+
+    held[1].open()
+
+    await settle("the prefetch ran") { order.value.count == 4 }
+    XCTAssertEqual(order.value.last, "prefetch")
   }
 
   /// Catches a read that runs on Swift's shared threads, on the global queue, or on the main thread.

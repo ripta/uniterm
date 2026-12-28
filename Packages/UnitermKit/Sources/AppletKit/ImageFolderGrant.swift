@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import LookupWire
 import SourceAccess
 
 /// What one read of a slide's image asks of the disk. The folder is canonical, and `relative` is
@@ -17,19 +18,17 @@ public struct ImageFolderRead: Sendable {
 public typealias ImageFolderReader = @Sendable (ImageFolderRead) async -> Data?
 
 /// A regular file the grant opened, for a reader that takes a descriptor and not bytes. It owns the
-/// descriptor and closes it with the last reference. The path is not kept.
-public final class GrantedFile: @unchecked Sendable {
-  public let descriptor: Int32
+/// descriptor, which closes off the main thread once nothing holds `file`. The path is not kept.
+public final class GrantedFile: Sendable {
+  public let file: LookupFile
   public let size: Int
 
   public init(descriptor: Int32, size: Int) {
-    self.descriptor = descriptor
+    file = LookupFile.passed(descriptor)
     self.size = size
   }
 
-  deinit {
-    Darwin.close(descriptor)
-  }
+  public var descriptor: Int32 { file.withDescriptor { $0 } }
 }
 
 /// Opens one file for a reader that takes a descriptor. A file past `limit` bytes, a file that is
@@ -57,12 +56,12 @@ public struct AppletInputFolder: Sendable, Equatable {
   public init(
     folder: String, comparison: PathComparison = .exact, protected: ProtectedLocations = .current,
     lookup: @escaping ImageFolderLookup, reader: ImageFolderReader? = nil,
-    opener: ImageFolderOpener? = nil
+    opener: ImageFolderOpener? = nil, reads: DriveReads = .shared
   ) {
     self.folder = folder
     self.comparison = comparison
     self.protected = protected
-    self.reader = reader ?? { await Self.read($0, finding: lookup) }
+    self.reader = reader ?? { await Self.read($0, finding: lookup, reads: reads) }
     self.opener = opener ?? { await Self.open($0, finding: lookup) }
   }
 
@@ -85,18 +84,25 @@ public struct AppletInputFolder: Sendable, Equatable {
     lhs.folder == rhs.folder
   }
 
+  /// The bytes are read in a turn of the file's drive. A read whose caller is gone lets go of what
+  /// it has read.
   @concurrent
   private static func read(
-    _ request: ImageFolderRead, finding lookup: ImageFolderLookup
+    _ request: ImageFolderRead, finding lookup: ImageFolderLookup, reads: DriveReads
   ) async -> Data? {
     guard let opened = await lookup(request), case .file(let info) = opened.kind else { return nil }
 
-    let result = RegularFile.read(
-      descriptor: opened.fileDescriptor, path: request.name, size: info.size, limit: request.limit)
+    let held = ReadBytes()
 
-    switch result {
-    case .success(let data): return data
-    case .failure: return nil
+    return try? await withTaskCancellationHandler {
+      try await reads.run(onDriveOfOpen: opened.fileDescriptor, as: .view) { turn in
+        try RegularFile.read(
+          descriptor: opened.fileDescriptor, path: request.name, size: info.size,
+          limit: request.limit, into: held, isCancelled: { turn.isCancelled }
+        ).get()
+      }
+    } onCancel: {
+      held.drop()
     }
   }
 }

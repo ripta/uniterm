@@ -179,7 +179,7 @@ final class DragCheck: Sendable {
   }
 
   private func fail(_ reason: LookupUnchecked, _ asked: Asked) {
-    finish(reason == .driveNotAnswering ? .late(asked) : .unchecked(reason, asked))
+    finish(reason.unnamed == .driveNotAnswering ? .late(asked) : .unchecked(reason, asked))
   }
 
   private func finish(_ result: Result) {
