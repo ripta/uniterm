@@ -100,6 +100,24 @@ the list never reorders under the user, which leaves it stale with no sign.
 
 **Decided by:** user, 2026-12-27
 
+### Highlights stay on the same rows, and a file that only grew is added to
+
+A loaded row is known by its number in the file, whatever the sort or filter. uniterm stores no byte offset for a row. An
+offset moves when a row is added above, as the number does, so it would tell nothing more.
+
+- **A file that only grew.** Every row keeps its number, so every highlight stays. Only the new part is parsed, and the
+  loaded rows stay in memory. uniterm makes a checksum of the bytes as it loads them. It takes a file as grown only when
+  it is longer and its old part still has the same checksum. A last row that had no line end is read again. This holds for
+  text formats with one row after the other, such as CSV. A workbook, and a JSON array, are rewritten as a whole.
+- **Any other change.** A highlighted row stays highlighted when the row with the same number has the same content, or
+  when exactly one row in the new file has the same content. Any other row loses the highlight, so a user never copies
+  the wrong rows. The matching runs off the main thread.
+
+Rejected: matching by row number alone, which highlights the wrong row after an insert. Checking only the end of the old
+part of a grown file, which is faster, and misses an edit in the middle.
+
+**Decided by:** user, 2026-12-27
+
 ## Design Decisions (Open)
 
 ### 2. How often may a large table reload?
@@ -118,25 +136,6 @@ A log written without pause changes all the time, and a table of a gigabyte take
   first. Nothing the user sees goes away unasked.
 - **3.2 Let go of the old table and load the new one.** The table goes blank, and may come back with fewer rows. It
   departs from the rule above that the old content stays until the new content is ready.
-
-### 4. Which rows stay highlighted when the file changed?
-
-A loaded row is known by its number in the file, whatever the sort or filter. uniterm stores no byte offset for a row. An
-offset moves when a row is added above, as the number does, so it would tell nothing more.
-
-The user asked on 2026-12-27 that files which only grow are handled first. Two parts are proposed:
-
-- **4.1 A file that only grew (recommended).** Every row keeps its number, so every highlight stays. Only the new part is
-  parsed, and the loaded rows stay in memory. uniterm makes a checksum of the bytes as it loads them. It takes a file as
-  grown only when it is longer and its old part still has the same checksum. A last row that had no line end is read
-  again. This holds for text formats with one row after the other, such as CSV. A workbook, and a JSON array, are
-  rewritten as a whole.
-- **4.2 Any other change (recommended).** A highlighted row stays highlighted when the row with the same number has the
-  same content, or when exactly one row in the new file has the same content. Any other row loses the highlight, so a
-  user never copies the wrong rows. The matching runs off the main thread.
-
-Alternatives: match by row number alone, which highlights the wrong row after an insert. Check only the end of the old
-part of a grown file, which is faster, and misses an edit in the middle.
 
 ## Risks
 
@@ -157,7 +156,8 @@ part of a grown file, which is faster, and misses an edit in the middle.
 **Status:** NOT STARTED
 
 - A write in place, and a save that renames a new file over the old one, each show the new rows with no action
-- The sort, filter, and scroll position stay after a reload, and the highlight follows the answer to open question 4
+- The sort, filter, and scroll position stay after a reload
+- After an edit, an insert, or a delete, a highlight stays only on a row that is found for certain
 - Rows added at the end of a CSV file show with every highlight kept, and only the new part is parsed
 - A sorted column that is gone from the new file drops the sort, and the tab says so
 - A reload that fails keeps the old rows and says why
@@ -200,6 +200,7 @@ part of a grown file, which is faster, and misses an edit in the middle.
 - 2026-12-27 (autonomous): The text viewer's live reload rules apply to tables and images. An image keeps its zoom and pan
   when its pixel size is unchanged.
 - 2026-12-27: The image viewer follows its folder. UTERM-006 took one listing with Reload Folder.
+- 2026-12-27: Highlights stay on the same rows, found by number and then by content. A file that only grew is added to.
 - 2026-12-27: Tables and images reload by themselves, and a map never reloads over unsaved edits.
 
 ## References
