@@ -140,7 +140,7 @@ The user's file is always whole. It is the old version or the new one.
 
 - The new version goes into a new file beside the old one. The old file is never written to.
 - The writer flushes the new file to the drive, and checks its size and every result, the close included, before the
-  swap. A save today does not flush.
+  swap.
 - Any failure before the swap leaves the old file, removes the new one, and is reported.
 - The swap is one rename where the drive supports it.
 
