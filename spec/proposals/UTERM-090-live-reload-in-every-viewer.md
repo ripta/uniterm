@@ -118,17 +118,17 @@ part of a grown file, which is faster, and misses an edit in the middle.
 
 **Decided by:** user, 2026-12-27
 
+### A table waits as long as its last load took before it reloads
+
+The wait is at least a second. Small tables stay current, and a large one spends at most about half its time loading. A
+log written without pause would otherwise keep a large table loading without end.
+
+Rejected: at most once a second for every size, as for text. A note with Reload above a size, which would make large
+tables behave differently from small ones.
+
+**Decided by:** user, 2026-12-27
+
 ## Design Decisions (Open)
-
-### 2. How often may a large table reload?
-
-A log written without pause changes all the time, and a table of a gigabyte takes seconds to load.
-
-- **2.1 Wait as long as the last load took, and at least a second (recommended).** Small tables stay current. A large
-  one spends at most about half its time loading.
-- **2.2 At most once a second, as for text.** A large table would load without end.
-- **2.3 Above a size, only say that the file changed, and offer Reload.** Large tables would then behave differently
-  from small ones, which needs an entry under ADR Deviations for ADR-17.
 
 ### 3. What if memory cannot hold the old and the new table together?
 
@@ -140,7 +140,7 @@ A log written without pause changes all the time, and a table of a gigabyte take
 ## Risks
 
 - **A file that changes without pause keeps the disk and the processor busy** — likelihood: medium, impact: medium.
-  Mitigation: one reload at a time, and the pace that open question 2 settles.
+  Mitigation: one reload at a time, and a wait as long as the last load took.
 - **A reload shows a file that is half written** — likelihood: medium, impact: low.
   Mitigation: the wait for a quiet file. A later write starts one more reload, so the last version always shows.
 - **More watches use up the open file limit** — likelihood: low, impact: medium.
@@ -159,6 +159,7 @@ A log written without pause changes all the time, and a table of a gigabyte take
 - The sort, filter, and scroll position stay after a reload
 - After an edit, an insert, or a delete, a highlight stays only on a row that is found for certain
 - Rows added at the end of a CSV file show with every highlight kept, and only the new part is parsed
+- A file that changes without pause reloads no sooner than its last load took, and at least a second apart
 - A sorted column that is gone from the new file drops the sort, and the tab says so
 - A reload that fails keeps the old rows and says why
 - An off-screen tab reloads once when it is shown
@@ -201,6 +202,7 @@ A log written without pause changes all the time, and a table of a gigabyte take
   when its pixel size is unchanged.
 - 2026-12-27: The image viewer follows its folder. UTERM-006 took one listing with Reload Folder.
 - 2026-12-27: Highlights stay on the same rows, found by number and then by content. A file that only grew is added to.
+- 2026-12-27: A table waits as long as its last load took before it reloads, and at least a second.
 - 2026-12-27: Tables and images reload by themselves, and a map never reloads over unsaved edits.
 
 ## References
