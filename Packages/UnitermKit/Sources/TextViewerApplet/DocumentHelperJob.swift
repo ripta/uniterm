@@ -46,14 +46,16 @@ final class OpenedDocumentFile: @unchecked Sendable {
     }
 
     // The decoder maps what it is handed, and then waits on a drive with no limit. So a file of
-    // another drive reaches it as a copy on this Mac.
-    if turn.isOnStartupDisk { return try adopting(checked, path: path).get() }
+    // another drive reaches it as a copy on this Mac, where there is room for one.
+    if !turn.isOnStartupDisk,
+      let copy = try LocalCopy.make(
+        of: checked.file, path: path, size: size, limit: limit,
+        isCancelled: { turn.isCancelled }, freeSpace: turn.freeSpace)
+    {
+      return OpenedDocumentFile(owning: copy.file, path: path, size: copy.size)
+    }
 
-    let copy = try LocalCopy.make(
-      of: checked.file, path: path, size: size, limit: limit,
-      isCancelled: { turn.isCancelled })
-
-    return OpenedDocumentFile(owning: copy.file, path: path, size: copy.size)
+    return try adopting(checked, path: path).get()
   }
 
   /// Reads from a file that was checked and opened already.
@@ -77,13 +79,15 @@ final class OpenedDocumentFile: @unchecked Sendable {
       throw FileReadError.tooLarge(path: path, bytes: size, limit: limit)
     }
 
-    if turn.isOnStartupDisk { return OpenedDocumentFile(owning: file, path: path, size: size) }
+    if !turn.isOnStartupDisk,
+      let copy = try LocalCopy.make(
+        of: file, path: path, size: size, limit: limit, held: held,
+        isCancelled: { turn.isCancelled }, freeSpace: turn.freeSpace)
+    {
+      return OpenedDocumentFile(owning: copy.file, path: path, size: copy.size)
+    }
 
-    let copy = try LocalCopy.make(
-      of: file, path: path, size: size, limit: limit, held: held,
-      isCancelled: { turn.isCancelled })
-
-    return OpenedDocumentFile(owning: copy.file, path: path, size: copy.size)
+    return OpenedDocumentFile(owning: file, path: path, size: size)
   }
 
   /// Opens `path`, accepting only a regular file after symlinks are followed. The app never reads

@@ -47,6 +47,9 @@ final class PrefetchCopy: Sendable {
 /// image of any other drive than the startup disk is copied to this Mac first, in a turn of its
 /// drive, and the decoder gets the copy. uniterm reads nothing of an image on the startup disk, so
 /// that one takes no turn.
+///
+/// Where the disk has no room for a copy, the turn ends with the file itself. The place is not held
+/// while the decoder reads it, since the helper keeps an image's source for as long as it shows.
 extension ImageTab {
   /// True where `file` must be read in a turn before the decoder may have it.
   func needsCopy(_ file: OpenedImageFile) -> Bool {

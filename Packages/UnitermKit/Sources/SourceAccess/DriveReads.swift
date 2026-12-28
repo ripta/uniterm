@@ -47,8 +47,14 @@ public final class ReadTurn: Sendable {
   /// False for a file on any other drive, which a reader must not leave to a process that maps it.
   public let isOnStartupDisk: Bool
 
-  fileprivate init(isOnStartupDisk: Bool) {
+  /// What is free on the volume of a local copy that the body makes.
+  public let freeSpace: @Sendable (Int32) throws -> Int
+
+  fileprivate init(
+    isOnStartupDisk: Bool, freeSpace: @escaping @Sendable (Int32) throws -> Int
+  ) {
     self.isOnStartupDisk = isOnStartupDisk
+    self.freeSpace = freeSpace
   }
 
   /// True once the read's caller is gone. The body stops at its next chunk, which frees the place.
@@ -154,6 +160,9 @@ public final class DriveReads {
 
   /// Bounds the files that reads hold open while they wait for a place.
   nonisolated public let lookedFiles = CheckedFileBudget()
+
+  /// What a read's local copy asks for the free space. A test replaces it.
+  public var freeSpace: @Sendable (Int32) throws -> Int = { try LocalCopy.freeSpace(of: $0) }
 
   private let volumes: @Sendable () -> [MountedVolume]
   nonisolated private let lookups = Mutex<(@Sendable (String) -> LookupWaitDrive?)?>(nil)
@@ -529,7 +538,8 @@ public final class DriveReads {
       throw CancellationError()
     }
 
-    let turn = ReadTurn(isOnStartupDisk: place.drive == .startupDisk)
+    let turn = ReadTurn(
+      isOnStartupDisk: place.drive == .startupDisk, freeSpace: freeSpace)
     let told = ReadDrive(drive: place.drive, volumes: volumes)
     let answer = Answer<Result<Value, any Error>>()
 

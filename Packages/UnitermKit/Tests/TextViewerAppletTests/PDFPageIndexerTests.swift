@@ -5,6 +5,7 @@ import HelperHost
 import SourceAccess
 import SourceTestSupport
 import XCTest
+import os
 
 @testable import TextViewerApplet
 
@@ -62,6 +63,29 @@ final class PDFPageIndexerTests: XCTestCase {
 
     XCTAssertEqual(garbage, PDFPageIndexer.text(for: .unreadable))
     XCTAssertTrue(garbage.contains("not a PDF"), garbage)
+  }
+
+  /// Catches an index that fails because there is no room for a copy of another drive's PDF.
+  func testWithNoRoomForACopyTheIndexReadsTheFileItself() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("deck.pdf", DocumentFixtures.pdfWithOutline())
+    let descriptor = open(file.path, O_RDONLY)
+    defer { close(descriptor) }
+
+    let asked = OSAllocatedUnfairLock(initialState: 0)
+    let reads = DriveReads(volumes: { [] })
+
+    reads.freeSpace = { _ in
+      asked.withLock { $0 += 1 }
+
+      return 0
+    }
+
+    let result = await PDFPageIndexer.index(
+      descriptor: descriptor, settings: settings(), reads: reads)
+
+    XCTAssertEqual(try result.get().pageCount, 3)
+    XCTAssertEqual(asked.withLock { $0 }, 1, "the fixture's drive took no copy")
   }
 
   /// Catches an index that looks at a program's file outside its drive's turns, on the main thread
