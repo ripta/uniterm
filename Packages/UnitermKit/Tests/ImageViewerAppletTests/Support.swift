@@ -363,3 +363,19 @@ actor OpenGate {
     waiters = []
   }
 }
+
+/// Holds a folder scan's thread between batches until a test lets it go.
+///
+/// The scan runs on Swift's cooperative pool, which has one thread for each core. So `release` must
+/// not need that pool. A hold that waited for a `Task` to end it could never end once held scans had
+/// every thread, and each later test in the process then timed out.
+final class ScanHold: Sendable {
+  private let turnstile = DispatchSemaphore(value: 0)
+
+  func hold() {
+    turnstile.wait()
+    turnstile.signal()
+  }
+
+  func release() { turnstile.signal() }
+}
