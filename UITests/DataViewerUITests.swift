@@ -58,6 +58,42 @@ final class DataViewerUITests: UnitermUITestCase {
       """)
   }
 
+  /// Catches a click on the one highlighted row a filter leaves that does not forget the hidden
+  /// rows. The click changes no selection, and only the running app takes a plain click.
+  func testAClickOnTheOneShownRowForgetsTheHighlightedRowsAFilterHid() throws {
+    let file = try makeCSV("name\nann\nbob\ncid\n")
+    try plantViewer(path: file.path)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let table = window.tables["data-viewer-table"]
+    let rows = table.tableRows
+
+    XCTAssertTrue(table.appears(timeout: 20), "no table")
+    XCTAssertTrue(waitFor(countText(in: window), timeout: 10) { $0 == "3 rows" })
+
+    table.staticTexts["ann"].click()
+    XCUIElement.perform(withKeyModifiers: .command) { table.staticTexts["cid"].click() }
+    XCTAssertTrue(rows.element(boundBy: 0).isSelected)
+    XCTAssertTrue(rows.element(boundBy: 2).isSelected)
+
+    let filter = window.searchFields["data-viewer-filter"]
+    filter.click()
+    filter.typeText("ann")
+    XCTAssertTrue(waitFor(countText(in: window), timeout: 10) { $0 != "3 rows" })
+    XCTAssertTrue(rows.element(boundBy: 0).isSelected)
+
+    table.staticTexts["ann"].click()
+
+    filter.click()
+    app.typeKey("a", modifierFlags: .command)
+    app.typeKey(.delete, modifierFlags: [])
+    XCTAssertTrue(waitFor(countText(in: window), timeout: 10) { $0 == "3 rows" })
+
+    XCTAssertTrue(rows.element(boundBy: 0).isSelected)
+    XCTAssertFalse(rows.element(boundBy: 2).isSelected, "the hidden row came back")
+  }
+
   /// Catches a tab bar that shows nothing, one that is unreadable on a palette, and a second file
   /// that reads as a replaced one. The pane restores three tabs, and the bar and the selected
   /// table go to the review in Light. The test checks that the bar exists and that the selected

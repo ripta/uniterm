@@ -34,6 +34,10 @@ public final class TableSession {
 
   public private(set) var replacement: Replacement?
   public private(set) var snapshot = TableSnapshot.empty
+
+  /// Moves when a new read's rows take the place of the old ones. A row number names the same row
+  /// only while this holds still.
+  public private(set) var rowsRevision = 0
   public private(set) var progress = LoadProgress()
 
   /// The rows to show.
@@ -383,6 +387,7 @@ public final class TableSession {
     guard isRestarting else { return }
 
     isRestarting = false
+    rowsRevision += 1
     isWaitingForMemory = false
     retiredLease = nil
     stopReason = nil
@@ -576,6 +581,7 @@ public final class TableSession {
 
   private func reset() {
     generation += 1
+    rowsRevision += 1
     findQuery = ""
     readGeneration += 1
     loadTask?.cancel()

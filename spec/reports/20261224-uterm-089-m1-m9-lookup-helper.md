@@ -14,10 +14,10 @@ drive, so a drive that stops answering cannot hold back the others. This report 
 | UTERM-089 M3 | DONE |
 | UTERM-089 M4 | DONE |
 | UTERM-089 M5 | DONE |
-| UTERM-089 M6 | IN PROGRESS |
-| UTERM-089 M7 | QUEUED |
-| UTERM-089 M8 | QUEUED |
-| UTERM-089 M9 | QUEUED |
+| UTERM-089 M6 | DONE |
+| UTERM-089 M7 | DONE |
+| UTERM-089 M8 | DONE |
+| UTERM-089 M9 | DONE |
 
 No row is held or blocked. The run is serial, with no row branch or worktree. The run and the row start from the snip
 marker that follows "Schedule UTERM-089". The specs live in this repo, so the code commits are the specs commits.
@@ -1006,8 +1006,8 @@ impacket wrote a zero byte in place of the last byte of a 491-byte map. A plain 
 too, so the fault is that server's. Apple's SMB server wrote all 491 bytes, as did NFS.
 
 On Apple's server, a save over another user's file of mode 644 was refused, in a folder the mounted user may write.
-`FileManager.replaceItemAt` refuses a target that the user cannot write, with errno 13, before it renames. A plain rename
-is allowed there. The call predates this work, so it is filed and not changed.
+`FileManager.replaceItemAt` refuses a target that the user cannot write, with errno 13, before it renames. A plain
+rename is allowed there. The call predates this work, so it is filed and not changed.
 
 #### Defects found and fixed
 
@@ -1058,3 +1058,51 @@ Limits that stay: on a disk with no room for a copy, one stuck decode can make a
 long. The 10 GB reserve counts one uniterm's own copies, not what other programs write meanwhile.
 
 Test cost: the project has no `test-cost` target.
+
+### Table highlights
+
+The user decided on 2026-12-27 that a highlight follows its rows. The data viewer now keeps it by each row's number in
+the file, through a sort, a filter, and a load that adds rows or ends. "Keep table highlights on their rows" holds it.
+
+Best guesses:
+
+- A highlighted row that a filter hides is highlighted again when it shows. Once the user clicks in the table or changes
+  the highlight, the hidden rows are forgotten. So nothing that the user cannot see is ever selected.
+- A new read drops the highlight: another file, a sheet change, Try Again, or a restart after memory pressure. Finding
+  rows again in a changed file is UTERM-090's work.
+
+Measured with an optimized build on 5 million rows, in a window that was not shown. Select All and then a sort costs a
+few milliseconds. During a load slowed to 103 seconds, with half the rows highlighted, each result held the main thread
+for 48 to 77 ms, against 7 to 11 ms with no highlight. That was 4.4% of the load. VoiceOver was not tried.
+
+The review had one low finding, which is fixed. When highlighted rows traded places in a sort, the arrow keys went on
+from another row.
+
+A second defect was found and fixed in "Say a sorted table as soon as it takes effect". A sorted result took effect up
+to 250 ms before the view heard of it, so opening a cell could show another row's value.
+
+Checks: 344 package tests with 1 skipped, and 20 UI tests of the data viewer, with no failure. Other fixes were in the
+tree while they ran.
+
+### The reach check of M9
+
+It found no defect and three UI classes that had not run since the code they reach last changed. They then ran on the
+tree with the table highlight fix in it, with no failure: `PresentationUITests` 8 tests, `ExecPaneUITests` 10, and
+`DirectoryWaitUITests` 3.
+
+## Row review
+
+Two reviewers and an ADR check read the whole range. Neither reviewer found a loss of data, a deadlock, a leak, or a
+security defect that this work brought in.
+
+- Fix: the old walk for scoped opens has no caller in the app, but most of its safety tests still run it.
+- Fix: a way to open a document by its path is used only by tests. A doc comment sits on the wrong method. The
+  proposal's Updated date and this report's status table were behind.
+- Fix: the proposal lacks a deviation from ADR-15 P1 for the image folder that a program's tab does not find again. Two
+  deviations no longer matched the code in full.
+- Trace: a tab that a program opened may show a file outside its scope after the file is replaced with a link. This is
+  older than the work.
+- Trace: the browser looks for a finished download's file on the main thread.
+
+ADR candidates: "a question that could not be answered decides nothing" passes the bar, with two open points in the
+Decision Log. "A remembered approval names the path as written" would be an amendment to ADR-14 P10, not a new ADR.
