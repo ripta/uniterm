@@ -284,9 +284,11 @@ final class OpenWaitQuestionTests: XCTestCase {
     viewer.sourceAdds.startDirectory = { _ in
       for await _ in gate {}
 
-      return "/"
+      return .directory("/")
     }
-    viewer.sourceAdds.enqueue(URL(fileURLWithPath: "/held")) { _, _ in }
+    viewer.sourceAdds.enqueue(
+      URL(fileURLWithPath: "/held"), lookingWith: viewer.sourceStartLookup
+    ) { _, _ in }
     let files = try ["a.txt", "d.txt"].map { try fixture.routing.textFile($0) }
     let anchor = fixture.routing.windows.launchAnchor()
 

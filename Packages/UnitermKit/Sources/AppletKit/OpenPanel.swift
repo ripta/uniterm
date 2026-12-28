@@ -19,15 +19,15 @@ public struct OpenPanelRequest: Sendable, Equatable {
     self.contentTypes = contentTypes
   }
 
-  /// The request for a pane that reports `currentDirectory`. The folder is resolved off the main
-  /// thread, and the panel starts in home when the folder is missing or does not answer in time.
-  /// `didNotAnswer` names a folder that did not answer, so the caller can say so.
+  /// The request for a pane that reports `currentDirectory`. The folder is looked up off the main
+  /// thread, and the panel starts in home when the folder is missing, could not be checked, or does
+  /// not answer in time. `notice` is what the caller says of the last two.
   @MainActor
   public static func resolving(
     startingIn currentDirectory: String?, allowsMultipleSelection: Bool,
     contentTypes: [UTType]? = nil, resolver: DirectoryResolver,
     wait: @escaping PanelWait = DirectoryResolver.twoSeconds
-  ) async -> (request: OpenPanelRequest, didNotAnswer: String?) {
+  ) async -> (request: OpenPanelRequest, notice: String?) {
     let start = await resolver.panelStart(for: currentDirectory, wait: wait)
 
     switch start {
@@ -38,22 +38,41 @@ public struct OpenPanelRequest: Sendable, Equatable {
           allowsMultipleSelection: allowsMultipleSelection, contentTypes: contentTypes), nil
       )
 
-    case .home(let home, let folder):
+    case .home(let home, let why):
       return (
         OpenPanelRequest(
           directory: URL(fileURLWithPath: home.path, isDirectory: true),
-          allowsMultipleSelection: allowsMultipleSelection, contentTypes: contentTypes), folder
+          allowsMultipleSelection: allowsMultipleSelection, contentTypes: contentTypes),
+        notice(for: why)
       )
     }
   }
 
-  /// What the status bar says when a panel opened in home because its folder did not answer. The
-  /// folder came from a program or a file, so it is cleaned as the status bar cleans such text.
-  public static func didNotAnswerNotice(_ folder: String) -> String {
+  /// What the status bar says when a panel opened in `place` instead of its folder, or nil when it
+  /// says nothing, as for a folder that is not there. The folder came from a program or a file, so
+  /// it is cleaned as the status bar cleans such text.
+  public static func notice(for why: PanelFallback, openedIn place: String = "the home folder")
+    -> String?
+  {
+    let folder: String
+    let what: String
+
+    switch why {
+    case .noFolder:
+      return nil
+
+    case .didNotAnswer(let path):
+      folder = path
+      what = "did not answer in 2 seconds."
+
+    case .unchecked(let path, let reason):
+      folder = path
+      what = "could not be checked. \(reason)"
+    }
+
     let shown = StatusText.bounded(folder, maximumBytes: 120)
 
-    return "The folder \u{201C}\(shown)\u{201D} did not answer in 2 seconds. "
-      + "The panel opened in the home folder."
+    return "The folder \u{201C}\(shown)\u{201D} \(what) The panel opened in \(place)."
   }
 }
 

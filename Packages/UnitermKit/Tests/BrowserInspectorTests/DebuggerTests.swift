@@ -749,8 +749,25 @@ final class DebuggerTests: XCTestCase {
 
     let fixture = await page(server, "/busy")
     let heard = Heard()
-    let control = try await start(fixture, heard, capability: .profiler)
-    let body = try await control.profile(milliseconds: 600) {}
+    let session = InspectorTabSession(view: fixture.webView)
+    let begin = Date()
+    var stage = "attaching"
+    let control: DebugControl
+    let body: NetworkBody
+
+    do {
+      control = try await start(fixture, heard, capability: .profiler, session: session)
+      stage = "starting the profile"
+      body = try await control.profile(milliseconds: 600) { stage = "waiting for the profile" }
+    } catch {
+      let seconds = Date().timeIntervalSince(begin)
+
+      XCTFail(
+        "\(stage), after \(seconds) s: \(String(reflecting: error)). "
+          + (await answers(fixture.webView, session, heard)))
+
+      return
+    }
 
     XCTAssertLessThanOrEqual(body.data.count, DebugLimits.profileBytes)
 
@@ -777,6 +794,42 @@ extension DebuggerTests {
   /// is the only sleep on the clock until a recovery starts.
   fileprivate func state(_ heard: Heard, _ clock: ManualClock) -> String {
     "pauses=\(heard.pauses.map(\.episode)) ends=\(heard.ends) clock=\(clock.now.offset) sleeps=\(clock.sleeping)"
+  }
+
+  /// Which side of a stalled inspector still answers. XCTest prints a thrown error's text from
+  /// WebKit's cache in place of the error, so a failure needs this to say what stopped.
+  fileprivate func answers(
+    _ page: WKWebView, _ session: InspectorTabSession, _ heard: Heard
+  ) async -> String {
+    let live = session.live
+    let frontend = live?.session?.frontend
+    let pageAnswers = await answers(page)
+    let frontendAnswers: Bool? =
+      if let frontend { await answers(frontend) } else { nil }
+
+    return "page answers: \(pageAnswers), frontend answers: "
+      + (frontendAnswers.map { "\($0)" } ?? "no frontend")
+      + ", state: \(live.map { "\($0.state)" } ?? "no connection")"
+      + ", ingress: \(session.ingressStats), ends: \(heard.ends), notices: \(heard.notices)"
+  }
+
+  private func answers(_ webView: WKWebView) async -> Bool {
+    await withCheckedContinuation { continuation in
+      var answered = false
+
+      func finish(_ value: Bool) {
+        guard !answered else { return }
+
+        answered = true
+        continuation.resume(returning: value)
+      }
+
+      Task { finish((try? await webView.evaluateJavaScript("1")) != nil) }
+      Task {
+        try? await Task.sleep(for: .seconds(3))
+        finish(false)
+      }
+    }
   }
 
   fileprivate func boundedCount(in webView: WKWebView, seconds: Double) async -> Int? {

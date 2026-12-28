@@ -7,6 +7,7 @@ import ExecTestSupport
 import PaneModel
 import ScriptHost
 import ScriptWire
+import SourceAccess
 import XCTest
 
 @testable import WindowKit
@@ -14,7 +15,7 @@ import XCTest
 /// A host for one connection that owns a group. It lists the connection's commands, records what it
 /// is told of, and covers a launch when the test says so. It never touches a socket.
 @MainActor
-private final class StandInAuthority: ControllerAuthority {
+final class StandInAuthority: ControllerAuthority {
   var commands: [UInt64: [DeclaredCommand]] = [:]
   var covers = false
   private(set) var recorded: [(connection: UInt64, command: String, input: CommandInput)] = []
@@ -43,9 +44,27 @@ private final class StandInAuthority: ControllerAuthority {
     return true
   }
 
+  /// A second approved folder, and how it is looked up. The real authority answers only once every
+  /// approved folder has.
+  var otherFolder: (path: String, resolve: FolderResolving)?
+
+  /// The host launches the approval holds.
+  var approval: Set<ControllerPermission> = []
+
+  /// Where the launch's folder led when it was judged, when that is not where it was asked about.
+  var judgedFolder: String?
+
   func coversLaunch(
     connection: UInt64, executable: String, directory: String, environmentKeys: [String]
-  ) async -> Bool { covers }
+  ) async -> LaunchCover? {
+    if let otherFolder { _ = await otherFolder.resolve(otherFolder.path) }
+
+    return covers ? LaunchCover(folder: judgedFolder ?? directory, approval: approval) : nil
+  }
+
+  func stillStands(_ cover: LaunchCover, connection: UInt64) -> Bool {
+    covers && cover.approval.isSubset(of: approval)
+  }
 }
 
 /// A view that takes the keyboard and records the keys that reach it.
@@ -173,7 +192,7 @@ final class ExecDriverCommandsTests: XCTestCase {
 
   private func startAnchor(
     _ rest: [String], mode: String = "declare", remoteControlled: Bool = false
-  ) throws -> Anchor {
+  ) async throws -> Anchor {
     let fixture = try makeFixture()
     let controller = try fixture.openWindow()
     let pane = controller.focusedPane
@@ -185,7 +204,7 @@ final class ExecDriverCommandsTests: XCTestCase {
     if remoteControlled { controller.enableRemoteControl(pane) }
 
     try controller.declareExecDriver(fixture.declaration(mode, rest), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -211,7 +230,7 @@ final class ExecDriverCommandsTests: XCTestCase {
   func testADeclarationWaitsInThePanelAndAllowingItListsTheRowsAtTheDisconnectedAnchor()
     async throws
   {
-    let anchor = try startAnchor([Self.declaration])
+    let anchor = try await startAnchor([Self.declaration])
 
     await waitUntil("the declaration reaches the panel") { !anchor.permissions.rows.isEmpty }
 
@@ -299,7 +318,7 @@ final class ExecDriverCommandsTests: XCTestCase {
   /// names the command, the anchor's own identity as the hello carried it, and the palette as the
   /// input. The palette goes.
   func testChoosingARowPushesAnInvocationThatNamesTheAnchorPane() async throws {
-    let anchor = try startAnchor([Self.declaration])
+    let anchor = try await startAnchor([Self.declaration])
 
     try await allow(anchor)
     openPalette(anchor.controller, on: anchor.pane, focus: anchor.body.content)
@@ -326,7 +345,7 @@ final class ExecDriverCommandsTests: XCTestCase {
   /// from a pane that is not live. The key lists in the badge's indicator, and a key the driver did
   /// not bind goes on to the pane.
   func testTheAnchorTakesTheDriversKeysWhereItsBodyOptsIn() async throws {
-    let anchor = try startAnchor([Self.declaration])
+    let anchor = try await startAnchor([Self.declaration])
 
     try await allow(anchor)
 
@@ -357,7 +376,7 @@ final class ExecDriverCommandsTests: XCTestCase {
   /// remote control, the driver's rows list once, in the pane's palette, its key goes to the
   /// driver, and the pane stays remote controlled.
   func testAConnectedAnchorListsTheDriversRowsOnceAndTakesItsKeys() async throws {
-    let anchor = try startAnchor([Self.declaration], remoteControlled: true)
+    let anchor = try await startAnchor([Self.declaration], remoteControlled: true)
 
     XCTAssertEqual(anchor.controller.control(of: anchor.pane).access, .remoteControlled)
 
@@ -392,7 +411,7 @@ final class ExecDriverCommandsTests: XCTestCase {
   /// name the panel, the palette, and the chrome give the run, PID included, so one program reads
   /// as one text everywhere.
   func testTheDriversOwnStatusRowsNameItWithItsPID() async throws {
-    let anchor = try startAnchor([Self.declaration])
+    let anchor = try await startAnchor([Self.declaration])
 
     await waitUntil("the driver is ready") { history(anchor.controller).contains("driver ready") }
 
@@ -406,7 +425,7 @@ final class ExecDriverCommandsTests: XCTestCase {
   /// was refused, a second declaration is refused with no new row, and the denial offers no Ask
   /// Again, so the user cannot lift it from the panel in the same run.
   func testADeniedDeclarationStaysDeniedForTheRunAndOffersNoAskAgain() async throws {
-    let anchor = try startAnchor([Self.declaration, Self.declaration])
+    let anchor = try await startAnchor([Self.declaration, Self.declaration])
 
     await waitUntil("the declaration reaches the panel") { !anchor.permissions.rows.isEmpty }
 
@@ -439,7 +458,7 @@ final class ExecDriverCommandsTests: XCTestCase {
   func testAnAllowOnceAnswerToADeclarationRowAnswersNothingAndAllowForThisRunStillReleasesIt()
     async throws
   {
-    let anchor = try startAnchor([Self.declaration])
+    let anchor = try await startAnchor([Self.declaration])
 
     await waitUntil("the declaration reaches the panel") { !anchor.permissions.rows.isEmpty }
 
@@ -474,7 +493,8 @@ final class ExecDriverCommandsTests: XCTestCase {
   /// Catches a second declaration that reaches the panel in one run. While the first waits, and
   /// after the user allowed it, a second is refused with a reason, and the panel keeps one row.
   func testASecondDeclarationInOneRunIsRefusedWhileTheFirstWaitsAndAfterItIsAllowed() async throws {
-    let waiting = try startAnchor([Self.declarationFrame, Self.declarationFrame], mode: "script")
+    let waiting = try await startAnchor(
+      [Self.declarationFrame, Self.declarationFrame], mode: "script")
 
     await waitUntil("the second declaration is refused") {
       history(waiting.controller).contains("got error refused")
@@ -486,7 +506,7 @@ final class ExecDriverCommandsTests: XCTestCase {
         $0.hasPrefix("error message:") && $0.contains("already waits")
       }, "\(history(waiting.controller))")
 
-    let allowed = try startAnchor([Self.declaration, Self.declaration])
+    let allowed = try await startAnchor([Self.declaration, Self.declaration])
 
     try await allow(allowed)
 
@@ -504,7 +524,7 @@ final class ExecDriverCommandsTests: XCTestCase {
   /// Catches a declaration refused for its list that uses up the run's one declaration. A repeated
   /// name is answered `bad-argument` with no row, and the fixed list reaches the panel.
   func testADeclarationRefusedForItsListCanBeSentAgainInTheSameRun() async throws {
-    let anchor = try startAnchor([
+    let anchor = try await startAnchor([
       #"{"commands":[{"name":"a","title":"A"},{"name":"a","title":"B"}]}"#, Self.declaration,
     ])
 
@@ -529,7 +549,7 @@ final class ExecDriverCommandsTests: XCTestCase {
 
     let first = scratch.appendingPathComponent("first")
     let second = scratch.appendingPathComponent("second")
-    let anchor = try startAnchor([
+    let anchor = try await startAnchor([
       "wait:\(first.path)", Self.declaration, "wait:\(second.path)", Self.declaration,
     ])
 
@@ -582,7 +602,7 @@ final class ExecDriverCommandsTests: XCTestCase {
     addTeardownBlock { try? FileManager.default.removeItem(at: scratch) }
 
     let later = scratch.appendingPathComponent("later")
-    let anchor = try startAnchor([Self.declaration, "wait:\(later.path)", Self.declaration])
+    let anchor = try await startAnchor([Self.declaration, "wait:\(later.path)", Self.declaration])
 
     try await allow(anchor)
 
@@ -633,7 +653,7 @@ final class ExecDriverCommandsTests: XCTestCase {
 
     let later = scratch.appendingPathComponent("later")
     let own = #"command:{"name":"set-deck","arguments":{"titles":["After","Revoke"]}}"#
-    let anchor = try startAnchor([Self.declaration, "wait:\(later.path)", own])
+    let anchor = try await startAnchor([Self.declaration, "wait:\(later.path)", own])
     let slides = try XCTUnwrap(anchor.fixture.slides(anchor.controller, anchor.pane))
 
     try await allow(anchor)
@@ -659,7 +679,7 @@ final class ExecDriverCommandsTests: XCTestCase {
   /// Catches a run's end that leaves its commands or its waiting declaration behind. A run that
   /// ends takes the rows, the keys, and the question, with no frame for a channel that is closed.
   func testTheEndOfARunTakesItsRowsAndItsWaitingDeclaration() async throws {
-    let granted = try startAnchor([Self.declaration])
+    let granted = try await startAnchor([Self.declaration])
 
     try await allow(granted)
     granted.attachment.channel?.close()
@@ -675,7 +695,7 @@ final class ExecDriverCommandsTests: XCTestCase {
 
     XCTAssertEqual(rows(granted.controller), [])
 
-    let waiting = try startAnchor([Self.declaration])
+    let waiting = try await startAnchor([Self.declaration])
 
     await waitUntil("the declaration reaches the panel") { !waiting.permissions.rows.isEmpty }
 
@@ -707,7 +727,7 @@ final class ExecDriverCommandsTests: XCTestCase {
 
     try controller.declareExecDriver(
       fixture.declaration("layout", [layout, Self.declarationFrame]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let launches = fixture.windows.launchAuthority
 
@@ -756,7 +776,7 @@ final class ExecDriverCommandsTests: XCTestCase {
 
     try controller.declareExecDriver(
       fixture.declaration("layout", [layout, frame]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let launches = fixture.windows.launchAuthority
 
@@ -825,7 +845,7 @@ final class ExecDriverCommandsTests: XCTestCase {
 
     try controller.declareExecDriver(
       fixture.declaration("layout", [layout, frame]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let launches = fixture.windows.launchAuthority
 
@@ -934,7 +954,7 @@ final class ExecDriverCommandsTests: XCTestCase {
     let body = OptedInBody(frame: NSRect(x: 0, y: 0, width: 80, height: 80))
 
     applet.view.addSubview(body)
-    controller.runExecDriver(member)
+    await controller.runSettled(member)
 
     if !covers {
       let launches = fixture.windows.launchAuthority

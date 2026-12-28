@@ -163,7 +163,9 @@ final class ScriptHostAPITests: XCTestCase {
   func testACallThatWaitsIsWithdrawnWithItsProgramAndItsAuthority() async throws {
     windows.holdsCalls = true
 
-    for fixture in ["open-file", "held-command"] {
+    for fixture in [
+      "open-file", "held-command", "held-open-pane", "held-open-tab", "held-layout",
+    ] {
       for isRevoked in [false, true] {
         let before = (held: windows.held, withdrawn: windows.withdrawn)
         let script = try ScriptFixtures.start(

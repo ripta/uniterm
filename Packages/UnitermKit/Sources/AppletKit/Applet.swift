@@ -331,6 +331,18 @@ public enum TabReopenResult: Sendable, Equatable {
   case failed(title: String, reason: String)
 }
 
+/// The folder a reopened tab starts in, as the window found it.
+public enum ReopenFolder: Sendable, Equatable {
+  /// The tab starts in no directory.
+  case none
+
+  case resolved(ResolvedDirectory)
+
+  /// The folder at `path` could not be checked, for `reason`. The tab comes back waiting on
+  /// `hint`, and says why.
+  case unchecked(DirectoryHint, path: String, reason: String)
+}
+
 /// What an applet says when the window starts to reopen one of its closed tabs. The window then
 /// resolves the directory off the main thread, and finishes the reopen or ends it.
 public enum TabReopenStart: Sendable, Equatable {
@@ -499,11 +511,12 @@ public protocol Applet: AnyObject {
   /// nothing. The applet still saves it with its layout, and its depth trim never evicts it.
   func beginReopen(stamp: UInt64) -> TabReopenStart
 
-  /// Finishes a reopen that `beginReopen` started, in the directory the window resolved. The
-  /// session starts at once with no second check. The tab goes back to its former place, and it is
+  /// Finishes a reopen that `beginReopen` started, in the folder the window found. The session
+  /// starts at once with no second check, and a folder that could not be checked leaves the tab
+  /// waiting. The tab goes back to its former place, and it is
   /// selected only when `select` is true. A failure keeps the entry in its stamp order, adds no
   /// tab, and leaves the selection as it was. The hold ends either way.
-  func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
+  func reopenTab(stamp: UInt64, startingIn folder: ReopenFolder, select: Bool)
     -> TabReopenResult
 
   /// Ends a reopen that `beginReopen` started and the window will not finish, because its pane or
@@ -644,7 +657,7 @@ extension Applet {
 
   public func beginReopen(stamp: UInt64) -> TabReopenStart { .missing }
 
-  public func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
+  public func reopenTab(stamp: UInt64, startingIn folder: ReopenFolder, select: Bool)
     -> TabReopenResult
   { .missing }
 

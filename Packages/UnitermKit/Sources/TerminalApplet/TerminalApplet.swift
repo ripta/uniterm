@@ -52,6 +52,15 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     /// under, and a reply from an earlier one starts nothing.
     var generation = 0
 
+    /// Why the tab's folder could not be checked, while the tab offers Try Again. Nil while it
+    /// waits for an answer. A check that starts by itself leaves it in place until it answers.
+    var unchecked: UncheckedFolder?
+
+    /// How many checks uniterm has made by itself since the user last asked, and when the next may
+    /// start.
+    var automaticChecks = 0
+    var nextAutomaticCheck: SuspendingClock.Instant?
+
     /// Ends when the tab is removed or its pane closes. A question the tab asked ends with it.
     let lifetime = LinkLifetime()
     var session: (any TerminalSession)?
@@ -209,6 +218,16 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     }
   }
 
+  /// A folder that could not be checked, or is not there, and why the tab still waits.
+  struct UncheckedFolder: Equatable {
+    static let goneReason = "No folder is at this path now."
+
+    var path: String
+    var reason: String
+    var isGone = false
+    var answers = false
+  }
+
   /// Where a tab is in starting its session.
   enum TabStart {
     /// The tab's directory is being checked off the main thread. The hint is what it was asked
@@ -279,6 +298,27 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     buttonIdentifier: "terminal-waiting-home-button")
 
   let waitingView = DirectoryWaitingView(labels: TerminalApplet.waitingLabels)
+
+  /// The waiting view's Try Again. It shows only while the selected tab's folder could not be
+  /// checked.
+  private var retryButton: NSButton?
+
+  /// The time that spaces the checks uniterm makes by itself. A test moves it.
+  var now: () -> SuspendingClock.Instant = { SuspendingClock.now }
+
+  /// Waits out what is left between two checks that uniterm makes by itself. A test holds it.
+  var pause: @MainActor (Duration) async throws -> Void = {
+    try await Task.sleep(for: $0, clock: .suspending)
+  }
+
+  /// Asks VoiceOver to read why a folder could not be checked. A test reads what would be said.
+  var postAnnouncement: (String) -> Void = { text in
+    NSAccessibility.post(
+      element: NSApp as Any, notification: .announcementRequested,
+      userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+  }
+
+  private var announced: String?
   let linkPreview = TerminalLinkPreview()
   let commandGutter = TerminalCommandGutter()
   let commandDetails = TerminalCommandDetails()
@@ -344,13 +384,16 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
   private var closed = false
   private var closingTab = false
 
-  /// The waiting tab the host last asked to take the keyboard. AppKit may also make the waiting view
-  /// first responder on its own when a window opens, and that is not a request. Only a request lets
-  /// the shell take the keyboard once its check answers.
+  /// The waiting tab the host or the user last asked to take the keyboard. AppKit may also make the
+  /// waiting view first responder on its own when a window opens, and that is not a request. Only a
+  /// request lets the shell take the keyboard once its check answers.
   private var keyboardAskedFor: AppletTabID?
 
   /// The check each waiting tab runs, by tab. A test waits on them through `settleStarts`.
   private var pendingStarts: [AppletTabID: Task<Void, Never>] = [:]
+
+  /// The one check that waits for the spacing to end, for the tab that has the keyboard.
+  private var deferredCheck: (tab: AppletTabID, task: Task<Void, Never>)?
 
   /// The closed tabs whose reopen waits on its directory check. They are hidden from
   /// `closedTabStamps`, so a second request starts nothing, and the depth trim never evicts them.
@@ -586,6 +629,13 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     runPrompt.onRun = { [weak self] in self?.runPendingProgram() }
     runPrompt.onClose = { [weak self] in self?.closePendingProgram() }
     waitingView.onStartInHome = { [weak self] in self?.startSelectedTabInHome() }
+    retryButton = waitingView.addAction(
+      title: "Try Again", identifier: "terminal-waiting-retry-button"
+    ) { [weak self] in self?.tryAgain() }
+    retryButton?.isHidden = true
+    waitingView.onTakeKeyboard = { [weak self] in self?.waitingViewTookKeyboard() }
+    waitingView.onGiveUpKeyboard = { [weak self] in self?.dropDeferredCheck() }
+    waitingView.onPress = { [weak self] in self?.keyboardAskedFor = self?.selectedTab?.id }
     container.onResize = { [weak self] in self?.layoutContents() }
     commandRefresh.flush = { [weak self] due in self?.readCommands(of: due) }
     commandRefresh.interval = { [weak container] in
@@ -798,6 +848,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
   public func close() {
     closed = true
+    dropDeferredCheck()
+
+    for task in pendingStarts.values { task.cancel() }
+
+    pendingStarts = [:]
 
     for tab in tabs {
       tab.lifetime.end()
@@ -823,6 +878,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     if isWaitingForDirectory {
       keyboardAskedFor = selectedTab?.id
       waitingView.window?.makeFirstResponder(waitingView)
+      checkAgainForFocus()
       return
     }
 
@@ -1279,7 +1335,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
   ///
   /// The session starts before anything changes. A session that fails to start leaves no tab, the
   /// entry stays in its place, and the selection is as it was. The hold ends either way.
-  public func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
+  public func reopenTab(stamp: UInt64, startingIn folder: ReopenFolder, select: Bool)
     -> TabReopenResult
   {
     guard !closed, let entry = closedTabs.first(where: { $0.stamp == stamp }) else {
@@ -1287,13 +1343,33 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
       return .missing
     }
 
-    let resolved = directory ?? directories.home
-    let reopened = launch(in: resolved)
-    let tab = Tab(start: .ready(reopened), title: Self.defaultTitle)
+    let tab: Tab
+    var reopened: TerminalLaunch?
+
+    switch folder {
+    case .none:
+      reopened = launch(in: directories.home)
+    case .resolved(let resolved):
+      reopened = launch(in: resolved)
+    case .unchecked:
+      reopened = nil
+    }
+
+    if let reopened {
+      tab = Tab(start: .ready(reopened), title: Self.defaultTitle)
+    } else if case .unchecked(let hint, let path, let reason) = folder {
+      tab = Tab(start: .waiting(hint), title: Self.defaultTitle)
+      tab.unchecked = UncheckedFolder(path: path, reason: reason)
+    } else {
+      reopening.remove(stamp)
+
+      return .missing
+    }
+
     tab.pendingReplay = entry.scrollback
     watch(tab)
 
-    if started {
+    if started, let reopened {
       do {
         try startSession(for: tab, launch: reopened)
       } catch {
@@ -1342,7 +1418,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     }
 
     tabOwners[tab.id] = nil
-    pendingStarts[tab.id] = nil
+    pendingStarts.removeValue(forKey: tab.id)?.cancel()
+    if deferredCheck?.tab == tab.id { dropDeferredCheck() }
     tab.lifetime.end()
 
     if let question = closeQuestion, !question.tabs.contains(where: { holds($0) }) {
@@ -1429,29 +1506,155 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     return tab.isWaitingForDirectory && !tab.awaitingRun
   }
 
-  /// Checks the tab's directory off the main thread, and starts its session when the check
-  /// answers. The reply finds the tab by its ID, so a tab or applet that closed meanwhile starts
-  /// nothing.
-  private func beginCheck(of tab: Tab) {
+  /// Looks the tab's folder up, and starts its session when the lookup finds one. The reply finds
+  /// the tab by its ID, so a tab or applet that closed meanwhile starts nothing. A check that
+  /// replaces a running one withdraws it.
+  ///
+  /// `again` is for the user's own Try Again or Reload, which skips the wait before a new helper.
+  /// `byItself` is for a check nobody asked for, which starts a shell only in a folder of the hint.
+  private func beginCheck(of tab: Tab, again: Bool = false, byItself: Bool = false) {
     guard case .waiting(let hint) = tab.start else { return }
 
     let id = tab.id
-    let generation = tab.generation
     let directories = self.directories
 
-    pendingStarts[id] = Task { @MainActor [weak self] in
-      let resolved = await directories.resolve(hint)
+    if deferredCheck?.tab == id { dropDeferredCheck() }
 
-      self?.finishCheck(id: id, generation: generation, resolved: resolved)
+    tab.generation += 1
+    let generation = tab.generation
+
+    pendingStarts[id]?.cancel()
+    pendingStarts[id] = Task { @MainActor [weak self] in
+      let found =
+        byItself
+        ? await directories.folder(of: hint, as: .terminal)
+        : await directories.resolve(hint, as: .terminal, again: again)
+
+      self?.finishCheck(id: id, generation: generation, found: found, byItself: byItself)
     }
   }
 
-  private func finishCheck(id: AppletTabID, generation: Int, resolved: ResolvedDirectory) {
-    pendingStarts[id] = nil
+  /// True while the selected tab's folder could not be checked, which is while Try Again is
+  /// offered.
+  var canTryAgain: Bool {
+    !closed && isWaitingForDirectory && selectedTab?.unchecked != nil
+  }
 
+  /// The user's own Try Again or Reload. The tab waits again, with nothing held over.
+  func tryAgain() {
+    guard started, canTryAgain, let tab = selectedTab else { return }
+
+    tab.unchecked = nil
+    tab.automaticChecks = 0
+    tab.nextAutomaticCheck = nil
+    beginCheck(of: tab, again: true)
+    refreshTabs()
+    updateSegments()
+  }
+
+  /// The pane has the keyboard now, so the user hears why it waits, and its folder is checked again.
+  private func waitingViewTookKeyboard() {
+    announceFailure()
+    checkAgainForFocus()
+  }
+
+  /// Checks a folder that could not be checked once more, because its tab gained the keyboard. It
+  /// keeps to the wait before a new helper, as whatever uniterm does by itself does.
+  ///
+  /// The focus moves without the user too, as when a tab or a pane opens or closes, by a program as
+  /// well. So the checks are spaced by waits that double up to the longest one, and only Try Again
+  /// starts the count over. It needs no limit on its tries: it is one check at a time, at most one
+  /// in each wait, and it ends with its tab.
+  private func checkAgainForFocus() {
+    guard started, canTryAgain, let tab = selectedTab, pendingStarts[tab.id] == nil else { return }
+
+    let time = now()
+
+    if let next = tab.nextAutomaticCheck, time < next {
+      checkLater(tab.id, after: time.duration(to: next))
+      return
+    }
+
+    checkByItself(tab, at: time)
+  }
+
+  private func checkByItself(_ tab: Tab, at time: SuspendingClock.Instant) {
+    let wait = min(1 << min(tab.automaticChecks, 3), Self.longestCheckWait)
+    tab.automaticChecks += 1
+    tab.nextAutomaticCheck = time + .seconds(wait)
+    beginCheck(of: tab, byItself: true)
+  }
+
+  /// A check that falls inside the spacing runs once at its end, while the pane keeps the keyboard.
+  /// Giving the keyboard up drops it.
+  private func checkLater(_ id: AppletTabID, after wait: Duration) {
+    guard deferredCheck?.tab != id else { return }
+
+    dropDeferredCheck()
+
+    let pause = self.pause
+    let task = Task { @MainActor [weak self] in
+      do { try await pause(wait) } catch { return }
+
+      guard !Task.isCancelled, let self else { return }
+
+      deferredCheck = nil
+
+      guard hasFocus, canTryAgain, let tab = selectedTab, tab.id == id, pendingStarts[id] == nil
+      else { return }
+
+      checkByItself(tab, at: now())
+    }
+
+    deferredCheck = (id, task)
+  }
+
+  private func dropDeferredCheck() {
+    deferredCheck?.task.cancel()
+    deferredCheck = nil
+  }
+
+  /// The longest wait between two checks that uniterm makes by itself, in seconds.
+  private static let longestCheckWait = 8
+
+  private func finishCheck(
+    id: AppletTabID, generation: Int, found: DirectoryStart?, byItself: Bool
+  ) {
     guard !closed, let tab = tabByID(id), tab.isWaitingForDirectory,
       tab.generation == generation
     else { return }
+
+    pendingStarts[id] = nil
+
+    let resolved: ResolvedDirectory
+
+    switch found {
+    case nil:
+      // Only a check that uniterm made by itself finds nothing, so the tab has a path to show.
+      tab.unchecked = UncheckedFolder(
+        path: tab.unchecked?.path ?? "", reason: UncheckedFolder.goneReason, isGone: true)
+      refreshTabs()
+      return
+
+    case .unchecked(let path, let reason):
+      // The tab stays as it is, and the keyboard stays with the waiting view, which drops keys.
+      tab.unchecked = UncheckedFolder(path: path, reason: reason)
+      refreshTabs()
+      return
+
+    case .start(let directory):
+      // A program runs only when the user asks for it at that moment. A check that uniterm made by
+      // itself only says that the folder answers again, and Try Again runs the program.
+      if byItself, !programWords.isEmpty {
+        tab.unchecked = UncheckedFolder(
+          path: tab.unchecked?.path ?? directory.path,
+          reason: "Choose Try Again to run the program.", answers: true)
+        refreshTabs()
+        return
+      }
+
+      resolved = directory
+    }
 
     // The waiting view held the keyboard because the host asked for it, so the shell takes it. A tab
     // that did not hold it never pulls the keyboard from wherever the user went.
@@ -1460,6 +1663,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
       && waitingView.window?.firstResponder === waitingView
 
     if keyboardAskedFor == tab.id { keyboardAskedFor = nil }
+
+    tab.unchecked = nil
 
     do {
       try startSession(for: tab, launch: launch(in: resolved))
@@ -1492,7 +1697,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     }
 
     tab.generation += 1
-    pendingStarts[tab.id] = nil
+    pendingStarts.removeValue(forKey: tab.id)?.cancel()
+
+    if deferredCheck?.tab == tab.id { dropDeferredCheck() }
 
     do {
       try startSession(for: tab, launch: launch(in: directories.home))
@@ -1502,12 +1709,16 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
       return
     }
 
+    tab.unchecked = nil
     refreshTabs()
     updateSegments()
     host?.appletDidChange(self)
     reportTabs()
     focus()
   }
+
+  /// How many tabs have a directory check out. Tests read it.
+  var checksOut: Int { pendingStarts.count }
 
   /// Waits for every directory check that runs now. Tests use it. The app never waits.
   func settleStarts() async {
@@ -1557,14 +1768,46 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     runPrompt.command = commandLine ?? ""
     runPrompt.isHidden = !isAwaitingRun
 
+    showWaiting()
+    updateLinkPreview()
+  }
+
+  private func showWaiting() {
+    let unchecked = isWaitingForDirectory ? selectedTab?.unchecked : nil
+
     waitingView.folder =
-      selectedTab.map { tab in
+      unchecked?.path
+      ?? selectedTab.map { tab in
         if case .waiting(let hint) = tab.start { return hint.reported ?? hint.starting ?? "" }
 
         return ""
       } ?? ""
+    waitingView.isFolderGone = unchecked?.isGone == true
+    waitingView.isFolderAnswering = unchecked?.answers == true
+    waitingView.failure = unchecked?.reason
+    retryButton?.isHidden = unchecked == nil
     waitingView.isHidden = !isWaitingForDirectory
-    updateLinkPreview()
+
+    // A failure in a pane the user is not in waits to be read there.
+    if currentFailure != announced { announced = nil }
+
+    if hasFocus { announceFailure() }
+  }
+
+  /// The failure the selected tab shows, as it would be read.
+  private var currentFailure: String? {
+    guard isWaitingForDirectory, let unchecked = selectedTab?.unchecked else { return nil }
+
+    return
+      "\(waitingView.shownHeading). \(waitingView.shownFolder). \(unchecked.reason)"
+  }
+
+  /// Reads the failure to a user who is in the pane, once. It is taken for read only then.
+  private func announceFailure() {
+    guard let failure = currentFailure, failure != announced else { return }
+
+    postAnnouncement(failure)
+    announced = failure
   }
 
   private func layoutContents() {

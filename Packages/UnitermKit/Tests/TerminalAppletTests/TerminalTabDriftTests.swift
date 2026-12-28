@@ -129,7 +129,7 @@ final class TerminalTabDriftTests: XCTestCase {
       case 4:
         if started, let stamp = applet.closedTabStamps.first {
           _ = applet.reopenTab(
-            stamp: stamp, startingIn: .testing("/synthetic/reopened"),
+            stamp: stamp, startingIn: .resolved(.testing("/synthetic/reopened")),
             select: Bool.random(using: &random))
         }
 

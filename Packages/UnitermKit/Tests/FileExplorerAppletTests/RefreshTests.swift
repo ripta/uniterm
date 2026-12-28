@@ -416,7 +416,7 @@ final class RefreshTests: XCTestCase {
     XCTAssertEqual(streams.live, ["/s/m"])
 
     _ = pane.applet.reopenTab(
-      stamp: try XCTUnwrap(pane.applet.closedTabStamps.first), startingIn: nil, select: false)
+      stamp: try XCTUnwrap(pane.applet.closedTabStamps.first), startingIn: .none, select: false)
     await pane.applet.settle()
     XCTAssertEqual(streams.live.sorted(), ["/s/m", "/t"])
 

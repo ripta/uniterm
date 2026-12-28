@@ -130,6 +130,10 @@ enum ControllerReviewText {
 
     if let notice = review.notice { lines.append(notice) }
 
+    if let unchecked = review.uncheckedNotice {
+      lines.append(LaunchApprovalText.escaped(unchecked))
+    }
+
     return lines.joined(separator: "\n")
   }
 

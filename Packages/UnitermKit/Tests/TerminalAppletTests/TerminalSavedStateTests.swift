@@ -263,7 +263,7 @@ final class TerminalSavedStateTests: XCTestCase {
 
     revision = applet.savedStateRevision
     let stamp = try XCTUnwrap(applet.closedTabStamps.first)
-    XCTAssertNotEqual(applet.reopenTab(stamp: stamp, startingIn: nil, select: false), .missing)
+    XCTAssertNotEqual(applet.reopenTab(stamp: stamp, startingIn: .none, select: false), .missing)
     XCTAssertNotEqual(applet.savedStateRevision, revision)
     try settle("a reopened tab") { XCTAssertEqual($0.tabs.count, 3) }
   }
@@ -415,7 +415,7 @@ final class TerminalSavedStateTests: XCTestCase {
     check("closed", applet)
 
     let stamp = try XCTUnwrap(applet.closedTabStamps.first)
-    XCTAssertNotEqual(applet.reopenTab(stamp: stamp, startingIn: nil, select: true), .missing)
+    XCTAssertNotEqual(applet.reopenTab(stamp: stamp, startingIn: .none, select: true), .missing)
     check("reopened", applet)
 
     let restored = try TerminalApplet(

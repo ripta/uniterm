@@ -5,6 +5,14 @@ import BrowserModel
 import StatusKit
 import UniformTypeIdentifiers
 
+/// A program's save that waits for its folder.
+@MainActor
+struct TabSaveCheck {
+  var caller: AppletCaller
+  var lookup: Task<Void, Never>
+  var reply: PendingReply
+}
+
 /// What Save Tabs As keeps for a pane: the save in flight, and the hooks a test replaces.
 @MainActor
 struct TabSaving {
@@ -27,6 +35,9 @@ struct TabSaving {
   /// The handle of a program's save whose panel is up, so the pane runs one save at a time.
   var programPanel: String?
 
+  /// A program's save whose folder is being looked up, before its panel.
+  var checking: TabSaveCheck?
+
   /// Called where the tabs are encoded, so a test can see which thread that runs on.
   var onEncode: (@Sendable () -> Void)?
 }
@@ -47,6 +58,7 @@ extension BrowserApplet {
   /// nothing, and a program's second save is refused as busy.
   var canSaveTabs: Bool {
     !closed && tabSaving.inFlight == nil && tabSaving.programPanel == nil
+      && tabSaving.checking == nil
   }
 
   /// Saves every tab of the pane to a file the user picks, in the format chosen in the panel.
@@ -92,26 +104,30 @@ extension BrowserApplet {
     return TabSetFormat.allCases.first { $0.fileExtensions.contains(ext) } ?? .tabSet
   }
 
-  /// Where the panel starts: the downloads folder, or home when that folder is missing. A panel
-  /// given a missing folder falls back to the one AppKit remembers from its last run.
-  var tabSaveFolder: URL {
-    var isFolder: ObjCBool = false
+  /// Where the panel starts: the downloads folder, or home when that folder is missing, could not
+  /// be checked, or does not answer within a panel's bound. A panel given a missing folder falls
+  /// back to the one AppKit remembers from its last run. `notice` is what to say of the last two.
+  func tabSaveStart() async -> (folder: String, notice: String?) {
+    guard let directories = services.directories else { return (NSHomeDirectory(), nil) }
 
-    if let downloads = services.downloadsDirectory(),
-      FileManager.default.fileExists(atPath: downloads.path, isDirectory: &isFolder),
-      isFolder.boolValue
-    {
-      return downloads
+    let downloads = services.downloadsDirectory()?.path
+
+    switch await directories.panelStart(for: downloads, wait: services.panelWait) {
+    case .folder(let found): return (found.path, nil)
+    case .home(let home, let why): return (home.path, OpenPanelRequest.notice(for: why))
     }
-
-    return FileManager.default.homeDirectoryForCurrentUser
   }
 
   private func performTabSave() async {
-    let folder = tabSaveFolder
+    let start = await tabSaveStart()
+
+    guard !closed else { return }
+
+    if let notice = start.notice { host?.applet(self, post: .info, text: notice) }
 
     guard
-      let choice = await tabSaving.choose(Self.tabSaveRequest(folder: folder.path), content.window)
+      let choice = await tabSaving.choose(
+        Self.tabSaveRequest(folder: start.folder), content.window)
     else { return }
 
     guard !closed else { return }

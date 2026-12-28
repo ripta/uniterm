@@ -92,9 +92,9 @@ public struct AppletMessageSchema: Sendable, Equatable {
   public let arguments: AppletObjectSchema
   public let example: JSONValue
 
-  /// True for a command that may answer with a pending reply. Only a command with no effect may
-  /// wait, since a failed pending reply tells the caller that nothing ran. Dispatch fails a
-  /// pending reply from any other command.
+  /// True for a command that may answer with a pending reply. Only a command that has had no effect
+  /// while its reply is pending may wait, since a failed pending reply tells the caller that nothing
+  /// ran. Dispatch fails a pending reply from any other command.
   public let mayWait: Bool
 
   /// True for a command whose pending reply carries nothing a read grant gave it. The end of the

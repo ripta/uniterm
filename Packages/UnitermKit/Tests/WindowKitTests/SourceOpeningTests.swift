@@ -151,6 +151,7 @@ final class SourceOpeningTests: XCTestCase {
 
     let applet = FakeApplet()
     applet.currentDirectory = folder.path
+    applet.directoryResolver = .onThisDisk()
 
     var requests: [OpenPanelRequest] = []
 
@@ -296,12 +297,72 @@ final class SourceOpeningTests: XCTestCase {
     try FileManager.default.createSymbolicLink(at: fileLink, withDestinationURL: file)
 
     let applet = FakeApplet()
+    applet.directoryResolver = .onThisDisk()
 
     await SourceOpening.open(applet, picker: scripted([folderLink]))
     await SourceOpening.open(applet, picker: scripted([fileLink]))
 
     XCTAssertEqual(applet.replacedSources.map(\.start), [folderLink.path, root.path])
-    XCTAssertEqual(SourceStartDirectory.of(folderLink), folderLink.path)
+    let start = await SourceStartDirectory.lookup(in: .onThisDisk())(folderLink)
+    XCTAssertEqual(start, .directory(folderLink.path))
+  }
+
+  // MARK: A dropped file's start folder
+
+  /// Catches a dropped file whose start folder is looked at in the app's own process, a tab opened
+  /// on a guess of it, and a drop that is lost without a word.
+  func testADroppedFileThatCouldNotBeCheckedOpensNoTabAndSaysWhy() async throws {
+    let looks = HeldLooks()
+    let host = RecordingHost()
+    let applet = AddingFakeApplet()
+    applet.host = host
+    applet.directoryResolver = looks.resolver()
+
+    let add = applet.addTab(chosen: URL(fileURLWithPath: "/synthetic/drop/a.txt"))
+    await looks.waitForAsked(1)
+    looks.answer("/synthetic/drop/a.txt", .unchecked("The drive is not answering."))
+    await add.value
+
+    XCTAssertEqual(applet.added, [])
+
+    let message = try XCTUnwrap(host.posts.last?.text)
+    XCTAssertTrue(message.contains("a.txt"), message)
+    XCTAssertTrue(message.contains("The drive is not answering."), message)
+  }
+
+  /// Catches a drop that replaces what a pane shows on a guess of its start folder.
+  func testAnUncheckedDropKeepsWhatThePaneShows() async throws {
+    let looks = HeldLooks()
+    let host = RecordingHost()
+    let applet = FakeApplet()
+    applet.host = host
+    applet.directoryResolver = looks.resolver()
+
+    let drop = applet.replaceSource(withDropped: URL(fileURLWithPath: "/synthetic/drop/a.txt"))
+    await looks.waitForAsked(1)
+    looks.answer("/synthetic/drop/a.txt", .unchecked("The drive is not answering."))
+    await drop.value
+
+    XCTAssertTrue(applet.replacedSources.isEmpty)
+
+    let message = try XCTUnwrap(host.posts.last?.text)
+    XCTAssertTrue(message.contains("The drive is not answering."), message)
+  }
+
+  /// Catches adds that are dropped while their lookups go on.
+  func testAPaneThatClosesWithdrawsTheLookupOfADroppedFile() async {
+    let looks = HeldLooks()
+    let applet = AddingFakeApplet()
+    applet.directoryResolver = looks.resolver()
+
+    let add = applet.addTab(chosen: URL(fileURLWithPath: "/synthetic/drop/a.txt"))
+    await looks.waitForAsked(1)
+    applet.sourceAdds.cancel()
+
+    await looks.waitForWithdrawn(1)
+    await add.value
+
+    XCTAssertEqual(applet.added, [])
   }
 
   // MARK: Aside loads
@@ -446,6 +507,32 @@ final class SourceOpeningTests: XCTestCase {
     }
 
     try await later.value
+  }
+
+  /// Catches a cancelled choice that says its file could not be checked, since the withdrawn lookup
+  /// answers that way. The caller learns of the cancellation alone, and the pane changes nothing.
+  func testACancelledChoiceDuringItsLookupThrowsACancellation() async throws {
+    let looks = HeldLooks()
+    let applet = FakeApplet()
+    applet.directoryResolver = looks.resolver()
+
+    let call = Task { @MainActor in
+      try await applet.replaceSource(withChosen: URL(fileURLWithPath: "/synthetic/a.txt"))
+    }
+
+    await looks.waitForAsked(1)
+    call.cancel()
+
+    do {
+      try await call.value
+      XCTFail("a cancelled choice returned")
+    } catch is CancellationError {
+    } catch {
+      XCTFail("a cancelled choice threw \(error)")
+    }
+
+    XCTAssertTrue(applet.replacedSources.isEmpty)
+    XCTAssertNil(applet.sourceSwap.pending)
   }
 
   // MARK: Start folder

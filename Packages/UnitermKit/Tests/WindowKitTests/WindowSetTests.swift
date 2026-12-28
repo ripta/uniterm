@@ -4,6 +4,7 @@ import DefaultsTestSupport
 import DirectoryTestSupport
 import PaneModel
 import Preferences
+import ScriptHost
 import StatusKit
 import Theme
 import XCTest
@@ -111,7 +112,7 @@ private final class PopOutAuthority: ControllerAuthority {
 
   func coversLaunch(
     connection: UInt64, executable: String, directory: String, environmentKeys: [String]
-  ) async -> Bool { false }
+  ) async -> LaunchCover? { nil }
 }
 
 @MainActor

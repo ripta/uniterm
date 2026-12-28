@@ -22,12 +22,18 @@ extension TerminalApplet {
       return .missing
 
     case .noDirectory:
-      return reopenTab(stamp: stamp, startingIn: nil, select: true)
+      return reopenTab(stamp: stamp, startingIn: .none, select: true)
 
     case .directory(_, let hint):
-      let resolved = await resolver.resolve(hint)
+      let folder: ReopenFolder
 
-      return reopenTab(stamp: stamp, startingIn: resolved, select: true)
+      switch await resolver.resolve(hint, as: .terminal) {
+      case .start(let directory): folder = .resolved(directory)
+      case .unchecked(let path, let reason):
+        folder = .unchecked(hint, path: path, reason: reason)
+      }
+
+      return reopenTab(stamp: stamp, startingIn: folder, select: true)
     }
   }
 }

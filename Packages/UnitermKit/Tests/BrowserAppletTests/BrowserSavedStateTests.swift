@@ -238,14 +238,14 @@ final class BrowserSavedStateTests: XCTestCase {
       let stamp = try XCTUnwrap(applet.closedTabStamps.first)
 
       XCTAssertNotEqual(
-        applet.reopenTab(stamp: stamp, startingIn: nil, select: false), .missing)
+        applet.reopenTab(stamp: stamp, startingIn: .none, select: false), .missing)
     }
 
     try await step(watch, "reopen a tab and select it") {
       let stamp = try XCTUnwrap(applet.closedTabStamps.first)
 
       XCTAssertNotEqual(
-        applet.reopenTab(stamp: stamp, startingIn: nil, select: true), .missing)
+        applet.reopenTab(stamp: stamp, startingIn: .none, select: true), .missing)
     }
 
     try await step(watch, "a background tab changes its address and title") {

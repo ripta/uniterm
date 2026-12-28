@@ -229,27 +229,4 @@ final class ReadScopeTests: XCTestCase {
 
     XCTAssertEqual(seen.lyingIn, ["Documents"])
   }
-
-  /// Catches the resolution reading nothing, or keeping a directory that is not there.
-  func testResolvedDirectoriesFollowLinksAndSkipMissingOnes() throws {
-    let base = URL(fileURLWithPath: NSTemporaryDirectory())
-      .appendingPathComponent("uniterm-resolve-\(UUID().uuidString)", isDirectory: true)
-    let real = base.appendingPathComponent("real")
-
-    try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: base) }
-    try FileManager.default.createSymbolicLink(
-      atPath: base.appendingPathComponent("link").path, withDestinationPath: real.path)
-
-    let link = base.appendingPathComponent("link").path
-    let missing = base.appendingPathComponent("missing").path
-    let resolved = try ReadScope(directories: [link, missing]).resolvedDirectories()
-
-    XCTAssertEqual(resolved[missing], nil)
-    XCTAssertEqual(
-      resolved[link],
-      try XCTUnwrap(realpath(real.path, nil)).withMemoryRebound(to: CChar.self, capacity: 1024) {
-        String(cString: $0)
-      })
-  }
 }

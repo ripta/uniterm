@@ -1474,7 +1474,7 @@ final class TerminalAppletTests: XCTestCase {
     XCTAssertTrue(host.confirmations.isEmpty)
 
     for stamp in applet.closedTabStamps {
-      _ = applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+      _ = applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
     }
 
     XCTAssertEqual(applet.tabCount, 4)

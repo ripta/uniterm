@@ -1924,6 +1924,23 @@ fixed ones.
   the bridge, and fixed by "Hold a pause that lands before the bridge, and keep the hidden inspector's window down". The
   `worker pauses` failures have another cause, not found. Unresolved.
 
+### `BrowserInspectorTests.DebuggerTests.testAProfileReturnsACompactRecordWithinTheLimit`
+
+- Seen: 2026-12-28, once, in a local `make test-package` in the test VM, while a second VM on the same Mac ran UI
+  tests. The change under test does not touch the browser inspector. Not a CI sighting.
+- Evidence: "caught error: InvalidTransition { phase: idle targetPhase: failed(deinit) }", after 12.1 s. The test
+  usually takes 0.8 s. That text is not the thrown error. It comes from the macOS shared cache.
+- Suspected cause, not confirmed: a command to the hidden inspector got no answer. Each command has a 10 s limit, and
+  the attach and the cleanup would account for the rest.
+- Checked: the failure did not come back in 60 runs of the test's steps alone, 12 runs of the class in order, and 12
+  runs of the class with 8 busy loops beside it.
+- Tracing: "Say what stopped when the profile test fails". A failure now names the step it reached, the seconds, and
+  the thrown error. It also says whether the page and the inspector's frontend still answer a script.
+  - "Starting the profile" with `bridgeEnded` after about 10 s means the start command got no answer. If the frontend
+    answers, the message was lost between the two. If it does not, the frontend was suspended or starved.
+  - "Waiting for the profile" with `timedOut` means the profile started and its result never came.
+- Status: unresolved.
+
 ### `BrowserNetworkTests.testFourTabsStayInsideTheRunBudget`
 
 - Seen: 2026-12-05, once, in a local full `make test-package` run during the review fixes for remembered driver

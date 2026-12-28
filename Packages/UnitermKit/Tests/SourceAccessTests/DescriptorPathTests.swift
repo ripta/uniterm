@@ -46,7 +46,6 @@ final class DescriptorPathTests: XCTestCase {
     }
     let scope = try ReadScope(directories: ["/s/link", "/s/plain"])
 
-    XCTAssertEqual(ReadScope.resolve(scope.directories, reading: reading), ["/s/plain": "/s/plain"])
     XCTAssertEqual(
       ScopedOpen.roots(of: scope, reading: reading).map(\.resolvedPath), ["/s/plain"])
     XCTAssertEqual(RealPath.of("/s/link", reading: reading), .notUTF8)

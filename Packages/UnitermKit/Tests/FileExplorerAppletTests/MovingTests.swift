@@ -385,6 +385,27 @@ final class MovingTests: XCTestCase {
     XCTAssertTrue(pane.view.problemHome.isEnabled)
   }
 
+  /// Catches a failure that is taken for read while the user was elsewhere, and so never read.
+  func testAFailureInAPaneWithoutTheKeyboardIsReadWhenItGetsIt() async {
+    let folders = tree()
+    folders.fail("/", with: EPERM)
+    let pane = pane("/", lister: folders.lister)
+    var said: [String] = []
+    pane.view.postAnnouncement = { said.append($0) }
+    let elsewhere = NSTextField()
+    pane.view.addSubview(elsewhere)
+    XCTAssertTrue(pane.window.makeFirstResponder(elsewhere))
+
+    pane.applet.start(origin: .user)
+    await pane.applet.settle()
+
+    XCTAssertEqual(said, [], "read to a user who is elsewhere")
+
+    pane.applet.focus()
+
+    XCTAssertEqual(said, [pane.view.message.stringValue])
+  }
+
   /// Catches a pane without the keyboard taking it as its folder changes, and a failure read aloud
   /// while the user is elsewhere.
   func testAMoveInAPaneWithoutTheKeyboardTakesNone() async {

@@ -17,8 +17,8 @@ public final class SourceSwap {
 
   private var generation = 0
 
-  /// Learns a file's start directory. Tests replace it to hold the answer.
-  var startDirectory: @Sendable (URL) async -> String = SourceStartDirectory.resolving
+  /// Stands in for the caller's lookup. Tests set it to hold the answer.
+  var startDirectory: SourceStartLookup?
 
   public init() {}
 
@@ -26,20 +26,26 @@ public final class SourceSwap {
   /// cancel came first. `replace` may suspend. It asks `isCurrent` before it changes the pane.
   @discardableResult
   public func start(
-    _ file: URL,
+    _ file: URL, lookingWith lookup: @escaping SourceStartLookup,
     then replace:
-      @escaping @MainActor (URL, String, _ isCurrent: @MainActor () -> Bool) async -> Void
+      @escaping @MainActor (URL, SourceStart, _ isCurrent: @MainActor () -> Bool) async -> Void
   ) -> Task<Void, Never> {
     pending?.cancel()
     generation += 1
 
     let current = generation
-    let resolve = startDirectory
+    let resolve = startDirectory ?? lookup
 
     let task = Task { @MainActor [weak self] in
       let directory = await resolve(file)
 
       guard let self, current == self.generation else { return }
+
+      // A cancelled lookup answers that nothing could be checked, which says nothing of the file.
+      guard !Task.isCancelled else {
+        self.pending = nil
+        return
+      }
 
       await replace(file, directory) { [weak self] in self?.generation == current }
 
@@ -56,13 +62,5 @@ public final class SourceSwap {
     pending?.cancel()
     generation += 1
     pending = nil
-  }
-}
-
-extension SourceStartDirectory {
-  /// `of(_:)`, off the main thread.
-  @concurrent
-  public static func resolving(_ url: URL) async -> String {
-    of(url)
   }
 }

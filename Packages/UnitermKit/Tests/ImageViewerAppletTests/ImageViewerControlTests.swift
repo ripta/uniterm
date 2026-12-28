@@ -2083,7 +2083,7 @@ final class ImageViewerControlTests: XCTestCase {
     pane.sourceAdds.startDirectory = { _ in
       await gate.wait()
 
-      return home
+      return .directory(home)
     }
 
     let adding = pane.addTab(chosen: URL(fileURLWithPath: path("b.png")))

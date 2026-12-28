@@ -249,7 +249,7 @@ extension TextViewerApplet {
   /// Brings the tab back at its former place, clamped to the tab count, with a new ID and no owner.
   /// The file is read again, so the tab shows the file as it is now. It reads at once when selected,
   /// and at its first selection otherwise.
-  public func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
+  public func reopenTab(stamp: UInt64, startingIn folder: ReopenFolder, select: Bool)
     -> TabReopenResult
   {
     guard !closed, let entry = closedTabs.entry(stamp: stamp) else { return .missing }

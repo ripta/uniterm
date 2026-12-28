@@ -44,7 +44,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The applets the launch restore built. Each starts once with the restore origin. Everything
   /// else starts with the user origin.
   private var launchRestored = Set<ObjectIdentifier>()
-  private var panesClosed = false
+  private(set) var panesClosed = false
 
   /// The files that wait to open in this window, which its banner shows.
   let openWaits = OpenWaits()
@@ -166,6 +166,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// What opens one path a driver's command names, inside the driver's read scope. Tests replace it
   /// with one that blocks.
   var scopedOpener: WindowScripting.ScopedOpener = WindowSet.noScopedOpener
+
+  /// Where the folders of a driver's read scope and launch lead.
+  var folderResolver: FolderResolving = WindowSet.noFolderResolver
 
   /// The most path walks one driver run may have running at once.
   var maxDriverWalks = WindowScripting.defaultMaxWalksPerCaller
@@ -2117,6 +2120,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The reopen the Reopen Closed command started, while it runs. A test waits on it.
   private(set) var reopening: Task<Void, Never>?
 
+  /// The folder lookups of the reopens that wait, by pane and close.
+  var reopenChecks: [NodeID: [UInt64: Task<DirectoryStart, Never>]] = [:]
+
+  /// The screenshot saves whose folder is being looked up.
+  var screenshotLookups: [UUID: Task<Void, Never>] = [:]
+
   /// Starts a reopen from the command. The folder checks of a tab's reopen run off the main thread,
   /// so the command returns at once.
   func startReopenClosed() {
@@ -2149,17 +2158,18 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       case .tab(let pane, let applet, let stamp):
         let result: TabReopenResult
         let focusUnmoved: Bool
+        var unchecked: String?
 
         switch applet.beginReopen(stamp: stamp) {
         case .missing:
           continue
 
         case .noDirectory:
-          result = applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+          result = applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
           focusUnmoved = true
 
         case .directory(let title, let hint):
-          let resolved = await resolveForReopen(hint, title: title)
+          let found = await resolveForReopen(hint, title: title, stamp: stamp, in: pane)
 
           guard paneActionsEnabled, stands(pane: pane),
             paneArea.applet(for: pane) === applet
@@ -2170,7 +2180,18 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
           }
 
           focusUnmoved = paneArea.focusedPane == focusAtPress
-          result = applet.reopenTab(stamp: stamp, startingIn: resolved, select: focusUnmoved)
+
+          let folder: ReopenFolder
+
+          switch found {
+          case .start(let resolved):
+            folder = .resolved(resolved)
+          case .unchecked(let path, let reason):
+            folder = .unchecked(hint, path: path, reason: reason)
+            unchecked = reason
+          }
+
+          result = applet.reopenTab(stamp: stamp, startingIn: folder, select: focusUnmoved)
         }
 
         switch result {
@@ -2178,6 +2199,16 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
           if focusUnmoved { paneArea.focus(pane) }
 
           postReopenFailures(failures, reopened: "tab \u{201C}\(title)\u{201D}")
+
+          if let unchecked {
+            let shown = StatusText.bounded(title, maximumBytes: 80)
+
+            statusCenter.post(
+              level: .warning,
+              text:
+                "The folder of the tab \u{201C}\(shown)\u{201D} could not be checked. \(unchecked)")
+          }
+
           return
 
         case .missing:
@@ -2208,9 +2239,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
   }
 
-  /// Resolves a closed tab's folder off the main thread. When the answer takes longer than the
-  /// grace, the status bar says the reopen waits for the folder.
-  private func resolveForReopen(_ hint: DirectoryHint, title: String) async -> ResolvedDirectory {
+  /// Looks a closed tab's folder up. When the answer takes longer than the grace, the status bar
+  /// says the reopen waits for the folder. The pane's close, or the window's, withdraws the lookup.
+  private func resolveForReopen(
+    _ hint: DirectoryHint, title: String, stamp: UInt64, in pane: NodeID
+  ) async -> DirectoryStart {
     let notice = Task { @MainActor [weak self, reopenGrace] in
       await reopenGrace()
 
@@ -2222,11 +2255,17 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
         level: .info, text: "Reopening the tab \u{201C}\(shown)\u{201D} waits for its folder.")
     }
 
-    let resolved = await directories.resolve(hint)
+    let directories = self.directories
+    let check = Task { await directories.resolve(hint, as: .terminal) }
 
+    reopenChecks[pane, default: [:]][stamp] = check
+
+    let found = await check.value
+
+    reopenChecks[pane]?[stamp] = nil
     notice.cancel()
 
-    return resolved
+    return found
   }
 
   private func postReopenFailures(_ failures: [String], reopened: String?) {
@@ -2382,6 +2421,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     for applet in paneArea.applets { applet.paneWillClose() }
 
     for pane in paneArea.tree.paneIDs { execPaneClosed(pane) }
+
+    for lookup in screenshotLookups.values { lookup.cancel() }
 
     for applet in paneArea.applets { applet.close() }
 

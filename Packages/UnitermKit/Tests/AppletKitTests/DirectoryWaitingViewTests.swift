@@ -19,6 +19,39 @@ final class DirectoryWaitingViewTests: XCTestCase {
         isARepeat: false, keyCode: keyCode))
   }
 
+  /// Catches a view that says nothing of why a folder could not be checked, or that keeps saying it
+  /// while the next check is out.
+  func testAFailureChangesTheHeadingAndShowsTheReason() {
+    let view = DirectoryWaitingView(labels: labels)
+    let waiting = view.shownHeading
+
+    view.failure = "The drive is not answering."
+
+    XCTAssertEqual(view.shownHeading, DirectoryWaitingView.failedHeading)
+
+    view.failure = nil
+
+    XCTAssertEqual(view.shownHeading, waiting)
+  }
+
+  /// Catches a panel that says nothing of a folder it could not check, says something of one that
+  /// is not there, or lets a program's folder name carry control characters into the status bar.
+  func testAPanelsNoticeNamesTheFolderAndWhy() {
+    XCTAssertNil(OpenPanelRequest.notice(for: .noFolder))
+    XCTAssertEqual(
+      OpenPanelRequest.notice(for: .unchecked(path: "/dead", reason: "Why.")),
+      "The folder \u{201C}/dead\u{201D} could not be checked. Why. "
+        + "The panel opened in the home folder.")
+    XCTAssertEqual(
+      OpenPanelRequest.notice(for: .didNotAnswer("/dead"), openedIn: "the Desktop folder"),
+      "The folder \u{201C}/dead\u{201D} did not answer in 2 seconds. "
+        + "The panel opened in the Desktop folder.")
+
+    let hostile = OpenPanelRequest.notice(for: .didNotAnswer("/dead\u{1B}[31m"))
+
+    XCTAssertFalse(hostile?.contains("\u{1B}") ?? true)
+  }
+
   /// Catches a shared view that shows one applet's words or identifiers in another.
   func testTheViewShowsTheLabelsItIsGiven() {
     let view = DirectoryWaitingView(labels: labels)

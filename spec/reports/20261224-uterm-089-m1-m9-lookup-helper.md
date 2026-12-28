@@ -570,3 +570,67 @@ tab files come last.
 - **Crash reports:** the package runs list aborts of the build's own decoder and converter helpers, as earlier runs did.
   Which tests cause them was not traced. None names uniterm.
 - **Test cost:** the project has no `test-cost` target.
+
+## M7: folder checks for terminals and other applets
+
+### Terminals, panels, layouts, and scripts
+
+- **What it does:** a folder check answers a folder, not a folder, or could not be checked, with a reason. It runs in
+  the lookup helper, and ends when whoever asked is gone. A terminal whose folder could not be checked waits, says why,
+  and offers Try Again and Start in Home Folder. Save Screenshot and Save Tabs no longer check their folder on the main
+  thread.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 8,814 tests,
+  49 skipped and no failures. Five UI classes had 55 tests and no failures. Before the review fixes, 13 UI classes had
+  138 tests and no failures.
+- **Owed:** `OpenPanelUITests` covers the pane's own Open, which the last fixes touched. It runs with the next part.
+- **Failure on the way:** the first full run failed one test, which lists the browser commands that may wait.
+  `save-tabs` now waits for its folder, so the list gained it.
+- **First review:** no security problem. A click into a waiting terminal could start a shell in the home folder once the
+  drive was gone. It now starts one only in the folder itself. A failure in a pane without the keyboard was never read
+  to VoiceOver. A picked or dropped path was still checked inside uniterm. All are fixed.
+- **Second review:** a click on the blank part of the waiting view may take the keyboard without a new check. It was
+  traced and not run. It is fixed in a commit of its own after this one, with a note on a canceled replacement.
+- **Older bug fixed apart:** the File Explorer had the same VoiceOver fault.
+- **Bugs closed:** the closed tab's waiting check, and two waiters on one path.
+- **Best guesses:** the automatic check on focus is spaced by 1, 2, 4, then 8 seconds. An unchecked dropped file opens
+  no tab. A terminal gains Reload Folder on Cmd-R, on only while Try Again shows. Each is in the Decision Log.
+- **Limits:** a drive that dies between the check and the shell's start can still give a shell in the home folder,
+  through the terminal library. When stuck lookups fill all 8 places of a drive, a new terminal there waits too.
+- **Not done:** the check with a frozen NFS and SMB server in the VM was not repeated for this part.
+- **Pictures for the user:** `m7a-review--terminal-unchecked-view--light.png` and `--dark.png` in the session's
+  scratchpad. They do not show the later heading "This folder is gone".
+
+### Read scopes, launch folders, and remembered approvals
+
+- **What it does:** every folder that decides what a program may read, where it may start, or which remembered approval
+  covers it is looked up in the lookup helper. A folder that could not be checked matches no approval and is never
+  remembered. The launch prompt names the folder's real path, which is also what the approval covers.
+- **Small fix committed apart:** a click on the blank part of a waiting terminal checks its folder again.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 8,851 tests,
+  49 skipped and no failures. Four UI classes had 31 tests and no failures on the final files. Before the last fixes, 14
+  UI classes had 161 tests and no failures. That run held the classes the reach check asked for, and `OpenPanelUITests`
+  ran in the round before.
+- **Failures on the way:** one full run showed that the click fix let a shell take the keyboard unasked. The code was
+  fixed. Another failed the test that reads the source of the launch code, since a signature had changed. Its two
+  strings were updated, and the guard is as strict as before.
+- **Frozen servers in the VM:** with a frozen NFS and a frozen SMB server, a terminal on the share waited, and one on
+  the local disk started in 27 and 14 milliseconds. On NFS the stuck helper was gone 4.0 seconds after its terminal let
+  go. On SMB it stayed until the server answered.
+- **First security review and ADR check:** four gaps, all fixed. A revoked program could still start while its folder
+  was looked up. A folder replaced by a link in that time could start a program outside its approval. A linked home
+  folder could widen a remembered approval in one path. A restored program could start later without a new press.
+- **Second security review:** one approved folder on a slow drive reopened the second gap. The launch folder is now the
+  last lookup before the start. The coordinator read the final launch code. No third review ran.
+- **Found by the implementer:** a folder swapped for a link while it is judged, and swapped back, passed too. It is
+  closed.
+- **Not tested:** a run that joins a review while its choice is being saved keeps waiting, by the code alone. The guard
+  for a connection that has already closed has no test either.
+- **Saved approvals:** the helper's real path differs from `realpath` for paths under `/System/Volumes/Data`, and for an
+  unsearchable folder named in another letter case. Such an approval asks again. No saved-state version changed.
+- **New entries under ADR Deviations, all best guesses:** `save-tabs` answers later, a program's `open-tab` fails where
+  the user's New Tab waits, and a driver's start changes folder on the main thread.
+- **Bugs filed:** a drive that stops just before a driver starts freezes uniterm. A remembered approval to read a folder
+  follows that folder when it becomes a link. The second one is older than this work, and its four choices are the
+  user's.
+- **Crash reports:** the VM listed aborts of the document decoder, image decoder, and list converter helpers. None names
+  uniterm. Their cause was not checked.

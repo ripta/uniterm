@@ -25,6 +25,7 @@ final class ControllerConsentTests: XCTestCase {
   private let spawned = SpawnedHelpers()
   private var windows: FakeWindowAPI!
   private var clipboard: MemoryClipboard!
+  private var folders: SwitchedFolders!
   private var watch: ChangeObservers.Token?
 
   /// The plain scripts here run in unsafe mode, and each undeclared review is answered to ask on
@@ -63,6 +64,8 @@ final class ControllerConsentTests: XCTestCase {
         runsRoot: work.appendingPathComponent("runs"),
         helper: BundleHelperIdentity(helperURL: try HardenedHelper.url()), trustDirectory: trust),
       clipboard: clipboard, settings: settings.store)
+    folders = SwitchedFolders()
+    host.folderResolver = folders.resolving
     host.start()
     undeclaredWatch = host.answerUndeclaredReviews(with: .askEachUse)
     watch = host.changes.add { [weak self] in self?.answerWhatWaits() }
@@ -955,7 +958,7 @@ final class ControllerConsentTests: XCTestCase {
       let covers = { (executable: String, directory: String, keys: [String]) async -> Bool in
         await self.host.coversLaunch(
           connection: admitted.connection, executable: executable, directory: directory,
-          environmentKeys: keys)
+          environmentKeys: keys) != nil
       }
 
       // The last pass is a later run that the trusted version's policy admits with no review.
@@ -1025,6 +1028,308 @@ final class ControllerConsentTests: XCTestCase {
 
       XCTAssertNil(host.readAccess(for: admitted.connection).scope, "the run ended")
     }
+  }
+
+  /// Catches a folder that could not be checked being remembered, or compared as it is written,
+  /// and an answer of "could not be checked" that is kept past the next request.
+  func testAReviewOfAnUncheckedFolderRemembersNothingUntilALaterRunChecksIt() async throws {
+    let folder = work.appendingPathComponent("pics").path
+
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    folders.lose(folder)
+
+    let reader = try package(
+      "(print \"started\")\n",
+      permissions: [#"{"kind": "path-read", "directories": [""# + folder + #""]}"#])
+    let first = Task { try await self.run(reader) }
+
+    expect(
+      await waitUntil { self.host.controllerReviews.first?.uncheckedNotice != nil },
+      "the review never said the folder was not checked")
+
+    let review = try XCTUnwrap(host.controllerReviews.first)
+
+    XCTAssertFalse(review.canRemember)
+    XCTAssertEqual(review.uncheckedFolders, [folder: SwitchedFolders.reason])
+
+    let refused = await host.decideReview(review.id, .trustVersion)
+
+    XCTAssertTrue(refused?.contains(folder) == true, refused ?? "the trust was saved")
+    XCTAssertEqual(host.controllerReviews.count, 1)
+
+    let policies = await host.rememberedTrust().policies
+
+    XCTAssertEqual(policies, [])
+
+    folders.find(folder)
+
+    let second = Task { try await self.run(reader) }
+
+    expect(
+      await waitUntil { self.host.controllerReviews.first?.canRemember == true },
+      "a later run did not look again")
+
+    let saved = await host.decideReview(review.id, .trustVersion)
+
+    XCTAssertNil(saved)
+
+    let results = [try await first.value, try await second.value]
+
+    XCTAssertEqual(results.map(\.status), [0, 0])
+  }
+
+  /// Catches a review that offers to remember a host-launch folder it never looked at.
+  func testAReviewNamesAnUncheckedHostLaunchFolderAndOffersNoTrust() async throws {
+    let folder = work.appendingPathComponent("launch").path
+
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    folders.lose(folder)
+
+    let launcher = try package(
+      "(print \"started\")\n",
+      permissions: [
+        Self.paneControl,
+        #"{"kind": "host-launch", "executable": "/usr/bin/true", "directory": ""#
+          + folder + #"", "environment": []}"#,
+      ])
+    let running = Task { try await self.run(launcher) }
+
+    expect(await waitUntil { !self.host.controllerReviews.isEmpty }, "no review appeared")
+
+    let review = try XCTUnwrap(host.controllerReviews.first)
+
+    await host.reviewLooks[review.id]?.value
+
+    let looked = try XCTUnwrap(host.controllerReviews.first)
+
+    XCTAssertEqual(looked.uncheckedFolders, [folder: SwitchedFolders.reason])
+    XCTAssertFalse(looked.canRemember)
+
+    await host.decideReview(review.id, .deny)
+    _ = try await running.value
+  }
+
+  /// Catches a trust click that is saved while the review's folders are still being looked up.
+  func testATrustChoiceWaitsForTheReviewsLookups() async throws {
+    let held = HeldFolders()
+    let folder = work.appendingPathComponent("pics").path
+
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    host.folderResolver = held.resolving
+    held.hold(folder)
+
+    defer { held.answer(folder) }
+
+    let reader = try package(
+      "(print \"started\")\n",
+      permissions: [#"{"kind": "path-read", "directories": [""# + folder + #""]}"#])
+    let running = Task { try await self.run(reader) }
+
+    expect(await waitUntil { held.waiting == [folder] }, "the folder was never looked up")
+
+    let review = try XCTUnwrap(host.controllerReviews.first)
+    let answered = Answered()
+    let choice = Task {
+      answered.refusal = await self.host.decideReview(review.id, .trustVersion)
+      answered.done = true
+    }
+
+    for _ in 0..<200 { await Task.yield() }
+
+    let early = await host.rememberedTrust().policies
+
+    XCTAssertFalse(answered.done, "the choice did not wait for the look")
+    XCTAssertEqual(early, [])
+
+    held.answer(folder, with: .unchecked(SwitchedFolders.reason))
+    await choice.value
+
+    XCTAssertTrue(answered.refusal?.contains(folder) == true, answered.refusal ?? "it was saved")
+
+    await host.decideReview(review.id, .deny)
+    _ = try await running.value
+  }
+
+  @MainActor
+  private final class Answered {
+    var done = false
+    var refusal: String?
+  }
+
+  /// Catches a launch's lookup that keeps waiting once its run's connection closed or was revoked.
+  func testARunThatEndsWithdrawsTheLookupsOfItsLaunch() async throws {
+    let resolved = try XCTUnwrap(realpath(work.path, nil))
+
+    defer { free(resolved) }
+
+    let folder = String(cString: resolved) + "/launch"
+
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+
+    let launcher = try package(
+      "(print \"started\")\n(flush)\n(os/sleep 30)\n",
+      permissions: [
+        #"{"kind": "host-launch", "executable": "/usr/bin/true", "directory": ""#
+          + folder + #"", "environment": []}"#
+      ])
+
+    reviewAnswer = .allowForSession
+
+    for revoke in [false, true] {
+      let held = HeldFolders()
+
+      host.folderResolver = folders.resolving
+
+      let running = Task { try await self.run(launcher) }
+
+      expect(await waitUntil { !self.host.allControllerRuns().isEmpty }, "the run never started")
+
+      let admitted = try XCTUnwrap(host.allControllerRuns().first)
+
+      host.folderResolver = held.resolving
+      held.hold(folder)
+
+      let covers = Task {
+        await self.host.coversLaunch(
+          connection: admitted.connection, executable: "/usr/bin/true", directory: folder,
+          environmentKeys: []) != nil
+      }
+
+      expect(await waitUntil { !held.waiting.isEmpty }, "the folder was never looked up")
+
+      if revoke {
+        host.revokeControllers([admitted.connection])
+      } else {
+        endRun(admitted.pid)
+      }
+
+      expect(await waitUntil { !held.withdrawn.isEmpty }, "the lookup kept waiting")
+
+      held.answer(folder)
+
+      let covered = await covers.value
+
+      XCTAssertFalse(covered)
+
+      if revoke { endRun(admitted.pid) }
+
+      _ = try await running.value
+      expect(await waitUntil { self.host.allControllerRuns().isEmpty })
+    }
+  }
+
+  /// Catches an approval that is said to stand after its run lost a launch it held, or ended, and
+  /// one that a power added meanwhile is said to have changed.
+  func testAnApprovalStandsUntilItsRunLosesALaunchOrEnds() async throws {
+    let resolved = try XCTUnwrap(realpath(work.path, nil))
+
+    defer { free(resolved) }
+
+    let folder = String(cString: resolved) + "/launch"
+
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+
+    let launcher = try package(
+      "(print \"started\")\n(flush)\n(os/sleep 30)\n",
+      permissions: [
+        #"{"kind": "host-launch", "executable": "/usr/bin/true", "directory": ""#
+          + folder + #"", "environment": []}"#
+      ])
+
+    reviewAnswer = .allowForSession
+
+    let running = Task { try await self.run(launcher) }
+
+    expect(await waitUntil { !self.host.allControllerRuns().isEmpty }, "the run never started")
+
+    let admitted = try XCTUnwrap(host.allControllerRuns().first)
+    let found = await host.coversLaunch(
+      connection: admitted.connection, executable: "/usr/bin/true", directory: folder,
+      environmentKeys: [])
+    let cover = try XCTUnwrap(found)
+    let stands = { self.host.stillStands(cover, connection: admitted.connection) }
+
+    XCTAssertEqual(cover.folder, folder)
+    XCTAssertTrue(stands())
+
+    let standing = try XCTUnwrap(host.controllerRuns[admitted.connection]?.standing)
+
+    host.controllerRuns[admitted.connection]?.standing.insert(
+      ControllerPermission(.pathRead(try ReadScope(directories: [folder]))))
+    XCTAssertTrue(stands(), "an added power ended the approval")
+
+    host.controllerRuns[admitted.connection]?.standing = []
+    XCTAssertFalse(stands(), "a launch the run no longer holds")
+
+    host.controllerRuns[admitted.connection]?.standing = standing
+    host.revokeControllers([admitted.connection])
+    XCTAssertFalse(stands(), "a revoked run")
+
+    endRun(admitted.pid)
+    _ = try await running.value
+  }
+
+  /// Catches a launch covered by a folder that was never checked, and a read folder's "could not
+  /// be checked" kept for the life of the run.
+  func testAnUncheckedFolderCoversNoLaunchAndIsLookedUpAgain() async throws {
+    let resolved = try XCTUnwrap(realpath(work.path, nil))
+
+    defer { free(resolved) }
+
+    let folder = String(cString: resolved) + "/launch"
+    let inside = folder + "/a"
+
+    try FileManager.default.createDirectory(atPath: inside, withIntermediateDirectories: true)
+    folders.lose(folder)
+
+    let launcher = try package(
+      "(print \"started\")\n(flush)\n(os/sleep 30)\n",
+      permissions: [
+        #"{"kind": "host-launch", "executable": "/usr/bin/true", "directory": ""#
+          + folder + #"", "environment": []}"#,
+        #"{"kind": "path-read", "directories": [""# + folder + #""]}"#,
+      ])
+
+    reviewAnswer = .allowForSession
+
+    let running = Task { try await self.run(launcher) }
+
+    expect(await waitUntil { !self.host.allControllerRuns().isEmpty }, "the run never started")
+
+    let admitted = try XCTUnwrap(host.allControllerRuns().first)
+    let covers = { () async -> Bool in
+      await self.host.coversLaunch(
+        connection: admitted.connection, executable: "/usr/bin/true", directory: inside,
+        environmentKeys: []) != nil
+    }
+
+    let approvedLost = await covers()
+
+    XCTAssertFalse(approvedLost, "an unchecked approved folder covered a launch")
+    expect(await waitUntil { self.host.readLooks.isEmpty })
+    XCTAssertNil(host.resolvedReadDirectories[folder], "an unchecked answer was kept")
+
+    folders.find(folder)
+    folders.lose(inside)
+
+    let requestedLost = await covers()
+
+    XCTAssertFalse(requestedLost, "a launch in an unchecked folder was covered")
+
+    folders.find(inside)
+
+    let found = await covers()
+
+    XCTAssertTrue(found)
+
+    _ = host.readAccess(for: admitted.connection)
+
+    expect(
+      await waitUntil { self.host.resolvedReadDirectories[folder] == folder },
+      "the next read did not look again")
+
+    endRun(admitted.pid)
+    _ = try await running.value
   }
 
   /// Catches a scope approved through a link hiding the real paths inside it from its own run. The
@@ -1143,7 +1448,7 @@ final class ControllerConsentTests: XCTestCase {
     let covers = { (directory: String) async -> Bool in
       await self.host.coversLaunch(
         connection: admitted.connection, executable: "/usr/bin/true", directory: directory,
-        environmentKeys: [])
+        environmentKeys: []) != nil
     }
 
     let inside = await covers(approved + "/inside")

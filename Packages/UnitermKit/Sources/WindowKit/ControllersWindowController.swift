@@ -42,10 +42,14 @@ public final class ControllersWindowController: NSWindowController {
   private var resolvedReads: [String: String] = [:]
   private var askedReads: Set<String> = []
 
-  /// The protected places with the home folder's links resolved, read off the main thread the
-  /// first time a row shows an input folder.
+  /// The directories shown that the last look could not check. The next refresh looks again.
+  private var uncheckedReads: Set<String> = []
+
+  /// The protected places with the home folder's links resolved, looked up the first time a row
+  /// shows an input folder.
   private var protectedLocations = ProtectedLocations.current
   private var askedProtected = false
+  private var homeUnchecked = false
 
   public init(scriptHost: ScriptHost) {
     self.scriptHost = scriptHost
@@ -255,8 +259,8 @@ public final class ControllersWindowController: NSWindowController {
     resolveReads()
   }
 
-  /// Resolves the links of every read-scope directory a row shows that was not resolved yet. The
-  /// disk is read off the main thread, and the detail is drawn again when the answer arrives.
+  /// Looks up every read-scope directory a row shows that was not looked up yet. The detail is
+  /// drawn again when the answer arrives.
   private func resolveReads() {
     var wanted: Set<String> = []
 
@@ -278,17 +282,29 @@ public final class ControllersWindowController: NSWindowController {
 
     let fresh = wanted.subtracting(askedReads)
 
-    guard !fresh.isEmpty, let scope = try? ReadScope(directories: Array(fresh)) else { return }
+    guard !fresh.isEmpty else { return }
 
     askedReads.formUnion(fresh)
 
-    Task { @MainActor [weak self] in
-      let resolved = await Task.detached { scope.resolvedDirectories() }.value
+    let resolve = scriptHost.folderResolver
 
-      guard let self else { return }
+    // Each folder has its own look, so one on a drive that does not answer holds up no other.
+    for folder in fresh {
+      Task { @MainActor [weak self] in
+        let found = await resolve(folder)
 
-      resolvedReads.merge(resolved) { $1 }
-      updateDetail()
+        guard let self else { return }
+
+        if found.isUnchecked {
+          askedReads.remove(folder)
+          uncheckedReads.insert(folder)
+        } else {
+          uncheckedReads.remove(folder)
+          resolvedReads[folder] = found.realPath
+        }
+
+        updateDetail()
+      }
     }
   }
 
@@ -305,14 +321,55 @@ public final class ControllersWindowController: NSWindowController {
 
     askedProtected = true
 
+    let resolve = scriptHost.folderResolver
+
     Task { @MainActor [weak self] in
-      let resolved = await Task.detached { ProtectedLocations.current.resolvingLinks() }.value
+      let found = await ProtectedLocations.current.looked(using: resolve)
 
       guard let self else { return }
 
-      protectedLocations = resolved
+      homeUnchecked = found == nil
+
+      if let found {
+        protectedLocations = found
+      } else {
+        askedProtected = false
+      }
+
       updateDetail()
     }
+  }
+
+  /// The lines under a row's detail for what could not be checked, since a protected place that a
+  /// folder leads into is then not named.
+  static func uncheckedLines(
+    of row: Row, directories: Set<String>, homeUnchecked: Bool
+  ) -> [String] {
+    let permissions: Set<ControllerPermission>
+
+    switch row {
+    case .policy(let policy): permissions = policy.scopes
+    case .binding: permissions = []
+    case .run(let run): permissions = run.scopes
+    }
+
+    var shown: [String] = []
+
+    for case .pathRead(let scope) in permissions.map(\.kind) {
+      shown += scope.directories.filter { directories.contains($0) }
+    }
+
+    var lines = shown.sorted().map { folder in
+      "\(LaunchApprovalText.escaped(folder)) could not be checked, so a protected place it leads "
+        + "into is not named."
+    }
+
+    if homeUnchecked, permissions.contains(where: { $0.isInputFolder }) {
+      lines.append(
+        "Your home folder could not be checked, so not every protected place may be named.")
+    }
+
+    return lines
   }
 
   /// A policy is chosen by what it holds, with its place among identical ones, so two approvals
@@ -456,9 +513,13 @@ public final class ControllersWindowController: NSWindowController {
 
         if case .policy(let policy) = row { siblings = Self.siblings(of: policy, in: rows) }
 
-        return Self.describe(
+        let described = Self.describe(
           row, resolved: resolvedReads, sharing: sharing, protected: protectedLocations,
           siblings: siblings)
+        let unchecked = Self.uncheckedLines(
+          of: row, directories: uncheckedReads, homeUnchecked: homeUnchecked)
+
+        return ([described] + unchecked).joined(separator: "\n")
       } ?? ""
   }
 

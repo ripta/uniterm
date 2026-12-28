@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AtomicFile
+import DirectoryResolution
 import PaneModel
 
 /// What a save panel is asked to show: the suggested file name and the folder it opens in.
@@ -12,6 +13,14 @@ public struct ScreenshotSaveRequest: Sendable, Equatable {
     self.name = name
     self.directory = directory
   }
+}
+
+/// A save asked for, before its folder is looked up.
+struct ScreenshotPlannedSave: Sendable, Equatable {
+  var name: String
+
+  /// The screenshot folder to look up, or nil for none.
+  var folder: String?
 }
 
 /// Shows a save panel and returns the file the user chose, or nil when the user cancelled. The
@@ -109,7 +118,9 @@ public final class ScreenshotService {
   var now: @MainActor () -> Date = { Date() }
   var schedule: Schedule = ScreenshotService.defaultSchedule
   var location: @Sendable () -> String? = ScreenshotNaming.systemLocation
-  var isFolder: (String) -> Bool = ScreenshotNaming.isFolder
+
+  /// What a save waits on while its folder is looked up. A test replaces it.
+  var folderWait: PanelWait = DirectoryResolver.twoSeconds
   var desktop =
     FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
     ?? FileManager.default.homeDirectoryForCurrentUser
@@ -321,12 +332,33 @@ public final class ScreenshotService {
 
   // MARK: Save
 
-  func saveRequest(title: String, fallback: String) -> ScreenshotSaveRequest {
-    ScreenshotSaveRequest(
+  /// What a save keeps from the moment it was asked for: the file's name, which holds that time,
+  /// and the screenshot folder as the preference names it.
+  func plannedSave(title: String, fallback: String) -> ScreenshotPlannedSave {
+    ScreenshotPlannedSave(
       name: ScreenshotNaming.fileName(
         title: title, fallback: fallback, date: now(), timeZone: timeZone),
-      directory: ScreenshotNaming.folder(
-        location: location(), desktop: desktop, isFolder: isFolder))
+      folder: ScreenshotNaming.candidate(location: location()))
+  }
+
+  /// The panel's request, once the screenshot folder is looked up. The panel starts on the Desktop
+  /// when the folder is missing, could not be checked, or does not answer within a panel's bound.
+  /// `notice` is what to say of the last two.
+  func saveRequest(
+    for planned: ScreenshotPlannedSave, in directories: DirectoryResolver
+  ) async -> (request: ScreenshotSaveRequest, notice: String?) {
+    switch await directories.panelStart(for: planned.folder, wait: folderWait) {
+    case .folder(let found):
+      let folder = URL(fileURLWithPath: found.path, isDirectory: true)
+
+      return (ScreenshotSaveRequest(name: planned.name, directory: folder), nil)
+
+    case .home(_, let why):
+      return (
+        ScreenshotSaveRequest(name: planned.name, directory: desktop),
+        OpenPanelRequest.notice(for: why, openedIn: "the Desktop folder")
+      )
+    }
   }
 
   /// Asks where to save, then writes the PNG off the main thread. A failed write raises an alert

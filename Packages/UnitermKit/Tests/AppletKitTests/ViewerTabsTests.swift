@@ -41,18 +41,20 @@ final class ViewerTabsTests: XCTestCase {
     let (answers, answered) = AsyncStream.makeStream(of: Void.self)
     var landed: [String] = []
 
-    adds.startDirectory = { url in
+    let lookup: SourceStartLookup = { url in
       if url.lastPathComponent == "a" {
         await latch.wait()
       } else {
         answered.yield()
       }
 
-      return "/"
+      return .directory("/")
     }
 
     let tasks = ["a", "b", "c"].map { name in
-      adds.enqueue(file(name)) { url, _ in landed.append(url.lastPathComponent) }
+      adds.enqueue(file(name), lookingWith: lookup) { url, _ in
+        landed.append(url.lastPathComponent)
+      }
     }
 
     XCTAssertEqual(adds.waiting, 3)
@@ -82,13 +84,15 @@ final class ViewerTabsTests: XCTestCase {
 
     let latch = Latch()
 
-    adds.startDirectory = { _ in
+    let lookup: SourceStartLookup = { _ in
       await latch.wait()
 
-      return "/"
+      return .directory("/")
     }
 
-    let task = adds.enqueue(file("a")) { url, _ in landed.append(url.lastPathComponent) }
+    let task = adds.enqueue(file("a"), lookingWith: lookup) { url, _ in
+      landed.append(url.lastPathComponent)
+    }
 
     adds.cancel()
     await latch.open()

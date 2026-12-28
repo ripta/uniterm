@@ -92,7 +92,7 @@ cache exists. `GHOSTTY_CACHE_DIR` names another cache.
 
 ### Testing while iterating
 
-The full UI suite takes about 27 minutes, and the package tests about 2. While iterating on a feature or a fix, run
+The full UI suite takes about 60 minutes, and the package tests about 2. While iterating on a feature or a fix, run
 only the tests the change touches:
 
 ```sh

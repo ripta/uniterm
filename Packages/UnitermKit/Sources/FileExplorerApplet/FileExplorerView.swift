@@ -74,6 +74,7 @@ final class FileExplorerView: NSView {
   }
 
   private var announced: String?
+  private var shownFailure: String?
   private var announcedNotice: ExplorerNotice?
 
   /// True while the pane moves the keyboard it holds from one of its views to another.
@@ -83,6 +84,7 @@ final class FileExplorerView: NSView {
     guard super.becomeFirstResponder() else { return false }
 
     tookKeyboard()
+    announceFailure()
 
     return true
   }
@@ -277,6 +279,7 @@ final class FileExplorerView: NSView {
       default: nil
       }
     let failure = problem?.message(folder: path)
+    shownFailure = failure
 
     let waiting = tab.isWaiting
     let listed = folder.state == .shown && !waiting && failure == nil ? tab.listing : nil
@@ -334,9 +337,9 @@ final class FileExplorerView: NSView {
     }
 
     // A failure in a pane the user is not in waits to be read there.
-    if let failure, failure != announced, held { postAnnouncement(failure) }
+    if failure != announced { announced = nil }
 
-    announced = failure
+    if held { announceFailure() }
 
     if let notice = tab.notice, notice != announcedNotice { postAnnouncement(notice.text) }
 
@@ -362,6 +365,14 @@ final class FileExplorerView: NSView {
     let line = "\(snapshot.entries.count.formatted()) \(noun) in \(name)"
 
     return snapshot.state == .reading ? "\(line) so far" : line
+  }
+
+  /// Reads the failure to a user who is in the pane, once. It is taken for read only then.
+  private func announceFailure() {
+    guard let shownFailure, shownFailure != announced else { return }
+
+    postAnnouncement(shownFailure)
+    announced = shownFailure
   }
 
   private var holdsKeyboard: Bool {

@@ -1,6 +1,7 @@
 # Two requests waiting on one path can each run their own call, one after the other
 
-**Status:** open
+**Status:** fixed 2026-12-26
+**Fixed:** 2026-12-26
 **Observed:** 2026-12-23
 
 ## Observed
@@ -35,3 +36,8 @@ In both `finish` methods, when a waiting path is promoted, move every other requ
 call. A test per type, with a bound of one and two requests for one path in line, should see one call and two answers.
 
 No design call.
+
+## Fix note
+
+Neither line is left. `DirectoryResolver` has no bound, so every caller of one question joins the lookup that is out.
+`FolderRealPaths` no longer exists. The test `testChecksOfOnePathShareOneLookup` pins the resolver.

@@ -18,8 +18,9 @@
   milestone. Each carries a Pending override line. The entries on moves and renames, and on the drag's wait on the main
   thread, stay. The ADR-07 entry says "No other applet is affected". That stops being true for one drive. See "ADR
   Deviations". Amended 2026-12-25; see Decision Log.
-- UTERM-050 "Design Decisions (Settled)" — the directory check moves out of the app's process. What the user sees does
-  not change.
+- UTERM-050 "Design Decisions (Settled)" — the directory check moves out of the app's process. A folder that could not
+  be checked is a new answer. A terminal then says why and offers Try Again, and the reported, then starting, then home
+  order stops there. Amended 2026-12-26; see Decision Log.
 
 ## Summary
 
@@ -120,6 +121,19 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
 - ADR-07 P1: a lookup that keeps crashing its drive's helper delays every other lookup on that drive by the growing wait
   before each new helper. The longest wait is 8 seconds. Other drives do not wait. Run best guess, 2026-12-26, which the
   user has not ruled on.
+
+- ADR-11 P2 and P3: `save-tabs` is a command with an effect, and its reply can now be pending while the panel's folder
+  is looked up. The reason behind the rule still holds. The effect is the panel and the turn of its questions, and it
+  happens in the same step on the main thread as the reply. A pane that closes, or an authority that ends, while the
+  reply is pending withdraws the lookup before any panel shows, so the error still means that nothing ran. Run best
+  guess, 2026-12-26, which the user has not ruled on.
+- ADR-15 P1: the user's New Tab leaves a waiting tab when its folder could not be checked. A program's `open-tab` with
+  no directory fails and leaves no tab. A program has nobody to press Try Again, and it can call again. Run best guess,
+  2026-12-26, which the user has not ruled on.
+- ADR-08 P1: a driver's start changes into its folder inside the spawn, on the main thread. The folder is checked just
+  before, and a drive that stops answering after that check still freezes uniterm. See
+  [the bug](../bugs/20261226-a-drive-that-stops-answering-just-before-a-driver-starts-freezes-uniterm.md). Run best
+  guess, 2026-12-26, which the user has not ruled on.
 
 ## Design Decisions (Settled)
 
@@ -878,7 +892,7 @@ Amended 2026-12-25; see Decision Log.
 
 ### M7: Folder checks for terminals and other applets
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A new terminal on a dead drive waits with no time limit, and starts in the home folder only when the user asks.
 - An open or save panel still falls back to the home folder after 2 seconds, with its notice.
@@ -890,6 +904,95 @@ Amended 2026-12-25; see Decision Log.
 - The check that only a resolver can produce a launch folder still holds.
 - A read scope and a launch folder that a program names are resolved through the helper.
 - When no helper can start, a waiting terminal says so and names a relaunch.
+
+**As built:**
+
+- M7 was built in two parts. The first covers terminals, reopened tabs, scripts, layouts, exec drivers' layouts,
+  panels, Save Screenshot, and Save Tabs. The second covers read scopes and launch folders.
+- A folder check answers a folder, not a folder, or could not be checked, with a reason. The resolver takes its lookup
+  as a closure, keeps no bound or line of its own, and shares one lookup among callers that ask the same question. A
+  lookup is withdrawn once its last caller is cancelled. The app's one resolver asks the helpers.
+- A terminal's check asks in the places kept for terminals on its drive. Every other check asks as a request with no
+  pane.
+- A terminal whose folder could not be checked keeps its waiting view. It names the folder and the reason, and offers
+  Try Again and Start in Home Folder. Reload Folder on Cmd-R does what Try Again does, and is offered only then. The tab
+  also checks again when it gains the keyboard, at most once in a wait that grows to 8 seconds. No shell starts, and
+  the next folder of the order is not tried.
+- A check that the tab makes by itself never starts a shell in the home folder. When no folder of the order is there,
+  the view says that the folder is gone and keeps its buttons.
+- A failure in a pane without the keyboard is read to VoiceOver when the pane gets it, in terminals and in the File
+  Explorer.
+- The start folder of a picked or dropped file is looked up by the helper too. A file that could not be checked is not
+  opened, and the pane says why.
+- A reopened tab whose folder could not be checked comes back waiting, with its earlier output, and the window says why.
+- A script or layout that names such a folder fails with `failed` and the reason. `bad-argument` stays for what is not a
+  folder. An `open-tab` that names no folder gives the reason and no path.
+- A check is withdrawn when its tab or pane closes, when its button replaces it, when a program's connection or
+  authority ends, when a driver's run ends, when its window closes, and when a panel stops waiting.
+- A panel opens at once in the home folder when its folder could not be checked, and the status bar says why. It still
+  waits 2 seconds for a folder that has not answered.
+- Save Screenshot and Save Tabs look their folder up under the same 2 seconds, in place of a check on the main thread.
+  Save Screenshot falls back to the Desktop folder. A program's `save-tabs` now answers after that lookup, and its
+  command is marked as one that may wait.
+- Where the checks fall short:
+  - A drive that stops answering between a folder's check and the shell's start can still start the shell in the home
+    folder, by the fallback that the terminal library takes.
+  - Two places of a drive's 8 are kept for terminals. Once stuck lookups fill all 8, a new terminal on that drive waits
+    too.
+  - A withdrawn check that is stuck stays in its helper while another lookup waits on that drive. See "ADR Deviations".
+- A driver's read request, a package's read gate, its listed and start folders, a bare driver's launch folder, a live
+  run's read folders, the startup review, Controllers & Permissions, the home folder, and an input folder's case rule
+  are now looked up by a helper. A folder that could not be checked is never remembered, and uniterm grants nothing
+  for it by itself. A request or a review does not keep that answer: the next one looks again. A live run's read folder
+  is looked up again at its next use.
+- The user's own answer to a controller's review still grants as written. Allow for This Run grants the whole read
+  scope as written, a folder that could not be checked included. Allow Once grants no read scope, except to a program
+  that only asks questions, which gets it the same way. Both answers grant an input folder that could not be checked, as
+  written.
+- Such a folder matches no remembered approval, with one exception. A controller's remembered path-read approval is
+  compared by the path as written, as before this change. See
+  [the bug](../bugs/20261226-a-remembered-path-read-approval-follows-a-folder-that-became-a-link.md).
+- A driver's read request that needs such a folder fails with `failed` and asks nothing. A startup review names each
+  one, of a read scope or of a host launch, and offers no remembered choice. A package that lists one is still asked
+  about, with no trust choices, and its run's remembered powers leave that folder out until the next Run. A launch
+  folder that could not be checked ends the launch before the launch is asked about, and Run tries again. A driver that
+  needs environment values asks for those first.
+- Every launch looks its folder up before a grant, an approval, or a prompt judges it. The prompt names where the folder
+  leads, a grant or a controller's approval covers that folder, and the driver starts there. A relative path the driver
+  sends starts there too. A controller that ends takes its unstarted launches with it.
+- At the start, a controller's approval is judged first, which waits for every folder it names. The launch folder is
+  looked up last, and nothing is waited for after it. The folder, the pane's owner, the pane's grant, and the
+  controller's approval are then checked at once, and a launch that fails a check ends. An approval that lost a host
+  launch in the meantime fails. A launch folder that led elsewhere while an approval judged it is not covered.
+- An approved folder can still be replaced while the launch folder's last lookup runs. The driver then starts in the
+  folder that the approval covered when it was judged, as it would had the folder been replaced just after the start.
+- A run that loses its tab is approved again against the home folder and the input folder as they are looked up then. A
+  run that joins a waiting review replaces the review's answer about the input folder. A trust choice reads that answer
+  again after its last lookup, so a run that joins meanwhile with an unchecked folder is not remembered. One that joins
+  while the policy is saved keeps waiting. No test holds a save by itself, so none proves this last part.
+- A lookup that waits for a script's run, its launch, or a review's trust choice is withdrawn when the connection
+  closes or is revoked, or the review goes.
+- A terminal that runs a program is started only by the user's Run or Try Again. A check that uniterm makes by itself
+  says that the folder answers again.
+- The helper's real path and `realpath` agree for links, another letter case, other Unicode forms, a linked home
+  folder, and a volume that tells case apart. They differ for a path written under `/System/Volumes/Data`, and for a
+  folder the user cannot search that is named in another case. A saved approval spelled that way asks again. It matches
+  no other folder, so no saved version changed.
+- A drive can still stop answering between a launch folder's last check and the spawn, which changes into it on the main
+  thread. See [the bug](../bugs/20261226-a-drive-that-stops-answering-just-before-a-driver-starts-freezes-uniterm.md).
+- The `uniterm` command still looks its own input file and folder up in its own process. A package's files and its
+  interpreter are still read off the main thread, not by a helper.
+- Many new tests pin the fix, where the types they use did not exist. The tests of asking again, of a joining run, of
+  a review's host-launch folder, of the waits before a start, of a run that joins during a trust choice's lookup, of the
+  withdrawals, and of a restored program failed before their fixes. The tests of an approval that is revoked, narrowed,
+  or judged elsewhere, and of a real path that is not UTF-8, pin the fix. Protections were removed one at a time or in
+  groups, and a test failed for each. Cancelling a save's lookup at the end of the save is covered twice, so removing
+  one of the two fails no test.
+- The UI classes prove the waiting view and Try Again against a debug hook, not a dead drive. A scratch test in the VM
+  repeated the terminal checks against frozen NFS and SMB servers. A new terminal on the dead share waited, one on the
+  local disk started at once, Start in Home Folder started a shell, and closing a waiting terminal withdrew its check.
+- On NFS the stuck helper was gone 3 to 4 seconds after its last terminal let go. On SMB it stayed until the server
+  answered, and was gone 12 seconds after. A second terminal on that share waited on the same ended helper.
 
 ### M8: Viewers' watches, bookmarks, and folder listings
 
@@ -1223,6 +1326,60 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-26 (run best guess): a program's question that comes after the user moved on waits in the banner, and the call
   waits for the answer. Refusing the call and opening later would check the program's authority at a time it no longer
   asks.
+- 2026-12-26 (run best guess): the directory resolver takes its lookup as a closure and does not depend on the helper
+  pool, as the file looker does.
+- 2026-12-26 (run best guess): a terminal whose folder could not be checked offers Try Again and Start in Home Folder,
+  and Reload Folder on Cmd-R while it does. It also checks again when it gains the keyboard. That check is automatic, so
+  it keeps to the wait before a new helper.
+- 2026-12-26 (run best guess): a check that uniterm makes by itself starts a shell only in a folder of the order that
+  answers as a folder. When none does, the view stays, says that the folder is gone, and keeps its buttons. Home is for
+  the user to ask for, by Try Again or Start in Home Folder.
+- 2026-12-26 (run best guess): the keyboard also moves when a tab or a pane opens or closes, by a program too. So the
+  checks a tab makes by itself are spaced by waits of 1, 2, 4, and then 8 seconds, and Try Again starts them over. They
+  have no limit on their tries under "Retries" in `CLAUDE.md`, since each is one lookup, one runs at a time, at most one
+  in each wait, and they end with the tab.
+- 2026-12-26 (run best guess): a picked or dropped file that could not be checked for its start folder is not opened. A
+  pane with tabs adds none and says why in the status bar. A pane that replaces its source keeps it, with the banner of
+  a failed load. Opening it in a guessed folder was the other choice.
+- 2026-12-26 (run best guess): a reopened tab whose folder could not be checked comes back waiting, with its output.
+  Going on to an older closed tab would reopen something the user did not ask for.
+- 2026-12-26 (run best guess): a script that names a folder which could not be checked gets `failed`, and `bad-argument`
+  stays for what is not a folder. No version changes.
+- 2026-12-26 (run best guess): a panel whose folder could not be checked opens in the home folder at once, with the
+  reason. Waiting out the 2 seconds would gain nothing.
+- 2026-12-26 (run best guess): the folder checks of Save Screenshot and Save Tabs move in M7, not in a bug. The
+  proposal's scope covers every folder lookup, and both could freeze uniterm. Save Screenshot falls back to the Desktop
+  folder, which is where it saved before when its folder was gone.
+- 2026-12-26 (run best guess): a program's `save-tabs` answers once the panel's folder is looked up, so its command is
+  marked as one that may wait, and it needs no read grant for the reply. The lookup is withdrawn when the save ends.
+- 2026-12-26 (run best guess): amended "Impacts". The entry for UTERM-050 said "the directory check moves out of the
+  app's process. What the user sees does not change." A folder that could not be checked now has its own view, which the
+  user settled by "A lookup that could not be done says so, and nothing guesses".
+- 2026-12-26 (run best guess): UTERM-050 gets a dated correction, since the order of folders now stops at one that could
+  not be checked.
+- 2026-12-26 (run best guess): a driver's read request that needs a folder which could not be checked is refused with
+  `failed`, and the driver may ask again. Nothing is granted or remembered. A guess there can widen access.
+- 2026-12-26 (run best guess): a startup review with a folder that could not be checked still shows its sheet, names the
+  folder, and offers no remembered choice. A dead drive does not block a run, and a stored approval rests only on known
+  folders.
+- 2026-12-26 (run best guess): while the home folder could not be checked, no remembered approval covers an input
+  folder, and none is saved. uniterm asks instead of missing a protected place.
+- 2026-12-26 (run best guess): a launch folder is checked before the prompt and again just before the start. The first
+  check makes the prompt name a folder that answers. The second narrows the time in which a dead drive can freeze the
+  start.
+- 2026-12-26 (run best guess): a package that lists a folder which could not be checked is still asked about, with no
+  trust choices, and the prompt names the folder. A package's start folder that could not be checked ends the launch,
+  since the driver would have to change into it.
+- 2026-12-26 (run best guess): the two spellings where the helper's real path differs from `realpath` are accepted. A
+  saved approval spelled that way asks again, so no version of saved data changes.
+
+- 2026-12-26 (run best guess): a launch's folder is resolved first, and the prompt, a pane's grant, a controller's
+  approval, and the start all use the resolved folder. A grant then cannot move with a link.
+- 2026-12-26 (run best guess): a launch whose folder moved or whose approval ended during the start ends, for every
+  kind of launch, and Run judges it afresh. A new prompt in the middle of a start the user already allowed could be
+  answered without being read.
+- 2026-12-26 (run best guess): a check that uniterm makes by itself never starts a program. The pane says "This folder
+  answers again" and asks the user to choose Try Again.
 
 ## References
 

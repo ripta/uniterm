@@ -818,4 +818,51 @@ final class ControllersWindowTests: XCTestCase {
     XCTAssertEqual(bindings.read().bindings, [binding])
     XCTAssertEqual(trust.read().policies, [])
   }
+
+  /// Catches a detail that names a written path as though it were checked, and a folder that is
+  /// never looked up again once it could not be.
+  func testAFolderThatCannotBeCheckedIsSaidSoAndLookedUpAgain() async throws {
+    let store = ControllerTrustStore(directory: folder.appendingPathComponent("trust"))
+    let target = folder.appendingPathComponent("target", isDirectory: true)
+    let link = folder.appendingPathComponent("link")
+
+    try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+    let policy = ControllerPolicy(
+      selector: .fileVersion(version: String(repeating: "5", count: 64)), name: "Presenter",
+      scopes: [.pathRead(try ReadScope(approved: [link.path]))],
+      approved: "2026-12-01T10:00:00Z")
+    let folders = SwitchedFolders()
+
+    try store.update { _ in [policy] }
+    host.folderResolver = folders.resolving
+    folders.lose(link.path)
+
+    let controller = ControllersWindowController(scriptHost: host)
+    let content = try XCTUnwrap(controller.window?.contentView)
+
+    addTeardownBlock { @MainActor in controller.close() }
+
+    try await bounded("the window reads the policies") { await controller.settle() }
+
+    guard let table = content.firstDescendant(identifier: "controllers-table") as? NSTableView,
+      let detail = content.firstDescendant(identifier: "controllers-detail") as? NSTextField
+    else { return XCTFail("the window lacks its table or detail") }
+
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    try await waitOrFail("the detail says the folder was not checked") {
+      detail.stringValue.contains("could not be checked")
+    }
+
+    folders.find(link.path)
+    controller.refresh()
+
+    try await waitOrFail("the folder was looked up again") {
+      !detail.stringValue.contains("could not be checked")
+    }
+
+    XCTAssertTrue(detail.stringValue.contains(link.path), detail.stringValue)
+  }
 }

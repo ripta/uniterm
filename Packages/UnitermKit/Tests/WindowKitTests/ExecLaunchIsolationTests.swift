@@ -100,9 +100,9 @@ final class ExecLaunchIsolationTests: XCTestCase {
 
       if text.contains("askToLaunchPackage(launch") { askCallers.insert(name) }
 
-      if text.contains("start(launch, for:") { startCallers.insert(name) }
+      if text.contains("start(launch, on:") { startCallers.insert(name) }
 
-      if text.contains("private func start(_ launch: ExecLaunch") { startIsPrivate = true }
+      if text.contains("private func start(\n    _ launch: ExecLaunch") { startIsPrivate = true }
     }
 
     XCTAssertEqual(verifyCallers, ["MainWindowController+Exec.swift"])

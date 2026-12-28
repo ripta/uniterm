@@ -175,7 +175,7 @@ private final class GateFixture {
 
     probe.fileOpens = FileOpenCommands(
       opener: opener,
-      directories: DirectoryResolver(home: FileManager.default.homeDirectoryForCurrentUser.path),
+      directories: .onThisDisk(home: FileManager.default.homeDirectoryForCurrentUser.path),
       picker: { _, window in
         probe.pickedWindows.append(window)
         return probe.answer

@@ -1,32 +1,50 @@
 #if DEBUG
-  import Darwin
   import DirectoryResolution
   import FileRouting
   import Foundation
 
-  /// Stalls the directory check for one folder, as a network mount that stopped answering would.
-  /// A UI test sets `UNITERM_TEST_STALLED_DIRECTORY` to the folder. A check of that folder, or of
-  /// any path below it, never returns. Every other path is checked as usual.
+  /// Stands in for the check of one folder, or of any path below it. Every other path is checked as
+  /// usual.
   ///
-  /// The check parks on a semaphore that nothing ever signals, so no test needs a release file, and
-  /// a stalled check ends with the app. The resolver bounds the parked checks, so a test that
-  /// stalls a folder cannot use up the threads of the checks that follow.
+  /// A UI test sets `UNITERM_TEST_STALLED_DIRECTORY` to a folder whose checks never answer, as on a
+  /// network mount that stopped answering. A check of it ends only when nothing wants it.
+  ///
+  /// It sets `UNITERM_TEST_UNCHECKED_DIRECTORY` to a folder whose checks answer that it could not be
+  /// checked, until the test creates the same path with `.release` added.
   enum StalledDirectoryTestHook {
-    private static let neverSignaled = DispatchSemaphore(value: 0)
+    static func look(environment: [String: String], otherwise: @escaping DirectoryResolver.Look)
+      -> DirectoryResolver.Look?
+    {
+      let stalled = folder(environment["UNITERM_TEST_STALLED_DIRECTORY"])
+      let unchecked = folder(environment["UNITERM_TEST_UNCHECKED_DIRECTORY"])
 
-    static func exists(environment: [String: String]) -> DirectoryResolver.Exists? {
-      guard let stalled = environment["UNITERM_TEST_STALLED_DIRECTORY"], stalled.hasPrefix("/")
-      else { return nil }
+      guard stalled != nil || unchecked != nil else { return nil }
 
-      let root = stalled.hasSuffix("/") ? stalled : stalled + "/"
+      return { question in
+        if let stalled, holds(stalled, question.path) {
+          while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(1))
+          }
 
-      return { path in
-        if path == stalled || path.hasPrefix(root) {
-          neverSignaled.wait()
+          return .unchecked(DirectoryResolver.cancelledReason)
         }
 
-        return DirectoryResolver.isLocalDirectory(path)
+        if let unchecked, holds(unchecked, question.path),
+          !FileManager.default.fileExists(atPath: unchecked + ".release")
+        {
+          return .unchecked("The drive is not answering.")
+        }
+
+        return await otherwise(question)
       }
+    }
+
+    private static func folder(_ value: String?) -> String? {
+      value.flatMap { $0.hasPrefix("/") ? $0 : nil }
+    }
+
+    private static func holds(_ folder: String, _ path: String) -> Bool {
+      path == folder || path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
     }
   }
 

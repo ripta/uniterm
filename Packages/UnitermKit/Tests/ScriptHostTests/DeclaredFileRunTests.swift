@@ -8,8 +8,10 @@ import PaneModel
 import ProcessInspection
 import ScriptTestSupport
 import ScriptWire
+import SourceAccess
 import StatusKit
 import XCTest
+import os
 
 @testable import ScriptHost
 
@@ -25,6 +27,7 @@ final class DeclaredFileRunTests: XCTestCase {
   private var trust: URL!
   private var host: ScriptHost!
   private let center = StatusCenter()
+  private let folders = SwitchedFolders()
 
   private var seenReviews: [ControllerReview] = []
   private var seenRuns: [ControllerRun] = []
@@ -71,6 +74,7 @@ final class DeclaredFileRunTests: XCTestCase {
 
         return await indexer(descriptor)
       })
+    host.folderResolver = folders.resolving
     undeclaredWatch = host.answerUndeclaredReviews(with: .askEachUse)
     reviewWatch = host.changes.add { [weak self] in
       guard let self else { return }
@@ -1216,6 +1220,266 @@ final class DeclaredFileRunTests: XCTestCase {
       "a one-run choice wrote the trust store")
   }
 
+  // MARK: Asking again, and lookups that wait
+
+  /// Takes the only run's tab away, as the host does once it finds that the run's link to it broke.
+  private func breakTheLink() throws {
+    let connection = try XCTUnwrap(host.allControllerRuns().first).connection
+    let found = try XCTUnwrap(host.listener.findConnection(connection))
+
+    TestSessionRoot.remove(from: host)
+    host.linkBroken(found)
+  }
+
+  /// Writes an approval of the reviewed file for `folder` that also covers a run outside a tab.
+  private func rememberExternally(_ folder: String, as review: ControllerReview) throws {
+    let scope = ControllerPermission.inputFolder(folder, recorded: [])
+    let policy = ControllerPolicy(
+      selector: .fileVersion(version: review.identity.version), name: review.name, scopes: [scope],
+      approved: "2026-12-26T00:00:00Z", versionOf: review.versionOf, externalScopes: [scope])
+
+    _ = try ControllerTrustStore(directory: trust).update { $0 + [policy] }
+  }
+
+  /// Catches a run that loses its tab and is admitted again by an approval of a folder above the
+  /// real Documents folder, because the protected places were listed under the home folder as
+  /// written and not under where it leads.
+  func testARunThatAsksAgainJudgesTheProtectedPlacesUnderTheRealHome() async throws {
+    reviewAnswer = nil
+
+    let file = try presenter()
+    let home = canonical(work) + "/home"
+    let written = NSHomeDirectory()
+
+    try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+    host.folderResolver = { folder in
+      if folder == written { return .real(path: home, comparison: .exact, isFolder: true) }
+
+      return await diskFolders(folder)
+    }
+
+    let talk = try deck(inside: home + "/Documents", named: "talks")
+    let started = try start(file, arguments: [talk.file.path])
+
+    defer { started.process.signal(SIGTERM) }
+
+    let review = try await nextReview()
+
+    _ = await host.decideReview(review.id, .allowForSession)
+    expect(await waitUntil { started.output.text.contains(talk.folder) }, "the file never ran")
+
+    try rememberExternally(home, as: review)
+    try breakTheLink()
+
+    expect(
+      await waitUntil {
+        !self.host.controllerReviews.isEmpty || !self.host.allControllerRuns().isEmpty
+      },
+      "the run never asked again")
+    XCTAssertEqual(host.allControllerRuns(), [], "the folder above Documents admitted the run")
+    XCTAssertEqual(host.controllerReviews.map(\.external), [true])
+  }
+
+  /// Catches a run that loses its tab and is admitted again by a remembered folder while its input
+  /// folder cannot be checked.
+  func testARunThatAsksAgainLooksItsInputFolderUpAgain() async throws {
+    reviewAnswer = nil
+
+    let file = try presenter()
+    let talk = try deck()
+    let started = try start(file, arguments: [talk.file.path])
+
+    defer { started.process.signal(SIGTERM) }
+
+    let review = try await nextReview()
+
+    _ = await host.decideReview(review.id, .allowForSession)
+    expect(await waitUntil { started.output.text.contains(talk.folder) }, "the file never ran")
+
+    try rememberExternally(talk.folder, as: review)
+    folders.lose(talk.folder)
+    try breakTheLink()
+
+    expect(
+      await waitUntil {
+        !self.host.controllerReviews.isEmpty || !self.host.allControllerRuns().isEmpty
+      },
+      "the run never asked again")
+    XCTAssertEqual(host.allControllerRuns(), [], "an unchecked folder admitted the run")
+    XCTAssertNotNil(host.controllerReviews.first?.uncheckedNotice)
+  }
+
+  /// Catches a second run that joins a waiting review and leaves it saying that the folder could
+  /// not be checked, though that run just checked it.
+  func testARunThatJoinsAReviewLooksAtItsInputFolderAgain() async throws {
+    reviewAnswer = nil
+
+    let file = try presenter("")
+    let talk = try deck()
+
+    folders.lose(talk.folder)
+
+    let first = try start(file, arguments: [talk.file.path])
+
+    defer { first.process.signal(SIGTERM) }
+
+    let review = try await nextReview()
+
+    XCTAssertFalse(review.canRemember)
+    folders.find(talk.folder)
+
+    let second = try start(file, arguments: [talk.file.path])
+
+    defer { second.process.signal(SIGTERM) }
+
+    expect(
+      await waitUntil { self.host.controllerReviews.first?.waiting.count == 2 },
+      "the second run never joined")
+    XCTAssertEqual(host.controllerReviews.count, 1)
+    XCTAssertNil(host.controllerReviews.first?.uncheckedNotice)
+    XCTAssertEqual(host.controllerReviews.first?.canRemember, true)
+  }
+
+  /// A review of one run of a file, and a second run of it whose input folder is still being looked
+  /// up, which joins the review only once that lookup is answered.
+  private func reviewWithARunOnItsWay() async throws -> (
+    review: ControllerReview, held: HeldFolders, folder: String,
+    runs: [(process: HelperHandle, output: LineCollector, errors: LineCollector)]
+  ) {
+    reviewAnswer = nil
+
+    let file = try presenter()
+    let talk = try deck()
+    let held = HeldFolders()
+
+    host.folderResolver = held.resolving
+
+    let first = try start(file, arguments: [talk.file.path])
+    let review = try await nextReview()
+
+    await host.reviewLooks[review.id]?.value
+    held.hold(talk.folder)
+
+    let second = try start(file, arguments: [talk.file.path])
+
+    expect(
+      await waitUntil { held.waiting == [talk.folder] },
+      "the second run never looked its input folder up")
+
+    // The pipes stay open with these, so a run that is told it waits does not die on the write.
+    return (review, held, talk.folder, [first, second])
+  }
+
+  /// Catches a run whose input folder could not be checked, which joins while a trust choice is
+  /// still looking the protected places up, and starts as remembered.
+  func testAnUncheckedRunThatJoinsDuringTheLastLookupIsNotRemembered() async throws {
+    let (review, held, folder, started) = try await reviewWithARunOnItsWay()
+
+    defer { for run in started { run.process.signal(SIGTERM) } }
+
+    let home = ProtectedLocations.current.home
+    let gate = HeldFolders()
+    let choiceLooked = OSAllocatedUnfairLock(initialState: false)
+
+    defer { gate.answer(home) }
+
+    // Only the choice's look at the home folder waits, so the second run can still join.
+    gate.hold(home)
+    host.folderResolver = { path in
+      let isChoices =
+        path == home
+        && choiceLooked.withLock { looked in
+          defer { looked = true }
+
+          return !looked
+        }
+
+      return isChoices ? await gate.resolving(path) : await held.resolving(path)
+    }
+
+    let choice = Task { await self.host.decideReview(review.id, .trustVersion) }
+
+    expect(await waitUntil { gate.waiting == [home] }, "the choice looked nothing up")
+    held.answer(folder, with: .unchecked(SwitchedFolders.reason))
+    expect(
+      await waitUntil { self.host.controllerReviews.first?.waiting.count == 2 },
+      "the second run never joined")
+    gate.answer(home)
+
+    let refused = await choice.value
+
+    XCTAssertTrue(refused?.contains(folder) == true, refused ?? "the trust was saved")
+
+    let policies = await host.rememberedTrust().policies
+
+    XCTAssertEqual(policies, [])
+    XCTAssertEqual(host.allControllerRuns(), [])
+
+    await host.decideReview(review.id, .deny)
+  }
+
+  /// Catches a lookup that keeps waiting on a drive for a command the user has ended, which keeps
+  /// the drive's helper from being ended.
+  func testEndingTheCommandWithdrawsTheLookupOfItsInputFolder() async throws {
+    let held = HeldFolders()
+    let talk = try deck()
+
+    host.folderResolver = held.resolving
+    held.hold(talk.folder)
+
+    defer { held.answer(talk.folder) }
+
+    let started = try start(try presenter(), arguments: [talk.file.path])
+
+    defer { started.process.signal(SIGTERM) }
+
+    expect(await waitUntil { held.waiting == [talk.folder] }, "the folder was never looked up")
+    started.process.signal(SIGTERM)
+
+    expect(await waitUntil { held.withdrawn == [talk.folder] }, "the lookup kept waiting")
+    XCTAssertEqual(host.controllerReviews, [])
+  }
+
+  /// Catches the same for the home folder that a trust choice looks up.
+  func testEndingTheCommandWithdrawsTheLookupOfATrustChoice() async throws {
+    reviewAnswer = nil
+
+    let held = HeldFolders()
+    let home = NSHomeDirectory()
+    let talk = try deck()
+
+    host.folderResolver = held.resolving
+
+    let started = try start(try presenter(), arguments: [talk.file.path])
+
+    defer {
+      held.answer(home)
+      started.process.signal(SIGTERM)
+    }
+
+    let review = try await nextReview()
+
+    await host.reviewLooks[review.id]?.value
+    held.hold(home)
+
+    let choice = Task { await self.host.decideReview(review.id, .trustVersion) }
+
+    expect(await waitUntil { held.waiting == [home] }, "the choice never looked up home")
+    started.process.signal(SIGTERM)
+
+    expect(await waitUntil { held.withdrawn == [home] }, "the lookup kept waiting")
+
+    held.answer(home)
+
+    let refused = await choice.value
+
+    XCTAssertEqual(refused, "The review is no longer waiting.")
+
+    let policies = await host.rememberedTrust().policies
+
+    XCTAssertEqual(policies, [])
+  }
+
   /// A deck in a new folder inside `parent`.
   private func deck(inside parent: String, named name: String) throws -> (
     file: URL, folder: String
@@ -1283,6 +1547,48 @@ final class DeclaredFileRunTests: XCTestCase {
 
       await host.decideReview(review.id, .deny)
     }
+  }
+
+  /// Catches a remembered folder that still covers a run when the home folder, or the folder
+  /// itself, could not be checked, and a choice that would remember one then.
+  func testAFolderThatCannotBeCheckedIsNeitherMatchedNorRemembered() async throws {
+    let file = try presenter()
+    let talk = try deck()
+
+    reviewAnswer = .trustVersion
+    _ = try await liveGrant(file, talk)
+    reviewAnswer = nil
+
+    for (lost, named) in [
+      (ProtectedLocations.current.home, "home folder"), (talk.folder, talk.folder),
+    ] {
+      folders.lose(lost)
+
+      let asked = try start(file, arguments: [talk.file.path])
+
+      defer { asked.process.signal(SIGTERM) }
+
+      expect(
+        await waitUntil { self.host.controllerReviews.first?.uncheckedNotice != nil },
+        "a remembered folder covered a run with \(named) unchecked")
+
+      let review = try XCTUnwrap(host.controllerReviews.first)
+
+      XCTAssertFalse(review.canRemember)
+
+      let refused = await host.decideReview(review.id, .trustVersion)
+
+      XCTAssertTrue(refused?.contains(named) == true, refused ?? "the trust was saved")
+
+      asked.process.signal(SIGTERM)
+      expect(await waitUntil { self.host.controllerReviews.isEmpty }, "the review was kept")
+      folders.find(lost)
+    }
+
+    let again = try await liveGrant(file, talk)
+
+    XCTAssertEqual(again, talk.folder, "the approval no longer matches its folder")
+    XCTAssertEqual(seenReviews.count, 3)
   }
 
   /// Starts the file on a deck, waits for the run to go live, reads its folder grant, and ends it.

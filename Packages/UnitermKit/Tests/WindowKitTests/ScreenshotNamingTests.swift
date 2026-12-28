@@ -74,26 +74,14 @@ final class ScreenshotNamingTests: XCTestCase {
 
   // MARK: Folder
 
-  private let desktop = URL(fileURLWithPath: "/Users/someone/Desktop", isDirectory: true)
-
-  /// Catches a folder that follows the wrong key or breaks on a bad one. An unset value, a `~` path
-  /// that is not a folder, and a folder that is gone all give Desktop. A real folder is used
-  /// as written.
-  func testTheScreenshotFolderFallsBackToDesktop() {
-    let folder = FileManager.default.temporaryDirectory.path
-    let real: (String) -> Bool = { $0 == folder || $0 == NSHomeDirectory() }
-
-    func resolve(_ value: String?) -> URL {
-      ScreenshotNaming.folder(location: value, desktop: desktop, isFolder: real)
-    }
-
-    XCTAssertEqual(resolve(nil), desktop)
-    XCTAssertEqual(resolve(""), desktop)
-    XCTAssertEqual(resolve("~/no-such-folder-\(UUID().uuidString)"), desktop)
-    XCTAssertEqual(resolve("/no/such/folder"), desktop)
-    XCTAssertEqual(resolve("relative/path"), desktop)
-    XCTAssertEqual(resolve(folder).path, folder)
-    XCTAssertEqual(resolve("~").path, NSHomeDirectory(), "a ~ path that expands to a folder works")
+  /// Catches a folder that follows the wrong key or breaks on a bad one. An unset value and a path
+  /// that is not absolute name no folder. A `~` path expands. No file is looked at here.
+  func testTheScreenshotFolderIsNamedByThePreference() {
+    XCTAssertNil(ScreenshotNaming.candidate(location: nil))
+    XCTAssertNil(ScreenshotNaming.candidate(location: ""))
+    XCTAssertNil(ScreenshotNaming.candidate(location: "relative/path"))
+    XCTAssertEqual(ScreenshotNaming.candidate(location: "/no/such/folder"), "/no/such/folder")
+    XCTAssertEqual(ScreenshotNaming.candidate(location: "~"), NSHomeDirectory())
   }
 
   // MARK: PNG density

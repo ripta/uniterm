@@ -98,15 +98,8 @@ extension MainWindowController {
 
     // Each named directory is checked once, before any applet is built, so the applets start in
     // the directory that was checked. A shape error shows after the wait on a slow mount.
-    var resolved: [String: ResolvedDirectory] = [:]
-
-    for directory in request.panes.compactMap(\.directory) where resolved[directory] == nil {
-      guard let found = await directories.check(directory) else {
-        throw ScriptCallError.badArgument("the directory \(directory) does not exist")
-      }
-
-      resolved[directory] = found
-    }
+    let resolved = try await directories.named(
+      request.panes.compactMap(\.directory), stillAllowed: authorize)
 
     try authorize()
 

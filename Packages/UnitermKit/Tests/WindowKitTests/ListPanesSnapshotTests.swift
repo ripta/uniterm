@@ -55,7 +55,7 @@ private final class CountingAuthority: ControllerAuthority {
 
   func coversLaunch(
     connection: UInt64, executable: String, directory: String, environmentKeys: [String]
-  ) async -> Bool { false }
+  ) async -> LaunchCover? { nil }
 }
 
 /// Pins what `list-panes` tells a program, and what it reads from an applet to do so. The records

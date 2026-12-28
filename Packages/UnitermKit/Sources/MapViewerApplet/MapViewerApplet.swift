@@ -2040,11 +2040,11 @@ extension MapTab {
     case .folder(let directory):
       folder = directory.path
 
-    case .home(let home, let didNotAnswer):
+    case .home(let home, let why):
       folder = home.path
 
-      if let didNotAnswer {
-        post(AppletNotice(.info, OpenPanelRequest.didNotAnswerNotice(didNotAnswer)))
+      if let notice = OpenPanelRequest.notice(for: why) {
+        post(AppletNotice(.info, notice))
       }
     }
 

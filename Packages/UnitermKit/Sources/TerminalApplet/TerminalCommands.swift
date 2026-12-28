@@ -10,7 +10,17 @@ import TerminalSurface
 extension TerminalApplet {
   public static let commandSet = AppletCommandSet(
     typeID: TerminalDescription.typeID, menuTitle: "Terminal",
-    commands: tabCommands() + textCommands() + jumpCommands() + copyCommands())
+    commands: tabCommands() + textCommands() + jumpCommands() + copyCommands() + folderCommands())
+
+  /// The waiting view's Try Again. It is off unless the view offers it.
+  private static func folderCommands() -> [AppletCommand] {
+    [
+      AppletCommand(
+        name: "reload", title: "Reload Folder", key: KeyChord("r"), home: .view,
+        isAvailable: { ($0 as? TerminalApplet)?.canTryAgain ?? false },
+        run: { ($0 as? TerminalApplet)?.tryAgain() })
+    ]
+  }
 
   private static func tabCommands() -> [AppletCommand] {
     var commands = [

@@ -650,7 +650,7 @@ final class BrowserRecoveryTests: XCTestCase {
 
     harness.host.recording.holdsQuestions = false
 
-    guard case .reopened = harness.applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    guard case .reopened = harness.applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
     else {
       return XCTFail("the closed tab did not reopen")
     }

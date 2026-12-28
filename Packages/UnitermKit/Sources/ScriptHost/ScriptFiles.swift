@@ -433,21 +433,29 @@ extension ScriptHost {
     let external = !connection.isBound
     let path = arrived.request.path
 
+    let resolve = folderResolver
+
     Task { @MainActor [weak self] in
-      // The home folder's links and the folder's volume are read off the main actor, so the
-      // protected places a folder records are the ones its coverage is later judged against. The
-      // mark and the folder were checked above.
-      let (requested, trust) = await Task.detached {
+      // The home folder and the folder's volume are looked up, so the protected places a folder
+      // records are the ones its coverage is later judged against. The mark and the folder were
+      // checked above.
+      var look = InputFolderLook(home: nil)
+
+      if let self, admissionStillWanted(connection) {
+        look = await looked(for: .connection(connection.id)) {
+          await InputFolderLook.of(inputFolder, using: resolve)
+        }
+      }
+
+      let protected = look.protected
+      let judged = look.judged
+      let rule = look.comparison
+
+      var (requested, trust) = await Task.detached {
         () -> (Set<ControllerPermission>, TrustLookup) in
-        let protected =
-          inputFolder == nil
-          ? ProtectedLocations.current : ProtectedLocations.current.resolvingLinks()
-        // The volume is asked here, so the folder's names compare as that volume compares them. A
-        // volume that cannot be asked compares exactly.
-        let comparison = inputFolder.map { PathComparison.ofVolume(at: $0) } ?? .exact
         let resolved =
           (try? declaration.requested(
-            inputFolder: inputFolder, protected: protected, comparison: comparison))
+            inputFolder: inputFolder, protected: protected, comparison: rule))
           ?? permissions
         let requested = Self.requested(resolved, capabilities: capabilities)
 
@@ -455,9 +463,11 @@ extension ScriptHost {
           requested,
           Self.lookUp(
             requested, for: identity, versionOf: versionOf, external: external, in: store,
-            protected: protected)
+            protected: judged)
         )
       }.value
+
+      trust.folderUnchecked = look.unchecked
 
       self?.fileDeclared(
         connection, artifact: artifact, requested: requested, trust: trust,

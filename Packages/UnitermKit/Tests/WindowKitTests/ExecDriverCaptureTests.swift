@@ -63,7 +63,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   private func startAnchor(
     _ mode: String, _ rest: [String], chunkBytes: Int? = nil, realBrowser: Bool = false,
     configure: (CaptureFixture) -> Void = { _ in }
-  ) throws -> Anchor {
+  ) async throws -> Anchor {
     let fixture = try makeFixture()
     let applet = CaptureFixture()
 
@@ -87,7 +87,7 @@ final class ExecDriverCaptureTests: XCTestCase {
       directory: nil, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -119,7 +119,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// live ceiling, they join to a PNG of the reported size, and a read after the discard is
   /// `not-found`.
   func testAllowForThisRunCapturesAPaneAndTheChunksJoinToAPNG() async throws {
-    let anchor = try startAnchor("capture-read", ["pane"], chunkBytes: 64 * 1024)
+    let anchor = try await startAnchor("capture-read", ["pane"], chunkBytes: 64 * 1024)
 
     await waitUntil("the request reaches the panel") { !anchor.permissions.rows.isEmpty }
 
@@ -160,7 +160,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// Catches an Allow Once that stays on as a standing power, and one whose handle stops reading
   /// once the capture finished. Allow Once covers the one capture, whose handle reads to the end.
   func testAllowOnceCoversOneCaptureAndItsHandleStillReads() async throws {
-    let anchor = try startAnchor("capture-read", ["pane"], chunkBytes: 256 * 1024)
+    let anchor = try await startAnchor("capture-read", ["pane"], chunkBytes: 256 * 1024)
 
     try await answer(anchor, .allowOnce)
     await waitUntil("the driver finished", detail: "\(anchor.log)") {
@@ -176,7 +176,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// so the reply says `clamped` and a scale. The driver reads the density from the PNG's own pHYs
   /// chunk, in pixels per meter, so the expected value never comes from the reply under test.
   func testAClampedCapturesScaleEqualsTheDensityThePNGRecords() async throws {
-    let anchor = try startAnchor(
+    let anchor = try await startAnchor(
       "capture-read", ["pane"],
       configure: {
         $0.clamped = true
@@ -206,7 +206,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// Catches a denied capture that reaches the applet, and a denial the driver cannot tell from
   /// any other refusal. The driver gets `refused` with the reason `denied`.
   func testADeniedCaptureIsRefusedWithTheDeniedReason() async throws {
-    let anchor = try startAnchor("declare", [request("pane")])
+    let anchor = try await startAnchor("declare", [request("pane")])
 
     try await answer(anchor, .deny)
     await waitUntil("the driver hears the refusal", detail: "\(anchor.log)") {
@@ -221,7 +221,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// Catches a page-blocked failure that loses the waiting tab on the driver's wire. The reason stays
   /// page-blocked under the code failed, and the message is the applet's, naming the tab.
   func testAPageBlockedCaptureNamesTheWaitingTabOnTheWire() async throws {
-    let anchor = try startAnchor("declare", [request("pane")]) {
+    let anchor = try await startAnchor("declare", [request("pane")]) {
       $0.failure = CaptureFailure(pageBlocked: .tab("Opener"))
     }
 
@@ -242,7 +242,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// that names a tab the driver may not. The frame says the tab is in another pane, and the user's
   /// notice of the driver's failure names it.
   func testAPageBlockedNoticeNamesTheTabOnlyToTheUser() async throws {
-    let anchor = try startAnchor("declare", [request("pane")]) {
+    let anchor = try await startAnchor("declare", [request("pane")]) {
       $0.failure = CaptureFailure(pageBlocked: .otherPane, user: .tab("Opener"))
     }
 
@@ -264,7 +264,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// and none asks. A pane capture that names a tab, a content capture that names none, a
   /// full-page capture of a pane that is no browser, and a tab the pane does not have.
   func testEachMalformedCaptureIsRefusedBeforeAnyPrompt() async throws {
-    let anchor = try startAnchor(
+    let anchor = try await startAnchor(
       "declare",
       [
         request("pane", tab: "@first-tab"), request("content"),
@@ -296,7 +296,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// Catches a capture frame with no `pane` that is read as one for the driver's own pane. It ends
   /// the driver by name, as a command with no pane does, and asks nothing.
   func testACaptureWithNoPaneEndsTheDriverByName() async throws {
-    let anchor = try startAnchor("script", [#"{"type":"capture","of":"pane"}"#])
+    let anchor = try await startAnchor("script", [#"{"type":"capture","of":"pane"}"#])
 
     await waitUntil("the driver ends", detail: "\(anchor.log)") {
       if case .ended? = anchor.controller.execAttachments[anchor.pane]?.state { return true }
@@ -316,7 +316,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// Catches a tab scope that the driver skips. A tab another grant owns is refused with
   /// `outside-tab-scope`, since the driver's group owner is the caller and owns none of them.
   func testACaptureFollowsTheTabScopeUnderTheDriversOwner() async throws {
-    let anchor = try startAnchor(
+    let anchor = try await startAnchor(
       "declare", [request("content", tab: "@first-tab")],
       configure: { applet in
         applet.tabOwners = [applet.publishedTabs.first.id: AppletCaller(grant: "someone else")]
@@ -337,7 +337,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   func testARevokeFailsAPendingCaptureAndRefusesTheNextOne() async throws {
     let gate = NSTemporaryDirectory() + "capture-gate-\(UUID().uuidString)"
     let after = NSTemporaryDirectory() + "capture-after-\(UUID().uuidString)"
-    let anchor = try startAnchor(
+    let anchor = try await startAnchor(
       "declare",
       [request("pane"), "wait:" + gate, request("pane"), "wait:" + after, request("pane")],
       configure: { $0.mode = .held })
@@ -380,7 +380,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// Catches an anchor capture that a mode change kills. The anchor counts whatever its mode is,
   /// so a change to its control, which issues a new generation, leaves the pending capture alone.
   func testAModeChangeDoesNotEndTheAnchorsPendingCapture() async throws {
-    let anchor = try startAnchor("capture-read", ["pane"], configure: { $0.mode = .held })
+    let anchor = try await startAnchor("capture-read", ["pane"], configure: { $0.mode = .held })
 
     try await answer(anchor, .allowForSession)
     await waitUntil("the capture is pending", detail: "\(anchor.log)") {
@@ -407,7 +407,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// reaches a driver of a pane that is gone. The close frees the capture, and nothing is sent.
   func testAPaneCloseFreesAPendingCapture() async throws {
     let after = NSTemporaryDirectory() + "capture-after-\(UUID().uuidString)"
-    let anchor = try startAnchor(
+    let anchor = try await startAnchor(
       "declare",
       [request("pane"), "wait:" + after, #"request:{"type":"find","subject":"tabs"}"#],
       configure: { $0.mode = .held })
@@ -441,7 +441,7 @@ final class ExecDriverCaptureTests: XCTestCase {
       #"{"split":"row","children":[{"pane-id":"@own"},"#
       + #"{"open":"fixture-capture","control":"remote-controlled"}]}"#
     let capture = #"{"type":"capture","pane":"leaf1","of":"pane"}"#
-    let anchor = try startAnchor("layout", [layout, capture])
+    let anchor = try await startAnchor("layout", [layout, capture])
 
     anchor.controller.enableRemoteControl(anchor.pane)
 
@@ -494,7 +494,7 @@ final class ExecDriverCaptureTests: XCTestCase {
       directory: nil, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -521,7 +521,7 @@ final class ExecDriverCaptureTests: XCTestCase {
   ) {
     let capture = #"request:{"type":"capture","pane":"leaf1","of":"pane"}"#
     let layout = "request:{\"type\":\"layout\",\"layout\":" + memberLayout + "}"
-    let anchor = try startAnchor("declare", [layout, capture, "wait:" + after, capture])
+    let anchor = try await startAnchor("declare", [layout, capture, "wait:" + after, capture])
 
     anchor.controller.enableRemoteControl(anchor.pane)
 
@@ -600,7 +600,7 @@ final class ExecDriverCaptureTests: XCTestCase {
       #"{"split":"row","children":[{"pane-id":"@own"},"#
       + #"{"open":"browser","control":"remote-controlled"}]}"#
     let capture = #"{"type":"capture","pane":"leaf1","of":"pane"}"#
-    let anchor = try startAnchor("layout", [layout, capture], realBrowser: true)
+    let anchor = try await startAnchor("layout", [layout, capture], realBrowser: true)
 
     anchor.controller.enableRemoteControl(anchor.pane)
 

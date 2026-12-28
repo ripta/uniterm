@@ -240,7 +240,7 @@ final class TextViewerTabsTests: XCTestCase {
     rig.applet.sourceAdds.startDirectory = { _ in
       for await _ in release { break }
 
-      return directory
+      return .directory(directory)
     }
 
     let added = rig.applet.addTab(chosen: try rig.scratch.write("b.pdf", data("b.pdf")))
@@ -367,10 +367,10 @@ final class TextViewerTabsTests: XCTestCase {
     _ = await applet.closeTabs(ids: [applet.tabs[1].id, applet.tabs[2].id])
     operation = "reopen"
     let stamp = try XCTUnwrap(applet.closedTabStamps.first)
-    _ = applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    _ = applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
     operation = "reopen hidden"
     let hidden = try XCTUnwrap(applet.closedTabStamps.first)
-    _ = applet.reopenTab(stamp: hidden, startingIn: nil, select: false)
+    _ = applet.reopenTab(stamp: hidden, startingIn: .none, select: false)
 
     XCTAssertEqual(wholeList, [], "an operation reported the whole list")
 
@@ -430,7 +430,7 @@ final class TextViewerTabsTests: XCTestCase {
     XCTAssertEqual(titles(rig.applet), ["a.pdf", "c.pdf"])
 
     let stamp = try XCTUnwrap(rig.applet.closedTabStamps.first)
-    let reopened = rig.applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    let reopened = rig.applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
 
     XCTAssertEqual(reopened, .reopened(title: "b.md"))
     XCTAssertEqual(titles(rig.applet), ["a.pdf", "b.md", "c.pdf"])
@@ -460,7 +460,7 @@ final class TextViewerTabsTests: XCTestCase {
 
     let stamp = try XCTUnwrap(rig.applet.closedTabStamps.first)
 
-    _ = rig.applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    _ = rig.applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
     await rig.applet.selected.untilSettled()
 
     XCTAssertEqual(rig.applet.selected.inlineText, "# Kept ZEBRA\n")

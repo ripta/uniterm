@@ -138,7 +138,7 @@ final class MapTabsTests: XCTestCase {
 
     let stamp = try XCTUnwrap(pane.closedTabStamps.first)
 
-    let reopened = pane.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    let reopened = pane.reopenTab(stamp: stamp, startingIn: .none, select: true)
 
     XCTAssertEqual(reopened, .reopened(title: "a.geojson \u{2014} Edited"))
     XCTAssertEqual(pane.tabCount, 2)
@@ -238,7 +238,7 @@ final class MapTabsTests: XCTestCase {
 
     let stamp = try XCTUnwrap(pane.closedTabStamps.first)
 
-    _ = pane.reopenTab(stamp: stamp, startingIn: nil, select: false)
+    _ = pane.reopenTab(stamp: stamp, startingIn: .none, select: false)
     host.unsavedAnswer = .save
 
     let reopened = try XCTUnwrap(pane.tabs.first { $0.displayName == "a.geojson" })

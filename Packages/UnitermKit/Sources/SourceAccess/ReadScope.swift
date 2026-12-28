@@ -113,36 +113,10 @@ public struct ReadScope: Hashable, Sendable {
     }
   }
 
-  /// Each directory with every link in it resolved, by the directory as written. A directory that
-  /// is not there, or whose real path is not valid UTF-8, is left out. This reads the disk, so it
-  /// is not for the main thread.
-  public func resolvedDirectories() -> [String: String] {
-    Self.resolve(directories)
-  }
-
-  /// Each of `directories` with every link in it resolved, by the directory as written. A
-  /// directory that is not there, or whose real path is not valid UTF-8, is left out. This reads
-  /// the disk, so it is not for the main thread.
-  public static func resolve(_ directories: some Sequence<String>) -> [String: String] {
-    resolve(directories, reading: RealPath.system)
-  }
-
-  static func resolve(_ directories: some Sequence<String>, reading: RealPath.Reader)
-    -> [String: String]
-  {
-    var resolved: [String: String] = [:]
-
-    for directory in directories {
-      resolved[directory] = RealPath.of(directory, reading: reading).value
-    }
-
-    return resolved
-  }
-
   /// Every protected place any directory lies in or names, then every one it leaves out, each
   /// label once and in the order of the list. An approval names them to the user.
   ///
-  /// `resolved` is the result of `resolvedDirectories`. A directory that is a link into a protected
+  /// `resolved` names where each directory with a link in it leads, by the directory as written. A directory that is a link into a protected
   /// place lies in it as the open sees it, so the resolved directories are named too.
   public func protectedLabels(
     resolved: [String: String] = [:], protected: ProtectedLocations = .current

@@ -27,7 +27,7 @@ extension MainWindowController {
     let key = ScreenshotService.Key(window: ObjectIdentifier(self), pane: pane)
     let name = screenshotName(of: applet, target: target)
     let fallback = appletTypes.first { $0.typeID == applet.typeID }?.displayName ?? applet.typeID
-    let saveRequest = action == .save ? service.saveRequest(title: name, fallback: fallback) : nil
+    let planned = action == .save ? service.plannedSave(title: name, fallback: fallback) : nil
     let frame = paneArea.paneView(for: pane)
 
     frame?.onCancelCapture = { [weak self] in self?.cancelScreenshot(of: pane) }
@@ -41,7 +41,7 @@ extension MainWindowController {
       pendingChanged: { [weak self] _ in self?.refreshCapturePending(of: pane) },
       finish: { [weak self] outcome, sequence in
         self?.finishScreenshot(
-          outcome, sequence: sequence, name: name, action: action, saveRequest: saveRequest)
+          outcome, sequence: sequence, name: name, action: action, planned: planned)
       })
 
     if started == .busy {
@@ -57,7 +57,7 @@ extension MainWindowController {
 
   private func finishScreenshot(
     _ outcome: ScreenshotOutcome, sequence: Int, name: String, action: ScreenshotAction,
-    saveRequest: ScreenshotSaveRequest?
+    planned: ScreenshotPlannedSave?
   ) {
     let service = commands.screenshots
 
@@ -80,12 +80,23 @@ extension MainWindowController {
         }
 
       case .save:
-        guard let saveRequest else { return }
+        guard let planned else { return }
 
-        Task { [weak self] in
+        let id = UUID()
+
+        screenshotLookups[id] = Task { [weak self] in
           guard let self else { return }
 
-          if let url = await service.save(data, request: saveRequest, over: window) {
+          let (request, notice) = await service.saveRequest(for: planned, in: directories)
+
+          screenshotLookups[id] = nil
+
+          // A window that closed while its folder was looked up gets no panel.
+          guard !panesClosed, !Task.isCancelled else { return }
+
+          if let notice { statusCenter.post(level: .info, text: notice) }
+
+          if let url = await service.save(data, request: request, over: window) {
             postScreenshotDone(
               "Saved a screenshot as \u{201C}\(url.lastPathComponent)\u{201D}.",
               isClamped: isClamped)

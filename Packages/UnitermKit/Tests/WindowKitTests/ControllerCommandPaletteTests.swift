@@ -53,7 +53,7 @@ private final class CommandAuthority: ControllerAuthority {
 
   func coversLaunch(
     connection: UInt64, executable: String, directory: String, environmentKeys: [String]
-  ) async -> Bool { false }
+  ) async -> LaunchCover? { nil }
 }
 
 /// The controller's commands in the palette, against real windows with fake applets and a fake

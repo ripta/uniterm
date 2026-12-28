@@ -45,7 +45,7 @@ final class FileOpenCommandsTests: XCTestCase {
     FileOpenCommands(
       opener: fixture.opener,
       directories: directories
-        ?? DirectoryResolver(home: FileManager.default.homeDirectoryForCurrentUser.path),
+        ?? .onThisDisk(home: FileManager.default.homeDirectoryForCurrentUser.path),
       picker: script.picker, present: present, sleeper: sleeper, panelWait: panelWait)
   }
 

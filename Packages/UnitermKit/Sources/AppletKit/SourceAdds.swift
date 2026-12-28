@@ -5,12 +5,12 @@ import SourceAccess
 /// applet with tabs.
 ///
 /// An open to a pane that holds tabs never supersedes another. N rapid opens, or N dropped files,
-/// add N tabs, and the tabs sit in the order the opens were made. A start directory needs a `stat`
-/// off the main thread, and the answers may come back in any order. So each add waits for the add
+/// add N tabs, and the tabs sit in the order the opens were made. A start directory needs a lookup
+/// in the helper, and the answers may come back in any order. So each add waits for the add
 /// before it, and the tab is inserted only then. Nothing here waits for a load. The tab holds its
 /// own load, and its failure shows in the tab.
 ///
-/// `cancel()` drops every add still waiting, as a closing pane does.
+/// `cancel()` drops every add still waiting and withdraws its lookup, as a closing pane does.
 @MainActor
 public final class SourceAdds {
   private var tail: Task<Void, Never>?
@@ -19,47 +19,52 @@ public final class SourceAdds {
   /// How many adds wait for their start directory or for an add before them.
   public private(set) var waiting = 0
 
-  /// Learns a file's start directory. Tests replace it to hold the answer.
-  var startDirectory: @Sendable (URL) async -> String = SourceStartDirectory.resolving
+  /// Stands in for the caller's lookup. Tests set it to hold the answer.
+  var startDirectory: SourceStartLookup?
+
+  /// The adds still waiting, to withdraw their lookups.
+  private var adds: [UUID: Task<Void, Never>] = [:]
 
   public init() {}
 
-  /// Adds that learn a start directory from `startDirectory`, for an applet whose sources need no
-  /// `stat`, such as one that shows folders.
-  public init(startDirectory: @escaping @Sendable (URL) async -> String) {
-    self.startDirectory = startDirectory
-  }
-
   /// Learns `file`'s start directory, then calls `add` with both, after every add made before this
-  /// one has called its own. A cancel that came first drops it. `known` is the directory when the
-  /// caller has it already, so nothing looks at the path.
+  /// one has called its own. A file that could not be checked goes to `unchecked` in that same order,
+  /// with why. A cancel that came first drops it. `known` is the directory when the caller has it
+  /// already, so nothing looks at the path.
   @discardableResult
   public func enqueue(
-    _ file: URL, startingIn known: String? = nil,
+    _ file: URL, startingIn known: String? = nil, lookingWith lookup: @escaping SourceStartLookup,
+    unchecked: @escaping @MainActor (URL, String) -> Void = { _, _ in },
     then add: @escaping @MainActor (URL, String) -> Void
   ) -> Task<Void, Never> {
-    let resolve: @Sendable (URL) async -> String =
-      if let known { { _ in known } } else { startDirectory }
+    let resolve: SourceStartLookup =
+      if let known { { _ in .directory(known) } } else { startDirectory ?? lookup }
     let previous = tail
     let current = generation
+    let id = UUID()
 
     waiting += 1
 
     let task = Task { @MainActor [weak self] in
-      let directory = await resolve(file)
+      let start = await resolve(file)
 
       await previous?.value
 
       guard let self else { return }
 
       waiting -= 1
+      adds[id] = nil
 
       guard current == generation else { return }
 
-      add(file, directory)
+      switch start {
+      case .directory(let directory): add(file, directory)
+      case .unchecked(let reason): unchecked(file, reason)
+      }
     }
 
     tail = task
+    adds[id] = task
 
     return task
   }
@@ -68,6 +73,10 @@ public final class SourceAdds {
   public func cancel() {
     generation += 1
     tail = nil
+
+    for add in adds.values { add.cancel() }
+
+    adds = [:]
   }
 }
 
@@ -88,6 +97,9 @@ public enum BatchOpen {
 public protocol TabAdding: TabAddressing {
   /// The ordered adds of the user's opens.
   var sourceAdds: SourceAdds { get }
+
+  /// How the applet learns where a picked or dropped file starts.
+  var sourceStartLookup: SourceStartLookup { get }
 
   /// Adds a tab for the file of `source`, selects it, and starts its load. The tab is in the list when this
   /// returns. `caller` owns it, or the user does when it is nil.
@@ -122,7 +134,8 @@ extension TabAdding {
   public func addTab(chosen source: SourceFile, startDirectory: String, behind: Bool = false)
     -> Task<Void, Never>
   {
-    sourceAdds.enqueue(source.url, startingIn: startDirectory) { [weak self] _, directory in
+    sourceAdds.enqueue(source.url, startingIn: startDirectory, lookingWith: sourceStartLookup) {
+      [weak self] _, directory in
       if behind {
         self?.addTab(behind: source, startDirectory: directory)
       } else {
@@ -133,6 +146,10 @@ extension TabAdding {
 }
 
 extension TabAdding where Self: SourceReplacing {
+  public var sourceStartLookup: SourceStartLookup {
+    SourceStartDirectory.lookup(in: directoryResolver)
+  }
+
   /// Asks for a file in the pane's open panel and adds a tab for it. This is the work of New Tab,
   /// of the bar's plus button, and of an empty pane's Open button.
   public func openPanelForNewTab() {
@@ -170,16 +187,27 @@ extension FirstFileAsking {
 
 extension TabAdding {
   /// Adds a tab for a file the user picked or dropped, once its start directory is known. Several
-  /// calls add several tabs, in the order of the calls. With `behind`, the tab is not selected.
+  /// calls add several tabs, in the order of the calls. With `behind`, the tab is not selected. A
+  /// file that could not be checked opens no tab, and the pane says why.
   @discardableResult
   public func addTab(chosen file: URL, behind: Bool = false) -> Task<Void, Never> {
-    sourceAdds.enqueue(file) { [weak self] file, directory in
-      if behind {
-        self?.addTab(behind: file, startDirectory: directory)
-      } else {
-        self?.addTab(opening: file, startDirectory: directory, for: nil)
-      }
-    }
+    sourceAdds.enqueue(
+      file, lookingWith: sourceStartLookup,
+      unchecked: { [weak self] file, reason in self?.reportUnchecked(file, reason) },
+      then: { [weak self] file, directory in
+        if behind {
+          self?.addTab(behind: file, startDirectory: directory)
+        } else {
+          self?.addTab(opening: file, startDirectory: directory, for: nil)
+        }
+      })
+  }
+
+  /// Says why a picked or dropped file got no tab.
+  private func reportUnchecked(_ file: URL, _ reason: String) {
+    host?.applet(
+      self, post: .warning,
+      text: "\(file.lastPathComponent) was not opened. It could not be checked. \(reason)")
   }
 
   /// Adds one tab for each file the user dropped or picked, in order. The last file's tab ends up

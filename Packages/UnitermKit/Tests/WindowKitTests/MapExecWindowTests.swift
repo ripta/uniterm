@@ -133,13 +133,13 @@ final class MapExecWindowTests: XCTestCase {
   private func run(
     _ fixture: ExecPaneFixture, _ controller: MainWindowController, _ pane: NodeID,
     mode: String = "script", schema: String = "0.0", _ messages: [String]
-  ) throws {
+  ) async throws {
     try controller.declareExecDriver(
       ExecDeclaration(
         arguments: ExecTestDriver.arguments(mode, type: "map-viewer", schema: schema, messages),
         directory: nil, environmentKeys: []),
       for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     fixture.windows.launchAuthority.decide(
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
   }
@@ -159,7 +159,7 @@ final class MapExecWindowTests: XCTestCase {
       #"{"name":"set-pins","arguments":{"prefix":"trucks","pins":[\#(pin("trucks/c", 5, 6))]}}"#
     let add = #"{"name":"add-pin","arguments":\#(pin("drones/d", 7, 8))}"#
 
-    try run(fixture, controller, pane, [layer, add, rerun])
+    try await run(fixture, controller, pane, [layer, add, rerun])
 
     await waitUntil("the driver finishes its commands") {
       map.storedPinIDs == ["drones/d", "trucks/c"]
@@ -250,7 +250,7 @@ final class MapExecWindowTests: XCTestCase {
     let region =
       #"{"name":"set-region","arguments":{"center":{"latitude":10,"longitude":10},"span":{"latitude-delta":1,"longitude-delta":1}}}"#
 
-    try run(
+    try await run(
       fixture, controller, pane,
       [#"{"name":"add-pin","arguments":\#(pin("trucks/x", 1, 2))}"#, region])
 
@@ -277,7 +277,7 @@ final class MapExecWindowTests: XCTestCase {
     for (mode, schema, needle) in cases {
       let (pane, map) = try mapPane(fixture, controller)
 
-      try run(fixture, controller, pane, mode: mode, schema: schema, [add])
+      try await run(fixture, controller, pane, mode: mode, schema: schema, [add])
 
       await waitUntil("\(mode) \(schema) ends") {
         if case .ended? = controller.execAttachments[pane]?.state { return true }
@@ -511,7 +511,7 @@ final class MapExecWindowTests: XCTestCase {
 
     addTeardownBlock { gate.open() }
 
-    try run(
+    try await run(
       fixture, controller, pane,
       [
         #"{"name":"pins","arguments":{}}"#,
@@ -574,7 +574,7 @@ final class MapExecWindowTests: XCTestCase {
     let controller = try fixture.openWindow()
     let (pane, map) = try mapPane(fixture, controller)
 
-    try run(fixture, controller, pane, [#"{"name":"pins","arguments":{}}"#])
+    try await run(fixture, controller, pane, [#"{"name":"pins","arguments":{}}"#])
 
     var read: Result<JSONValue, AppletCommandError>?
 

@@ -90,7 +90,7 @@ final class CanvasWindowTests: XCTestCase {
 
     try controller.declareExecDriver(
       script(fixture, [add([rect("a", x: 10), rect("b", x: 80)]), commit]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
 
     await waitUntil("the driver commits") { canvas.board.revision == 1 }
@@ -112,7 +112,7 @@ final class CanvasWindowTests: XCTestCase {
 
     try controller.declareExecDriver(
       script(fixture, [add([rect("a", x: 200)]), commit]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     await waitUntil("the restarted run commits") { canvas.board.revision == 2 }
 
@@ -133,7 +133,7 @@ final class CanvasWindowTests: XCTestCase {
     controller.openPane(.terminalShell, axis: .row)
 
     try controller.declareExecDriver(script(fixture, [add([rect("a", x: 10)]), commit]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
 
     await waitUntil("the driver commits") { canvas.board.revision == 1 }
@@ -158,8 +158,9 @@ final class CanvasWindowTests: XCTestCase {
 
     try controller.declareExecDriver(
       script(fixture, [add([rect("a", x: 10)]), commit, add([rect("b", x: 80)])]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
+    await controller.settleRun(pane)
 
     let grant = try XCTUnwrap(controller.execAttachments[pane]?.ownGrant)
 
@@ -193,7 +194,7 @@ final class CanvasWindowTests: XCTestCase {
 
     try controller.declareExecDriver(
       script(fixture, [add([clickable]), commit, marker, redraw]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
 
     await waitUntil("the driver commits") { canvas.board.revision == 1 }
@@ -250,7 +251,7 @@ final class CanvasWindowTests: XCTestCase {
         arguments: ExecTestDriver.arguments(
           "canvas-export", type: CanvasSchema.typeID, [messages.path, written.path]),
         directory: nil, environmentKeys: []), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
 
     // The driver logs after it writes the file, so its log line says the file is whole.
@@ -294,7 +295,7 @@ final class CanvasWindowTests: XCTestCase {
 
     try controller.declareExecDriver(
       script(fixture, [add(big), add([rect("after", x: 10)]), commit]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
 
     await waitUntil("the driver commits after the refusal") { canvas.board.revision == 1 }

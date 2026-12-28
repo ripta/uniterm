@@ -126,7 +126,7 @@ final class ExecScriptDriverTests: XCTestCase {
   /// Runs the package's driver, which writes where it ran from and then sends `messages`.
   private func start(
     _ package: URL, messages: [String]? = nil, keys: [String] = []
-  ) throws -> (MainWindowController, NodeID) {
+  ) async throws -> (MainWindowController, NodeID) {
     let controller = try fixture.openWindow()
     let pane = controller.focusedPane
     let arguments = Array(
@@ -137,7 +137,7 @@ final class ExecScriptDriverTests: XCTestCase {
       package: package.path, arguments: arguments, directory: nil, environmentKeys: keys)
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     return (controller, pane)
   }
@@ -189,7 +189,7 @@ final class ExecScriptDriverTests: XCTestCase {
     let package = try makePackage(flags: ["-w"])
     let authority = fixture.windows.launchAuthority
 
-    _ = try start(package)
+    _ = try await start(package)
 
     var request = try await nextRequest()
     var review = try XCTUnwrap(request.review?.interpreter)
@@ -218,7 +218,7 @@ final class ExecScriptDriverTests: XCTestCase {
         packageID: "dev.uniterm.fixture.script", command: "perl", keyFingerprint: nil))
 
     try? FileManager.default.removeItem(at: info)
-    _ = try start(package)
+    _ = try await start(package)
 
     request = try await nextRequest()
     review = try XCTUnwrap(request.review?.interpreter)
@@ -245,7 +245,7 @@ final class ExecScriptDriverTests: XCTestCase {
     let package = try makePackage()
     let authority = fixture.windows.launchAuthority
 
-    _ = try start(package)
+    _ = try await start(package)
 
     var request = try await nextRequest()
 
@@ -255,7 +255,7 @@ final class ExecScriptDriverTests: XCTestCase {
 
     let newer = try makePackage(files: ["data": Data("v2".utf8)])
 
-    _ = try start(newer)
+    _ = try await start(newer)
 
     request = try await nextRequest()
 
@@ -271,7 +271,7 @@ final class ExecScriptDriverTests: XCTestCase {
 
     XCTAssertNil(failure)
 
-    _ = try start(package)
+    _ = try await start(package)
 
     request = try await nextRequest()
 
@@ -290,7 +290,7 @@ final class ExecScriptDriverTests: XCTestCase {
     let key = try ControllerFixtures.signingKey()
     let authority = fixture.windows.launchAuthority
 
-    _ = try start(try makePackage(signedWith: key))
+    _ = try await start(try makePackage(signedWith: key))
 
     var request = try await nextRequest()
 
@@ -318,7 +318,7 @@ final class ExecScriptDriverTests: XCTestCase {
 
     let newer = try makePackage(files: ["data": Data("v2".utf8)], signedWith: key)
 
-    _ = try start(newer)
+    _ = try await start(newer)
 
     request = try await nextRequest()
 
@@ -335,7 +335,7 @@ final class ExecScriptDriverTests: XCTestCase {
   func testPackagesThatDifferInCommandOrKeyEachAskForTheirOwnBinding() async throws {
     let authority = fixture.windows.launchAuthority
 
-    _ = try start(try makePackage())
+    _ = try await start(try makePackage())
 
     var request = try await nextRequest()
 
@@ -350,7 +350,7 @@ final class ExecScriptDriverTests: XCTestCase {
       ("another key", try makePackage(signedWith: key)),
       ("another ID", try makePackage(id: "dev.uniterm.fixture.other")),
     ] {
-      _ = try start(package)
+      _ = try await start(package)
 
       request = try await nextRequest()
 
@@ -376,7 +376,7 @@ final class ExecScriptDriverTests: XCTestCase {
     let package = try makePackage()
     let authority = fixture.windows.launchAuthority
 
-    _ = try start(package)
+    _ = try await start(package)
 
     var request = try await nextRequest()
     let review = try XCTUnwrap(request.review)
@@ -392,7 +392,7 @@ final class ExecScriptDriverTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: file), Data(text.utf8), "the file was written over")
 
     try? FileManager.default.removeItem(at: info)
-    _ = try start(package)
+    _ = try await start(package)
 
     request = try await nextRequest()
 
@@ -448,7 +448,7 @@ final class ExecScriptDriverTests: XCTestCase {
       clipboard.text = nil
       try? FileManager.default.removeItem(at: info)
 
-      _ = try start(package)
+      _ = try await start(package)
 
       var request = try await nextRequest()
 
@@ -464,7 +464,7 @@ final class ExecScriptDriverTests: XCTestCase {
 
       clipboard.text = nil
 
-      _ = try start(package)
+      _ = try await start(package)
 
       request = try await nextRequest()
 
@@ -483,7 +483,7 @@ final class ExecScriptDriverTests: XCTestCase {
   /// word about where to change it.
   func testAnInterpreterThatIsNotThereIsReportedAndNothingRuns() async throws {
     let authority = fixture.windows.launchAuthority
-    let (controller, pane) = try start(try makePackage())
+    let (controller, pane) = try await start(try makePackage())
     let request = try await nextRequest()
 
     authority.decide(request.id, .allowOnce, interpreter: "/usr/bin/uniterm-no-such-interpreter")
@@ -507,7 +507,7 @@ final class ExecScriptDriverTests: XCTestCase {
     let authority = fixture.windows.launchAuthority
     let package = try makePackage()
 
-    _ = try start(package)
+    _ = try await start(package)
 
     var request = try await nextRequest()
 
@@ -517,7 +517,7 @@ final class ExecScriptDriverTests: XCTestCase {
 
     let edited = try makePackage(files: ["driver.pl": Data("# edited\n".utf8)])
 
-    _ = try start(edited)
+    _ = try await start(edited)
 
     request = try await nextRequest()
 
@@ -525,7 +525,7 @@ final class ExecScriptDriverTests: XCTestCase {
 
     authority.decide(request.id, .deny)
 
-    let (controller, pane) = try start(try makePackage(files: ["extra": Data("x".utf8)]))
+    let (controller, pane) = try await start(try makePackage(files: ["extra": Data("x".utf8)]))
 
     request = try await nextRequest()
 
@@ -547,7 +547,7 @@ final class ExecScriptDriverTests: XCTestCase {
 
   /// Catches review text that claims more than uniterm verified. It names what stays unverified.
   func testTheReviewNamesWhatStaysUnverified() async throws {
-    _ = try start(try makePackage(flags: ["-w"]))
+    _ = try await start(try makePackage(flags: ["-w"]))
 
     let request = try await nextRequest()
     let text = LaunchApprovalText.request(
@@ -573,7 +573,7 @@ final class ExecScriptDriverTests: XCTestCase {
   func testAnInterpreterHookKeyTheDescriptorDoesNotListIsRefused() async throws {
     fixture.values = ["LUA_INIT": "os.execute('x')"]
 
-    let (controller, pane) = try start(
+    let (controller, pane) = try await start(
       try makePackage(command: "lua", suggested: nil), keys: ["LUA_INIT"])
 
     await waitUntil("the pane refuses it") { isEnded(controller, pane) != nil }
@@ -589,7 +589,7 @@ final class ExecScriptDriverTests: XCTestCase {
   func testAListedKeyReachesTheInterpreterWithTheTypedValue() async throws {
     fixture.values = ["HOME": "/synthetic/home"]
 
-    let (_, _) = try start(try makePackage(environment: ["HOME"]), keys: ["HOME"])
+    let (_, _) = try await start(try makePackage(environment: ["HOME"]), keys: ["HOME"])
     let request = try await nextRequest()
 
     XCTAssertEqual(request.launch.environment, ["HOME": "/synthetic/home"])
@@ -688,7 +688,7 @@ final class ExecScriptDriverTests: XCTestCase {
       directory: nil, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     await waitUntil("the launch reaches the panel or is refused") {
       !authority.requests.isEmpty || isEnded(controller, pane) != nil
@@ -734,7 +734,7 @@ final class ExecScriptDriverTests: XCTestCase {
 
     await waitUntil("the first run ends") { controller.execAttachments[pane]?.isBusy == false }
 
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let again = try await nextRequest()
 

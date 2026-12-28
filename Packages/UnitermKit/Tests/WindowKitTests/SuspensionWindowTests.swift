@@ -25,7 +25,7 @@ private final class StoppedByShellAuthority: ControllerAuthority {
 
   func coversLaunch(
     connection: UInt64, executable: String, directory: String, environmentKeys: [String]
-  ) async -> Bool { false }
+  ) async -> LaunchCover? { nil }
 }
 
 /// An applet that stands in for a REPL pane's helper. It follows the same protocol the REPL
@@ -99,7 +99,7 @@ final class SuspensionWindowTests: XCTestCase {
     let pane = controller.focusedPane
 
     try controller.declareExecDriver(fixture.declaration("drain"), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     fixture.windows.launchAuthority.decide(
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
 

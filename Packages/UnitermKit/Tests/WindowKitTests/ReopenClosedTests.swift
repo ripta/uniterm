@@ -327,6 +327,50 @@ final class ReopenClosedTests: XCTestCase {
     XCTAssertFalse(gate.checkedOnMainThread)
   }
 
+  /// Catches a reopen of a folder that could not be checked that lands in home, or says nothing.
+  func testAReopenOverAFolderThatCouldNotBeCheckedHandsTheReasonToTheApplet() async throws {
+    let fixture = try makeFixture()
+    fixture.openPanes(2)
+
+    let looks = HeldLooks()
+    fixture.controller.directories = looks.resolver(home: "/synthetic/home")
+    let stamp = closeTabAwaiting(fixture)
+
+    let reopen = Task { await fixture.controller.reopenClosed() }
+
+    await looks.waitForAsked(1)
+    XCTAssertEqual(looks.asked.first?.asker, .terminal)
+    looks.answer("/synthetic/slow", .unchecked("Why."))
+    await reopen.value
+
+    let hint = try XCTUnwrap(fixture.made[0].closedTabHints[stamp])
+
+    XCTAssertEqual(
+      fixture.made[0].reopenedFolders[stamp],
+      .unchecked(hint, path: "/synthetic/slow", reason: "Why."))
+
+    let said = try XCTUnwrap(fixture.controller.statusCenter.history.last?.text)
+    XCTAssertTrue(said.contains("could not be checked. Why."), said)
+  }
+
+  /// Catches a pane that closes while a reopen waits on its folder, whose lookup goes on.
+  func testClosingThePaneWithdrawsAWaitingReopen() async throws {
+    let fixture = try makeFixture()
+    fixture.openPanes(2)
+
+    let looks = HeldLooks()
+    fixture.controller.directories = looks.resolver()
+    _ = closeTabAwaiting(fixture)
+
+    let reopen = Task { await fixture.controller.reopenClosed() }
+
+    await looks.waitForAsked(1)
+    fixture.controller.closePane(fixture.controller.focusedPane, appletEnded: false)
+
+    await looks.waitForWithdrawn(1)
+    await reopen.value
+  }
+
   /// Catches a reopen that waits on a dead mount with nothing on screen. After a moment the status
   /// bar says the reopen waits for its folder, and a reopen that answers at once says nothing.
   func testASlowFolderPostsAWaitingMessageAndAFastOneDoesNot() async throws {

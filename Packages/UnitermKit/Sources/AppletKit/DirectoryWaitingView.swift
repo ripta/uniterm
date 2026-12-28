@@ -3,7 +3,8 @@ import StatusKit
 import Theme
 
 /// What a pane shows while its directory is being checked. The check can wait on a network mount
-/// for as long as the mount takes, so the pane says what it waits for and offers a way out.
+/// for as long as the mount takes, so the pane says what it waits for and offers a way out. A check
+/// that could not be done shows here too, with its reason.
 ///
 /// The view takes the keyboard and drops every key. Keys typed for a share, such as `rm -r build`,
 /// must never run in the home folder. Only the button goes to home, and a key never presses it. The
@@ -35,8 +36,19 @@ public final class DirectoryWaitingView: NSView {
   /// can set.
   package static let maximumFolderBytes = 200
 
+  /// What the view's heading says of a folder that could not be checked.
+  public static let failedHeading = "This folder could not be checked"
+
+  /// What the heading says of a folder that was checked again and is not there.
+  public static let goneHeading = "This folder is gone"
+
+  /// What the heading says of a folder that failed a check and passed a later one.
+  public static let answeringHeading = "This folder answers again"
+
+  private let waitingHeading: String
   private let heading = NSTextField(labelWithString: "")
   private let folderLabel = NSTextField(labelWithString: "")
+  private let failureLabel = NSTextField(wrappingLabelWithString: "")
   private let button = NSButton()
   private let stack = NSStackView()
   private var palette: ThemePalette = .latte
@@ -62,12 +74,72 @@ public final class DirectoryWaitingView: NSView {
     }
   }
 
+  /// Why the folder could not be checked, or nil while the view waits for an answer.
+  public var failure: String? {
+    didSet {
+      showHeading()
+      failureLabel.stringValue = failure ?? ""
+      failureLabel.isHidden = failure == nil
+    }
+  }
+
+  /// True when the failure is that the folder is not there.
+  public var isFolderGone = false {
+    didSet { showHeading() }
+  }
+
+  /// Runs when the view takes the keyboard, by the applet's asking or by a click.
+  public var onTakeKeyboard: (() -> Void)?
+
+  /// Runs when the view gives the keyboard up.
+  public var onGiveUpKeyboard: (() -> Void)?
+
+  /// Runs when the user presses on a blank part of the view. Taking the keyboard does not tell a
+  /// press apart from AppKit's own choice of a first responder.
+  public var onPress: (() -> Void)?
+
+  public override func mouseDown(with event: NSEvent) {
+    onPress?()
+    super.mouseDown(with: event)
+  }
+
+  /// True when a later check found the folder and started nothing, so the failure says what the
+  /// user can do now.
+  public var isFolderAnswering = false {
+    didSet { showHeading() }
+  }
+
+  private func showHeading() {
+    let failed =
+      isFolderGone
+      ? Self.goneHeading : isFolderAnswering ? Self.answeringHeading : Self.failedHeading
+    heading.stringValue = failure == nil ? waitingHeading : failed
+  }
+
   /// The text the label shows, so a test can read what the user reads.
   package var shownFolder: String { folderLabel.stringValue }
+
+  package var shownHeading: String { heading.stringValue }
 
   public override var isFlipped: Bool { true }
 
   public override var acceptsFirstResponder: Bool { true }
+
+  public override func becomeFirstResponder() -> Bool {
+    guard super.becomeFirstResponder() else { return false }
+
+    onTakeKeyboard?()
+
+    return true
+  }
+
+  public override func resignFirstResponder() -> Bool {
+    guard super.resignFirstResponder() else { return false }
+
+    onGiveUpKeyboard?()
+
+    return true
+  }
 
   /// The view takes the keyboard only when the applet asks for it or the user clicks it. It stays out
   /// of the window's key loop, so AppKit never picks it as the first responder of a window that
@@ -75,6 +147,7 @@ public final class DirectoryWaitingView: NSView {
   public override var canBecomeKeyView: Bool { false }
 
   public init(labels: Labels) {
+    waitingHeading = labels.heading
     super.init(frame: .zero)
 
     wantsLayer = true
@@ -90,6 +163,13 @@ public final class DirectoryWaitingView: NSView {
     folderLabel.maximumNumberOfLines = 3
     folderLabel.setAccessibilityIdentifier(labels.folderIdentifier)
 
+    failureLabel.font = .systemFont(ofSize: 12)
+    failureLabel.alignment = .center
+    failureLabel.isSelectable = false
+    failureLabel.isHidden = true
+    failureLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    failureLabel.setAccessibilityIdentifier("\(labels.folderIdentifier)-reason")
+
     button.title = labels.buttonTitle
     button.bezelStyle = .rounded
     button.refusesFirstResponder = true
@@ -103,6 +183,7 @@ public final class DirectoryWaitingView: NSView {
     stack.translatesAutoresizingMaskIntoConstraints = false
     stack.addArrangedSubview(heading)
     stack.addArrangedSubview(folderLabel)
+    stack.addArrangedSubview(failureLabel)
     stack.addArrangedSubview(button)
     addSubview(stack)
 
@@ -128,6 +209,7 @@ public final class DirectoryWaitingView: NSView {
       trailing,
       top,
       bottom,
+      failureLabel.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
     ])
 
     setAccessibilityElement(true)
@@ -145,6 +227,7 @@ public final class DirectoryWaitingView: NSView {
     layer?.backgroundColor = palette[.base].cgColor
     heading.textColor = palette[.subtext1].nsColor
     folderLabel.textColor = palette[.text].nsColor
+    failureLabel.textColor = palette[.text].nsColor
   }
 
   /// Drops the key. It reaches no shell, and it does not press the button.

@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import AtomicFile
+import DirectoryTestSupport
 import PaneModel
 import XCTest
 
@@ -254,13 +255,77 @@ final class ScreenshotSaveTests: XCTestCase {
   func testCancellingThePanelWritesNothing() async throws {
     answer = { _ in nil }
 
-    let request = service.saveRequest(title: "Report", fallback: "Fake")
+    let planned = service.plannedSave(title: "Report", fallback: "Fake")
+    let (request, _) = await service.saveRequest(for: planned, in: .testing())
     let saved = await service.save(Data("png".utf8), request: request, over: nil)
 
     XCTAssertNil(saved)
     XCTAssertEqual(asked.count, 1)
     XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
     XCTAssertTrue(alerts.isEmpty)
+  }
+
+  // MARK: The screenshot folder
+
+  /// Catches a panel that starts in a folder nobody checked, and one that says nothing when the
+  /// folder could not be reached. A folder that is not there needs no message.
+  func testAFolderThatIsNotThereOrCouldNotBeCheckedStartsThePanelOnTheDesktop() async {
+    let planned = service.plannedSave(title: "Report", fallback: "Fake")
+    let desktop = service.desktop
+
+    let gone = DirectoryResolver(look: { _ in .notFolder })
+    let missing = await service.saveRequest(for: planned, in: gone)
+
+    XCTAssertEqual(missing.request.directory, desktop)
+    XCTAssertEqual(missing.request.name, planned.name)
+    XCTAssertNil(missing.notice)
+
+    let dead = DirectoryResolver(look: { _ in .unchecked("The drive is not answering.") })
+    let unchecked = await service.saveRequest(for: planned, in: dead)
+
+    XCTAssertEqual(unchecked.request.directory, desktop)
+    XCTAssertEqual(
+      unchecked.notice,
+      "The folder \u{201C}\(folder.path)\u{201D} could not be checked. The drive is not answering. "
+        + "The panel opened in the Desktop folder.")
+  }
+
+  /// Catches a save that waits on a dead drive with no bound, or leaves its lookup behind.
+  func testAFolderThatDoesNotAnswerStartsThePanelOnTheDesktop() async {
+    let looks = HeldLooks()
+    let planned = service.plannedSave(title: "Report", fallback: "Fake")
+    service.folderWait = { await looks.waitForAsked(1) }
+
+    let found = await service.saveRequest(for: planned, in: looks.resolver())
+
+    XCTAssertEqual(found.request.directory, service.desktop)
+    XCTAssertEqual(
+      found.notice,
+      "The folder \u{201C}\(folder.path)\u{201D} did not answer in 2 seconds. "
+        + "The panel opened in the Desktop folder.")
+
+    await looks.waitForWithdrawn(1)
+  }
+
+  /// Catches a window closed while its folder is looked up that still gets a panel, or whose
+  /// lookup goes on.
+  func testAWindowThatClosesDuringTheLookupWithdrawsItAndShowsNoPanel() async throws {
+    let looks = HeldLooks()
+    controller.directories = looks.resolver()
+    service.folderWait = { try? await Task.sleep(for: .seconds(3600)) }
+    _ = try addCapturing(.red)
+
+    controller.dispatch(.saveScreenshot)
+    await looks.waitForAsked(1)
+
+    let lookup = try XCTUnwrap(controller.screenshotLookups.values.first)
+
+    controller.window?.close()
+
+    await looks.waitForWithdrawn(1)
+    await lookup.value
+
+    XCTAssertTrue(asked.isEmpty, "a closed window got a save panel")
   }
 
   // MARK: Large PNG

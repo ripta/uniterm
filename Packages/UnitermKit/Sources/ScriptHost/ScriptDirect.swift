@@ -341,28 +341,59 @@ extension ScriptHost {
     let id = connection.id
 
     if let kept, let scopes {
-      let waiting = WaitingAdmission(
-        connection: connection, artifact: kept.artifact, entryHash: nil, entryPath: nil,
-        requested: scopes, claim: kept.claim, reasked: true)
+      @Sendable func waiting(_ requested: Set<ControllerPermission>) -> WaitingAdmission {
+        WaitingAdmission(
+          connection: connection, artifact: kept.artifact, entryHash: nil, entryPath: nil,
+          requested: requested, claim: kept.claim, reasked: true)
+      }
 
       if kept.artifact.isDirect {
-        return proceed(waiting, trust: .none, trustRevision: trustRemovals)
+        return proceed(waiting(scopes), trust: .none, trustRevision: trustRemovals)
       }
 
       let identity = kept.artifact.identity
       let versionOf = kept.artifact.versionOf
       let store = controllerSettings?.trust
       let revision = trustRemovals
+      let folder = Self.inputFolderScope(in: scopes)?.folder
+      let resolve = folderResolver
 
       controllerAdmissions.insert(id)
 
+      // The home folder and the input folder are looked up again, since the answers the run was
+      // admitted with may not hold now.
       Task { @MainActor [weak self] in
-        let trust = await Task.detached {
-          Self.lookUp(scopes, for: identity, versionOf: versionOf, external: true, in: store)
+        var look = InputFolderLook(home: nil)
+
+        if let self, admissionStillWanted(connection) {
+          look = await looked(for: .connection(id)) {
+            await InputFolderLook.of(folder, using: resolve)
+          }
+        }
+
+        let protected = look.protected
+        let comparison = look.comparison
+        let judged = look.judged
+        let requested = Set(
+          scopes.map { permission -> ControllerPermission in
+            guard case .inputFolder(let scope) = permission.kind else { return permission }
+
+            return ControllerPermission(
+              .inputFolder(
+                InputFolderScope(
+                  folder: scope.folder, protected: protected, comparison: comparison)),
+              edition: permission.edition)
+          })
+        var trust = await Task.detached {
+          Self.lookUp(
+            requested, for: identity, versionOf: versionOf, external: true, in: store,
+            protected: judged)
         }.value
 
+        trust.folderUnchecked = look.unchecked
+
         self?.controllerAdmissions.remove(id)
-        self?.proceed(waiting, trust: trust, trustRevision: revision)
+        self?.proceed(waiting(requested), trust: trust, trustRevision: revision)
       }
 
       return

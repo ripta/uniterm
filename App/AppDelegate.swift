@@ -95,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let defaults = Self.makeDefaults(debugEnvironment)
     self.defaults = defaults
     self.settings = SettingsStore(defaults: defaults)
-    self.directories = Self.makeDirectoryResolver(debugEnvironment)
+    self.directories = Self.makeDirectoryResolver(debugEnvironment, looking: lookupPool)
     super.init()
 
     #if DEBUG
@@ -165,16 +165,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   #endif
 
-  /// The app's resolver of directories. UI tests set `UNITERM_TEST_STALLED_DIRECTORY` to a folder whose checks
-  /// never answer, as a dead network mount's would. Only debug builds honor it.
-  private static func makeDirectoryResolver(_ environment: [String: String]) -> DirectoryResolver {
+  /// The app's resolver of directories, which looks folders up through the lookup helpers. Debug
+  /// builds let a UI test name a folder whose checks never answer, as a dead network mount's would,
+  /// and one that could not be checked. See `StalledDirectoryTestHook`.
+  private static func makeDirectoryResolver(
+    _ environment: [String: String], looking: LookupPool
+  ) -> DirectoryResolver {
+    let look = HelperFolderLooker.look(over: looking)
+
     #if DEBUG
-      if let exists = StalledDirectoryTestHook.exists(environment: environment) {
-        return DirectoryResolver(exists: exists)
+      if let hooked = StalledDirectoryTestHook.look(environment: environment, otherwise: look) {
+        return DirectoryResolver(look: hooked)
       }
     #endif
 
-    return DirectoryResolver()
+    return DirectoryResolver(look: look)
   }
 
   /// How a file is looked at before it is routed. UI tests set `UNITERM_TEST_STALLED_OPEN` to a
@@ -419,6 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
       })
 
+    host.folderResolver = LookupFolderResolver.resolving(over: lookupPool)
     host.installMenuBar(presenter: StatusItemMenuBar(route: menuBarTintRoute))
     host.onMenuBarIconHidden = { [weak windows] controller in
       windows?.post(
@@ -683,6 +689,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       browserServices.downloadsDirectory = { downloads }
     }
 
+    browserServices.directories = directories
+
     browserServicesForManager = browserServices
     pickerForManager = picker
 
@@ -835,6 +843,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     windowSet = windows
     windows.childRegistrar = childGuard
     windows.scopedOpener = WindowScripting.scopedOpener(over: lookupPool)
+    windows.folderResolver = LookupFolderResolver.resolving(over: lookupPool)
 
     // UI tests set `UNITERM_PRESENTER_DISPLAYS` to `one`. The presenter then sees one display, so a
     // test run never moves a window onto a second screen or into full screen on the host.

@@ -143,7 +143,7 @@ final class BrowserTabReportTests: XCTestCase {
 
     host.forgetReports()
 
-    _ = applet.reopenTab(stamp: stamp, startingIn: nil, select: false)
+    _ = applet.reopenTab(stamp: stamp, startingIn: .none, select: false)
 
     XCTAssertEqual(reports.count, 1)
     XCTAssertEqual(reports.first?.inserted, [40..<41])

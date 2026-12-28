@@ -682,6 +682,10 @@ Amended 2026-12-07; see Decision Log.
   File Explorer applet checks its folders through a second one, so folders parked on a dead mount there delay no other
   check. Every other caller still shares the first. Both are the same type, so a raw path still cannot reach a terminal
   start.
+- 2026-12-26: Superseded in part by UTERM-089. A folder check now has a third answer, could not be checked. The
+  reported, then starting, then home order stops at such a folder. A new terminal does not start there or in the home
+  folder by itself, and says why, with Try Again. A script gets `failed` for it. A reopened tab comes back waiting. The
+  checks run in a helper process, and one that nothing waits for is withdrawn.
 
 ## References
 

@@ -34,9 +34,9 @@ final class BrowserDriverTests: XCTestCase {
   private func startDriver(
     _ fixture: ExecPaneFixture, _ controller: MainWindowController, _ pane: NodeID,
     _ rest: [String]
-  ) throws {
+  ) async throws {
     try controller.declareExecDriver(fixture.declaration("layout", rest), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -63,7 +63,7 @@ final class BrowserDriverTests: XCTestCase {
     let pane = controller.focusedPane
 
     controller.enableRemoteControl(pane)
-    try startDriver(fixture, controller, pane, powered(pane, commands: 2))
+    try await startDriver(fixture, controller, pane, powered(pane, commands: 2))
 
     try await waitOrFail("the question waits") { self.row(fixture, self.navigation) != nil }
 
@@ -116,7 +116,8 @@ final class BrowserDriverTests: XCTestCase {
     let pane = controller.focusedPane
 
     controller.enableRemoteControl(pane)
-    try startDriver(fixture, controller, pane, [layoutWithPowered] + grabs(pane, leaf: 1, count: 7))
+    try await startDriver(
+      fixture, controller, pane, [layoutWithPowered] + grabs(pane, leaf: 1, count: 7))
 
     try await waitOrFail("the line names the driver") {
       controller.statusCenter.history.contains {
@@ -167,7 +168,7 @@ final class BrowserDriverTests: XCTestCase {
       directory: nil, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -210,7 +211,7 @@ final class BrowserDriverTests: XCTestCase {
     let pane = controller.focusedPane
 
     controller.enableRemoteControl(pane)
-    try startDriver(fixture, controller, pane, [layoutWithPowered])
+    try await startDriver(fixture, controller, pane, [layoutWithPowered])
 
     try await waitOrFail("the layout publishes") { controller.paneIDs.count == 2 }
 
@@ -248,7 +249,7 @@ final class BrowserDriverTests: XCTestCase {
     let pane = controller.focusedPane
 
     controller.enableRemoteControl(pane)
-    try startDriver(fixture, controller, pane, powered(pane, commands: 1))
+    try await startDriver(fixture, controller, pane, powered(pane, commands: 1))
 
     try await waitOrFail("the question waits") { self.row(fixture, self.navigation) != nil }
 
@@ -277,7 +278,7 @@ final class BrowserDriverTests: XCTestCase {
       #"{"split":"row","children":[{"pane-id":"@own"},"#
       + #"{"open":"browser","control":"remote-controlled","url":"https://example.com/"}]}"#
 
-    try startDriver(fixture, controller, pane, [layout])
+    try await startDriver(fixture, controller, pane, [layout])
 
     try await waitOrFail("the question waits") { self.row(fixture, self.navigation) != nil }
 
@@ -304,7 +305,7 @@ final class BrowserDriverTests: XCTestCase {
       #"{"split":"row","children":[{"pane-id":"@own"},"#
       + #"{"open":"browser","control":"remote-controlled","url":"https://example.com/"}]}"#
 
-    try startDriver(fixture, controller, pane, [layout])
+    try await startDriver(fixture, controller, pane, [layout])
 
     try await waitOrFail("the question waits") { self.row(fixture, self.navigation) != nil }
 

@@ -235,6 +235,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
     powers: @escaping @MainActor () -> Set<ControllerPermission>, budget: ProgramBudgetSource,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
+    try await holdIfAsked()
+
     try requireWindow(caller)
     budgets.append(budget)
     calls.append(.openWindow(layout: layout))
@@ -378,6 +380,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
     access: ScriptPaneAccess, caller: ScriptCaller, budget: ProgramBudgetSource,
     stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void
   ) async throws -> ScriptValue {
+    try await holdIfAsked()
+
     budgets.append(budget)
     calls.append(
       .openPane(kind: kind, beside: target, axis: axis, directory: directory, access: access))
@@ -401,6 +405,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
     pane target: ScriptTarget, directory: String?, caller: ScriptCaller,
     budget: ProgramBudgetSource, stillAllowed: @MainActor () throws -> Void
   ) async throws -> ScriptValue {
+    try await holdIfAsked()
+
     try requireWindow(caller)
     budgets.append(budget)
     calls.append(.openTab(pane: target, directory: directory))
@@ -426,20 +432,26 @@ final class FakeWindowAPI: ScriptWindowAPI {
   /// The powers the host said the run declared, with each file open, oldest first.
   private(set) var fileOpenDeclared: [Set<ControllerPermission>] = []
 
-  /// Set to make open-file and a command wait until their caller withdraws them.
+  /// Set to make a call that waits on a lookup wait until its caller withdraws it.
   var holdsCalls = false
   private(set) var held = 0
   private(set) var withdrawn = 0
+
+  /// Told when a held call starts to wait, and when it is withdrawn.
+  var onHeld: (() -> Void)?
+  var onWithdrawn: (() -> Void)?
 
   private func holdIfAsked() async throws {
     guard holdsCalls else { return }
 
     held += 1
+    onHeld?()
 
     do {
       try await Task.sleep(for: .seconds(60))
     } catch {
       withdrawn += 1
+      onWithdrawn?()
       throw error
     }
   }
@@ -678,6 +690,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
     powers: @escaping @MainActor () -> Set<ControllerPermission>, budget: ProgramBudgetSource,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
+    try await holdIfAsked()
+
     try requireWindow(caller)
     budgets.append(budget)
     heldPowers.append(powers())

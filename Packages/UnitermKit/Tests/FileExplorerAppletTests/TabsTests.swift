@@ -230,7 +230,7 @@ final class TabsTests: XCTestCase {
       return XCTFail("a reopen asked the window for a directory")
     }
 
-    _ = pane.applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    _ = pane.applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
     await pane.applet.settle()
 
     let reopened = pane.applet.publishedTabs.all.map(\.id)
@@ -254,7 +254,7 @@ final class TabsTests: XCTestCase {
     _ = await pane.applet.closeTabs(ids: [second])
 
     _ = pane.applet.reopenTab(
-      stamp: try XCTUnwrap(pane.applet.closedTabStamps.first), startingIn: nil, select: false)
+      stamp: try XCTUnwrap(pane.applet.closedTabStamps.first), startingIn: .none, select: false)
     await pane.applet.settle()
 
     XCTAssertEqual(pane.applet.publishedTabs.selected, first)
