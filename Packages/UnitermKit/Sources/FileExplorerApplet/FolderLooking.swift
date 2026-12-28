@@ -69,4 +69,10 @@ extension LookupPool: FolderLooking {
   ) -> any FolderTicket {
     start(lookup, for: asker, priority: priority, deliver: deliver)
   }
+
+  func makeFolderWatch(
+    deliver: @escaping @Sendable (LookupWatchEvent) -> Void
+  ) -> LookupWatchHandle {
+    makeWatch(deliver: deliver)
+  }
 }

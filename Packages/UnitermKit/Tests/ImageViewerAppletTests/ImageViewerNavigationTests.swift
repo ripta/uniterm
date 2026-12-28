@@ -513,8 +513,8 @@ final class ImageViewerNavigationTests: XCTestCase {
   /// A prefetch opener that always fails, so a step has no held decode to show and meets the file
   /// itself.
   static let failingOpener:
-    @Sendable (OpenedFolder, String) async -> Result<OpenedImageFile, SourceAccessError> = {
-      _, name in .failure(.missing(path: name))
+    @Sendable (OpenedFolder, String) async -> Result<OpenedImageFile, FolderFailure> = {
+      _, name in .failure(.access(.missing(path: name)))
     }
 
   // MARK: Deleted files

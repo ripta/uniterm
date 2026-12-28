@@ -13,19 +13,25 @@
 # The third downloads tens of gigabytes, so it asks first. Without a terminal it stops, unless
 # UI_TEST_VM_DOWNLOAD=1 says the user agreed. UI_TEST_XIP names the Xcode archive when it is not in
 # ~/Downloads or /Users/Shared.
+#
+# UI_TEST_VMS says how many VMs UI tests may use at once, 1 or 2. Without it, the saved list stays as
+# it is. The second VM is a clone of the first. macOS runs two macOS VMs at most, so there is no third.
 
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 choice_file="${UNITERM_UI_RUNNER_FILE:-$HOME/.local/state/uniterm/ui-test-runner}"
-vm="${UNITERM_UI_VM:-uniterm-ui}"
-building="$vm-setup"
 tart_home="${TART_HOME:-$HOME/.tart}"
 base_image="ghcr.io/cirruslabs/macos-tahoe-base:latest"
 needed_gb=80
 xcode_version="$(sed -n 's/^XCODE_VERSION=//p' "$root/ghostty.pin")"
 xcode_build="$(sed -n 's/^XCODE_BUILD=//p' "$root/ghostty.pin")"
 export PATH="$PATH:/opt/homebrew/bin"
+
+# shellcheck source=scripts/ui-test-vm-pool.sh
+source "$root/scripts/ui-test-vm-pool.sh"
+vm="${UNITERM_UI_VM:-$ui_test_first_vm}"
+building="$vm-setup"
 
 die() {
   echo "error: $*" >&2
@@ -112,16 +118,16 @@ find_image() {
 
 # The copy is finished aside and then renamed, so a half-made VM never has the real name.
 clone_image() {
-  local folder="$1" file partial
+  local folder="$1" name="$2" file partial
   echo "Cloning $folder. The clone shares its disk blocks, so it takes almost no space."
   mkdir -p "$tart_home/vms" "$tart_home/tmp"
-  partial="$(mktemp -d "$tart_home/tmp/$vm.XXXXXX")"
+  partial="$(mktemp -d "$tart_home/tmp/$name.XXXXXX")"
   for file in config.json disk.img nvram.bin; do
     cp -c "$folder/$file" "$partial/$file"
   done
   chmod 755 "$partial"
-  mv "$partial" "$tart_home/vms/$vm"
-  tart set "$vm" --random-mac
+  mv "$partial" "$tart_home/vms/$name"
+  tart set "$name" --random-mac
 }
 
 find_xip() {
@@ -217,11 +223,57 @@ set_up_vm() {
   local image
   image="$(find_image)"
   if [[ -n "$image" ]]; then
-    clone_image "$image"
+    clone_image "$image" "$vm"
   else
     build_image
   fi
 }
+
+# A clone of a VM that is running could be corrupt, so this holds the first VM's lock while it copies.
+add_second_vm() {
+  local second="$1"
+  if ui_test_vm_exists "$second"; then
+    echo "The VM $second is already here."
+    return
+  fi
+
+  exec 9>>"$(ui_test_vm_lock "$vm")"
+  lockf -s -t 0 9 || die "a UI test run is using $vm, so it cannot be cloned now. Run this again once it finishes."
+  if ui_test_vm_running "$vm"; then
+    die "$vm is running, so it cannot be cloned. Shut it down, then run this again."
+  fi
+  clone_image "$tart_home/vms/$vm" "$second"
+  exec 9>&-
+}
+
+save_vm_list() {
+  mkdir -p "$(dirname "$ui_test_vm_list")"
+  printf '%s\n' "$@" >"$ui_test_vm_list.new"
+  mv "$ui_test_vm_list.new" "$ui_test_vm_list"
+  echo "Saved: UI tests may use these VMs: $*."
+}
+
+set_vm_count() {
+  local second="${vm}2"
+  case "${UI_TEST_VMS:-}" in
+    "") ;;
+    1)
+      save_vm_list "$vm"
+      if ui_test_vm_exists "$second"; then
+        echo "The VM $second is still on disk. To remove it, run tart delete $second."
+      fi
+      ;;
+    2)
+      add_second_vm "$second"
+      save_vm_list "$vm" "$second"
+      ;;
+  esac
+}
+
+case "${UI_TEST_VMS:-}" in
+  "" | 1 | 2) ;;
+  *) die "UI_TEST_VMS is '$UI_TEST_VMS', but it must be 1 or 2. macOS runs two macOS VMs at most." ;;
+esac
 
 choice="${1:-}"
 if [[ -z "$choice" ]]; then
@@ -229,7 +281,10 @@ if [[ -z "$choice" ]]; then
 fi
 
 case "$choice" in
-  vm) set_up_vm ;;
+  vm)
+    set_up_vm
+    set_vm_count
+    ;;
   host) set_up_host ;;
   *) die "'$choice' is not a choice. Use vm or host." ;;
 esac

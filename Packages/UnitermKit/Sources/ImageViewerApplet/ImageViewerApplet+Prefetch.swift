@@ -31,7 +31,8 @@ struct PrefetchJob {
 /// a larger decode.
 extension ImageTab {
   func maybePrefetch() {
-    guard !closed, !isOffScreen, phase == .showing, loadingName == nil, prefetch == nil,
+    guard !closed, !isOffScreen, !relistPending, phase == .showing, loadingName == nil,
+      prefetch == nil,
       prefetchTask == nil, !isZoomedPastFit, client.isRunning, let folder, let held = shot,
       let at = listing.position(ofName: held.name)
     else { return }
@@ -59,7 +60,7 @@ extension ImageTab {
 
       self.prefetchTask = nil
 
-      guard let job = self.prefetch, job.name == name, job.source == nil else { return }
+      guard self.prefetch?.name == name, self.prefetch?.source == nil else { return }
 
       switch result {
       case .success(let file):
@@ -73,13 +74,11 @@ extension ImageTab {
           self.prefetch?.source = source
         }
 
-      case .failure:
-        self.prefetchFailed.insert(name)
+      // A step there asks for itself, so nothing is said.
+      case .failure(let failure):
         self.prefetch = nil
 
-        if job.promoted, let image = self.listing.images.first(where: { $0.name == name }) {
-          self.beginLoad(of: image, bypassCache: true)
-        }
+        if case .access = failure { self.prefetchFailed.insert(name) }
       }
     }
   }

@@ -23,11 +23,13 @@ final class LookupProtocolTests: XCTestCase {
 
   private let info = LookupInfo(
     kind: .link, linkTarget: Data([0x2F, 0xFF, 0x41]), size: 1 << 40, device: 7, inode: 1 << 50,
-    modifiedSeconds: -5, modifiedNanoseconds: 999, contentType: "public.plain-text")
+    modifiedSeconds: -5, modifiedNanoseconds: 999, contentType: "public.plain-text",
+    mode: 0o120755, ownerID: 501, groupID: UInt32.max)
 
   private let file = LookupInfo(
     kind: .regularFile, linkTarget: nil, size: 1 << 40, device: 7, inode: 1 << 50,
-    modifiedSeconds: -5, modifiedNanoseconds: 999, contentType: "public.plain-text")
+    modifiedSeconds: -5, modifiedNanoseconds: 999, contentType: "public.plain-text",
+    mode: 0o100400, ownerID: UInt32.max - 1, groupID: 20)
 
   /// Catches a message whose encoding and decoding drift apart, and a 64-bit field cut to 32.
   func testEveryMessageDecodesToItself() throws {
@@ -36,10 +38,12 @@ final class LookupProtocolTests: XCTestCase {
       .hello(version: LookupProtocol.version), .info(request: 1 << 40, path: path),
       .list(request: 2, watch: 0, path: path),
       .list(request: 2, watch: 1 << 40, path: path),
-      .watch(request: 3, target: .file, path: path), .stop(request: 3),
+      .watch(request: 3, watch: 1 << 40, path: path), .stop(watch: 1 << 40),
       .makeBookmark(request: 4, path: path),
       .resolveBookmark(request: 5, bookmark: Data([1, 0, 2])), .open(request: 6, path: path),
       .openHeld(request: 6, path: path),
+      .openMember(request: 6, path: path, of: LookupFolderID(device: 1, inode: 1 << 50)),
+      .list(request: 2, watch: 0, path: path, of: LookupFolderID(device: 1 << 31, inode: 2)),
       .withdraw(request: 9),
       .reach(request: 10, folder: path, names: [Data("a".utf8), Data([0xFF, 0xC0, 0x80])]),
       .reach(request: 1 << 40, folder: path, names: []),
@@ -65,14 +69,17 @@ final class LookupProtocolTests: XCTestCase {
       .info(request: 1, info: info), .folder(request: 2, realPath: path, isWatched: true),
       .folder(request: 2, realPath: nil, isWatched: false),
       .entries(request: 2, entries: entries),
-      .listed(request: 2), .watching(request: 3), .changed(request: 3),
+      .listed(request: 2), .watching(request: 3), .changed(watch: 1 << 40),
+      .unwatched(watch: 1 << 40),
       .bookmark(request: 4, bookmark: Data([9])),
-      .resolved(request: 5, path: path, isStale: true),
+      .resolved(request: 5, path: path, isStale: true, isInTrash: false),
+      .resolved(request: 5, path: path, isStale: false, isInTrash: true),
       .opened(request: 6, facts: LookupOpenedFacts(info: file, realPath: path)),
       .opened(request: 6, facts: LookupOpenedFacts(info: file, realPath: nil)),
       .linked(request: 6, link: LookupLink(name: 40_000, target: Data([0x2F, 0xFF]))),
       .failed(request: 7, failure: .posix(EACCES)),
       .failed(request: 8, failure: .notRegularFile(.fifo)), .withdrawn(request: 9),
+      .failed(request: 9, failure: .otherFolder),
       .reached(request: 10, elsewhere: [0, 511]), .reached(request: 11, elsewhere: []),
       .unreached(request: 10, row: 511, failure: .posix(EIO)),
       .unreached(request: 11, row: 0, failure: .notRegularFile(.folder)),
@@ -181,8 +188,16 @@ final class LookupProtocolTests: XCTestCase {
         4,
         body {
           $0.put(UInt64(1))
-          $0.put(UInt8(9))
+          $0.put(UInt64(0))
           $0.put(bytes: Data("/a".utf8))
+        }
+      ),
+      (
+        4,
+        body {
+          $0.put(UInt64(1))
+          $0.put(UInt64(2))
+          $0.put(bytes: Data("a".utf8))
         }
       ),
       (
@@ -270,6 +285,8 @@ final class LookupProtocolTests: XCTestCase {
 
         $0.put(UInt32(0))
         $0.put(bytes: Data())
+
+        for _ in 0..<3 { $0.put(UInt32(0)) }
       }
     }
 
@@ -323,6 +340,8 @@ final class LookupProtocolTests: XCTestCase {
 
         $0.put(UInt32(0))
         $0.put(bytes: Data())
+
+        for _ in 0..<3 { $0.put(UInt32(0)) }
         $0.put(UInt8(0))
         $0.put(UInt8(1))
         $0.put(UInt8(passes ? 1 : 0))

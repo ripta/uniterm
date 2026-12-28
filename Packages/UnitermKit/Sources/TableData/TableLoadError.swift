@@ -44,6 +44,9 @@ public enum UnsupportedSpreadsheet: Sendable, Equatable {
 /// happened, and none of them says "corrupt".
 public enum TableLoadError: Error, Equatable, Sendable, LocalizedError {
   case missing(path: String)
+
+  /// Whether the file is there could not be found out, for the reason given.
+  case unchecked(path: String, reason: String)
   case permissionDenied(path: String)
   case notARegularFile(path: String, kind: String)
   case unsupportedFormat(path: String, description: String)
@@ -95,7 +98,7 @@ public enum TableLoadError: Error, Equatable, Sendable, LocalizedError {
       return
         "\u{201C}\(Self.name(of: path))\u{201D} holds only \(what), so there are no rows to show."
 
-    case .missing, .permissionDenied, .notARegularFile, .unreadable:
+    case .missing, .unchecked, .permissionDenied, .notARegularFile, .unreadable:
       return nil
     }
   }
@@ -105,6 +108,7 @@ public enum TableLoadError: Error, Equatable, Sendable, LocalizedError {
   private var accessError: SourceAccessError? {
     switch self {
     case .missing(let path): return .missing(path: path)
+    case .unchecked(let path, let reason): return .unchecked(path: path, reason: reason)
     case .permissionDenied(let path): return .permissionDenied(path: path)
     case .notARegularFile(let path, let kind): return .notARegularFile(path: path, kind: kind)
     case .unreadable(let path, let reason): return .unreadable(path: path, reason: reason)
@@ -118,6 +122,7 @@ public enum TableLoadError: Error, Equatable, Sendable, LocalizedError {
     // A viewer of tables follows a file into the Trash, so it never meets one as trashed. A file in
     // the Trash counts as removed where one does.
     case .missing(let path), .trashed(let path): self = .missing(path: path)
+    case .unchecked(let path, let reason): self = .unchecked(path: path, reason: reason)
     case .permissionDenied(let path): self = .permissionDenied(path: path)
     case .notARegularFile(let path, let kind): self = .notARegularFile(path: path, kind: kind)
     case .unreadable(let path, let reason): self = .unreadable(path: path, reason: reason)

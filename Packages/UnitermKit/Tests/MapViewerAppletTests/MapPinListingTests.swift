@@ -6,6 +6,7 @@ import Foundation
 import GeoData
 import MapKit
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -183,7 +184,8 @@ final class MapPinListingTests: XCTestCase {
   }
 
   private func emptyPane() -> MapViewerApplet {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
 
     hosts.append(host)

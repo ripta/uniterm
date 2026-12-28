@@ -4,6 +4,7 @@ import DirectoryTestSupport
 import PaneModel
 import ScriptHost
 import ScriptWire
+import SourceTestSupport
 import XCTest
 
 @testable import TextViewerApplet
@@ -307,7 +308,7 @@ final class TextViewerBadgeClearanceTests: XCTestCase {
   }
 
   private func pane(controlled: Bool) throws -> (PaneFrameView, TextViewerApplet, NSWindow) {
-    let applet = TextViewerApplet(startDirectory: nil, directories: .testing())
+    let applet = TextViewerApplet(startDirectory: nil, directories: .testing(), sources: .testing())
     let frame = PaneFrameView(
       paneID: NodeID(rawValue: 1), applet: applet,
       frame: NSRect(x: 0, y: 0, width: 700, height: 400))

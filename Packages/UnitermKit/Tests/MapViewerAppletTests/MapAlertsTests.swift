@@ -5,6 +5,7 @@ import DirectoryTestSupport
 import Foundation
 import GeoData
 import MapKit
+import SourceTestSupport
 import StatusKit
 import XCTest
 
@@ -24,7 +25,7 @@ final class MapAlertsTests: XCTestCase {
   ) throws -> MapViewerApplet {
     let applet = try MapViewerApplet(
       restoring: MapViewerDescription(path: path.path).appletDescription(),
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
 
     applet.host = host
 
@@ -62,7 +63,8 @@ final class MapAlertsTests: XCTestCase {
     let old = try scratch.write(
       "old.geojson", GeoFixtures.collection([GeoFixtures.point("Old", 1, 1)]))
 
-    let original = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let original = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     original.replaceSource(with: old, startDirectory: scratch.url.path)
     await original.opening?.value
 
@@ -72,7 +74,7 @@ final class MapAlertsTests: XCTestCase {
 
     let host = RecordingHost()
     let applet = try MapViewerApplet(
-      restoring: description, directories: DirectoryResolver.testing())
+      restoring: description, directories: DirectoryResolver.testing(), sources: .testing())
     applet.host = host
     applet.start(origin: .restore)
     await applet.opening?.value
@@ -97,7 +99,7 @@ final class MapAlertsTests: XCTestCase {
 
     let host = RecordingHost()
     let applet = try MapViewerApplet(
-      restoring: description, directories: DirectoryResolver.testing())
+      restoring: description, directories: DirectoryResolver.testing(), sources: .testing())
     applet.host = host
     applet.start(origin: .restore)
     await applet.opening?.value
@@ -267,7 +269,7 @@ final class MapAlertsTests: XCTestCase {
           closed: [], unsaved: [0: UnsavedPins(document: edited, base: base, path: file.path)])))
 
     let applet = try MapViewerApplet(
-      restoring: description, directories: DirectoryResolver.testing())
+      restoring: description, directories: DirectoryResolver.testing(), sources: .testing())
     applet.host = host
     return applet
   }

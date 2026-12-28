@@ -19,6 +19,15 @@ extension ByteWriter {
     put(bytes: Data((entry.contentType ?? "").utf8))
   }
 
+  mutating func put(folder: LookupFolderID?) {
+    put(UInt8(folder == nil ? 0 : 1))
+
+    if let folder {
+      put(folder.device)
+      put(folder.inode)
+    }
+  }
+
   mutating func put(failure: LookupFailure) {
     switch failure {
     case .posix(let code):
@@ -28,6 +37,9 @@ extension ByteWriter {
     case .notRegularFile(let kind):
       put(UInt8(2))
       put(UInt32(kind.rawValue))
+
+    case .otherFolder:
+      put(UInt8(3))
     }
   }
 
@@ -40,6 +52,9 @@ extension ByteWriter {
     put(UInt64(bitPattern: info.modifiedSeconds))
     put(info.modifiedNanoseconds)
     put(bytes: Data((info.contentType ?? "").utf8))
+    put(info.mode)
+    put(info.ownerID)
+    put(info.groupID)
   }
 }
 
@@ -87,9 +102,16 @@ extension ByteReader {
 
       return .notRegularFile(kind)
 
+    case 3:
+      return .otherFolder
+
     default:
       throw WireError.badValue("an unknown failure")
     }
+  }
+
+  mutating func folder() throws -> LookupFolderID? {
+    try flag() ? LookupFolderID(device: try u64(), inode: try u64()) : nil
   }
 
   mutating func info() throws -> LookupInfo {
@@ -106,11 +128,15 @@ extension ByteReader {
     let nanoseconds = try u32()
     let type = try text(limit: LookupProtocol.maxTypeBytes)
 
+    let mode = try u32()
+    let owner = try u32()
+    let group = try u32()
+
     return LookupInfo(
       kind: kind, linkTarget: target.isEmpty ? nil : target, size: size, device: device,
       inode: inode,
       modifiedSeconds: seconds, modifiedNanoseconds: nanoseconds,
-      contentType: type.isEmpty ? nil : type)
+      contentType: type.isEmpty ? nil : type, mode: mode, ownerID: owner, groupID: group)
   }
 
   /// The bytes of one name in a folder, which can name nothing outside it.

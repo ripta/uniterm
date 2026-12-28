@@ -1,5 +1,6 @@
 import AppKit
 import AppletFixtures
+import AppletTestSupport
 import XCTest
 
 @testable import AppletKit
@@ -66,7 +67,7 @@ final class ControlDispatcherImageFolderTests: XCTestCase {
   ) -> AppletInputFolder {
     AppletInputFolder(
       folder: folder, comparison: comparison, protected: protected,
-      reader: { await spy.read($0) })
+      lookup: diskImageFolderLookup, reader: { await spy.read($0) })
   }
 
   private func submit(
@@ -268,6 +269,7 @@ final class ControlDispatcherImageFolderTests: XCTestCase {
 
     held.value = AppletInputFolder(
       folder: "/g", comparison: .exact, protected: ProtectedLocations(home: "/g/home"),
+      lookup: diskImageFolderLookup,
       reader: { await spy.read($0) }, opener: opener)
 
     _ = submit(base("/g/talk/deck"), to: applet) {
@@ -352,7 +354,7 @@ final class ControlDispatcherImageFolderTests: XCTestCase {
 
     held.value = AppletInputFolder(
       folder: "/g", comparison: .exact, protected: ProtectedLocations(home: "/g/home"),
-      opener: heldFile(hold))
+      lookup: diskImageFolderLookup, opener: heldFile(hold))
 
     _ = submit(base("/g/deck"), to: applet) {
       CommandCaller(identity: nil, inputFolder: held.value)
@@ -391,7 +393,7 @@ final class ControlDispatcherImageFolderTests: XCTestCase {
 
     held.value = AppletInputFolder(
       folder: "/g", comparison: .exact, protected: ProtectedLocations(home: "/g/home"),
-      opener: heldFile(opened))
+      lookup: diskImageFolderLookup, opener: heldFile(opened))
 
     _ = submit(base("/g/deck"), to: applet) {
       CommandCaller(identity: nil, inputFolder: held.value)

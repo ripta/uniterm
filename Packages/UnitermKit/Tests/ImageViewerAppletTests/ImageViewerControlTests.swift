@@ -390,28 +390,19 @@ final class ImageViewerControlTests: XCTestCase {
   /// Catches a count that claims to be final while the folder still lists. The scan is held after
   /// its first batch, the reply says partial, and the flag clears once the scan ends.
   func testTheCountIsPartialWhileTheFolderIsStillListing() async throws {
-    let gate = OpenGate()
+    let gate = ScanHold()
     let (applet, _) = pane(
       scanPace: ScanPace(
         batchSize: 1,
         beforeBatch: { batch in
-          if batch == 1 {
-            let done = DispatchSemaphore(value: 0)
-
-            Task {
-              await gate.wait()
-              done.signal()
-            }
-
-            done.wait()
-          }
+          if batch == 1 { gate.hold() }
         }))
 
     let held = try await run("show", ["path": .string(plain.path)], to: applet, scope: wide)
 
     XCTAssertEqual(held["partial"], .bool(true), "\(held)")
 
-    await gate.release()
+    gate.release()
     await listed(applet)
 
     let later = try await run("first", to: applet, scope: wide)
@@ -811,22 +802,13 @@ final class ImageViewerControlTests: XCTestCase {
   /// open waits on `opens`, so a step to the second image is still loading when the test ends the
   /// grant, whether it rides the prefetch or opens the file itself.
   private func driverShowedPartlyListedFolder(
-    token: GrantToken, gate: OpenGate, opens: OpenGate
+    token: GrantToken, gate: ScanHold, opens: OpenGate
   ) async throws -> (ImageTab, RecordingHost) {
     let (applet, host) = pane(
       scanPace: ScanPace(
         batchSize: 1,
         beforeBatch: { batch in
-          guard batch == 2 else { return }
-
-          let done = DispatchSemaphore(value: 0)
-
-          Task {
-            await gate.wait()
-            done.signal()
-          }
-
-          done.wait()
+          if batch == 2 { gate.hold() }
         }))
 
     applet.prefetchOpener = { folder, name in
@@ -873,14 +855,13 @@ final class ImageViewerControlTests: XCTestCase {
         ofItemAtPath: plain.appendingPathComponent(name).path)
     }
 
-    let gate = OpenGate()
+    let gate = ScanHold()
     let opens = OpenGate()
 
     defer {
-      Task {
-        await gate.release()
-        await opens.release()
-      }
+      gate.release()
+
+      Task { await opens.release() }
     }
 
     let token = GrantToken(4)
@@ -912,7 +893,7 @@ final class ImageViewerControlTests: XCTestCase {
       applet.listing.images.map(\.name) == names.reversed()
     }
 
-    await gate.release()
+    gate.release()
     applet.reloadFolder()
 
     await expectEventually("a Reload never listed the folder") { applet.listing.count == 3 }
@@ -925,14 +906,13 @@ final class ImageViewerControlTests: XCTestCase {
   /// message, and failed the step. Now only the driver's listing stops: the image stays, and the
   /// user's step shows its image.
   func testEndingTheGrantLeavesAUsersStepInAFolderADriverShowed() async throws {
-    let gate = OpenGate()
+    let gate = ScanHold()
     let opens = OpenGate()
 
     defer {
-      Task {
-        await gate.release()
-        await opens.release()
-      }
+      gate.release()
+
+      Task { await opens.release() }
     }
 
     let token = GrantToken(10)
@@ -963,14 +943,13 @@ final class ImageViewerControlTests: XCTestCase {
   /// folder showed, while the folder still lists. The controller's access did not end, so its
   /// step goes on, and its handle settles on the image it asked for.
   func testEndingTheGrantLeavesAControllersStepInAFolderADriverShowed() async throws {
-    let gate = OpenGate()
+    let gate = ScanHold()
     let opens = OpenGate()
 
     defer {
-      Task {
-        await gate.release()
-        await opens.release()
-      }
+      gate.release()
+
+      Task { await opens.release() }
     }
 
     let token = GrantToken(11)
@@ -1006,14 +985,13 @@ final class ImageViewerControlTests: XCTestCase {
   /// folder showed, while the driver's listing still ran. The Reload replaced that listing, so it
   /// is the user's, and it runs to its end.
   func testEndingTheGrantLeavesAUsersReloadOfAFolderADriverShowed() async throws {
-    let gate = OpenGate()
+    let gate = ScanHold()
     let opens = OpenGate()
 
     defer {
-      Task {
-        await gate.release()
-        await opens.release()
-      }
+      gate.release()
+
+      Task { await opens.release() }
     }
 
     let token = GrantToken(12)
@@ -1028,7 +1006,7 @@ final class ImageViewerControlTests: XCTestCase {
     XCTAssertNotNil(applet.scanTask, "the grant's end stopped the user's Reload")
     XCTAssertFalse(host.sent.contains { $0.text.contains("was not listed to the end") })
 
-    await gate.release()
+    gate.release()
 
     await expectEventually("the user's Reload never ended") {
       applet.listing.isComplete && applet.listing.count == 3
@@ -1138,21 +1116,12 @@ final class ImageViewerControlTests: XCTestCase {
   /// listing that grows batch by batch sends nothing after the image's own event, and the next
   /// image sends one more.
   func testADriverGetsOneShownPerImageWhileTheCountGrows() async throws {
-    let gate = OpenGate()
+    let gate = ScanHold()
     let (applet, _) = pane(
       scanPace: ScanPace(
         batchSize: 1,
         beforeBatch: { batch in
-          if batch == 1 {
-            let done = DispatchSemaphore(value: 0)
-
-            Task {
-              await gate.wait()
-              done.signal()
-            }
-
-            done.wait()
-          }
+          if batch == 1 { gate.hold() }
         }))
     let recorder = EventRecorder()
 
@@ -1164,7 +1133,7 @@ final class ImageViewerControlTests: XCTestCase {
 
     XCTAssertEqual(before, 1)
 
-    await gate.release()
+    gate.release()
     await listed(applet)
 
     XCTAssertEqual(recorder.events.count, before, "the count grew and the payload did not")

@@ -5,6 +5,7 @@ import DirectoryTestSupport
 import Foundation
 import GeoData
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -110,7 +111,8 @@ final class MapEditCommandTests: XCTestCase {
   }
 
   private func emptyPane() -> MapViewerApplet {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     let host = RecordingHost()
 

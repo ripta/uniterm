@@ -99,10 +99,14 @@ extension ImageTab {
   func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
     let sort = record.sort
     let supported = types
+    let sources = pane?.sources
 
     return startAside(file: file, startDirectory: startDirectory, handle: nil, grant: nil) {
-      await SourceLoader.load(
-        path: file.path, bookmark: nil, storedKind: nil, wanted: nil, sort: sort, types: supported)
+      guard let sources else { return .failure(.access(.missing(path: file.path))) }
+
+      return await SourceLoader.load(
+        path: file.path, bookmark: nil, storedKind: nil, wanted: nil, sort: sort, types: supported,
+        sources: sources)
     }
   }
 
@@ -123,13 +127,16 @@ extension ImageTab {
   ) {
     let sort = record.sort
     let supported = types
-    let file = URL(fileURLWithPath: realPath)
+    let file = URL(fileURLWithPath: realPath, isDirectory: opened.kind == .folder)
+
+    guard let sources = pane?.sources else { return }
 
     let load = startAside(
       file: file, startDirectory: record.startDirectory, handle: handle, grant: grant
     ) {
       await SourceLoader.load(
-        opened: opened, scope: scope, realPath: realPath, sort: sort, types: supported)
+        opened: opened, scope: scope, realPath: realPath, sort: sort, types: supported,
+        sources: sources)
     }
 
     Task { @MainActor [weak self] in
@@ -324,9 +331,9 @@ extension ImageTab {
           break scan
         }
 
-      case .failed(let error):
+      case .failed(let failure):
         throw AsideFailure(
-          code: .unreadable, message: error.localizedDescription, path: job.file.path)
+          code: .unreadable, message: Self.text(of: failure, at: folder.path), path: job.file.path)
 
       case .leftOut(let count):
         leftOut = count
@@ -351,9 +358,20 @@ extension ImageTab {
     case .success(let file):
       return file
 
-    case .failure(let error):
+    case .failure(let failure):
       throw AsideFailure(
-        code: .unreadable, message: error.localizedDescription, path: job.file.path)
+        code: .unreadable, message: Self.text(of: failure, at: folder.path), path: job.file.path)
+    }
+  }
+
+  private static func text(of failure: FolderFailure, at folder: String) -> String {
+    switch failure {
+    case .replaced:
+      return
+        "\u{201C}\(SourceAccessError.name(of: folder))\u{201D} was moved or replaced as it opened."
+
+    case .access(let error):
+      return error.localizedDescription
     }
   }
 
@@ -423,7 +441,19 @@ extension ImageTab {
     else { return }
 
     job.info = opened
-    job.request = client.decodeAside(opened, maxPixel: fitLongerSide(of: opened))
+    askForAsideDecode(of: opened, for: job)
+  }
+
+  /// The load keeps the request's number from before the request goes. Its send and its refusal are
+  /// told during the call, and a load with no number would ask again from inside them.
+  private func askForAsideDecode(of info: SourceInfo, for job: ImageAside) {
+    var number: UInt32?
+    let taken = client.decodeAside(info, maxPixel: fitLongerSide(of: info)) {
+      number = $0
+      job.request = $0
+    }
+
+    if taken == nil, job.request == number { job.request = nil }
   }
 
   /// A request left the queue for the helper. An aside load's time bound starts here.
@@ -474,6 +504,13 @@ extension ImageTab {
       prefetchTask?.cancel()
       prefetchTask = nil
       prefetch = nil
+    }
+
+    // A step is opening its own image, so the one on screen is not asked for again unless the step
+    // ends without one.
+    if navTask != nil, phase == .showing, shot != nil {
+      shownSourceLost = true
+      return
     }
 
     if loadingName != nil, let file = openFile {
@@ -530,7 +567,7 @@ extension ImageTab {
 
     guard job.request == nil else { return }
 
-    job.request = client.decodeAside(info, maxPixel: fitLongerSide(of: info))
+    askForAsideDecode(of: info, for: job)
   }
 
   func asideDecodeFailed(_ request: DecodeRequest, _ kind: FailureKind, _ text: String) {
@@ -623,18 +660,83 @@ extension ImageTab {
   /// Opens the shown image in the helper again, after the helper lost the source the pane decodes
   /// from. The bitmap on screen stays, and its zoom with it. Only the source is replaced, so a
   /// resize, a zoom tile, or an animation frame can ask for pixels again. When the file the pane
-  /// opened is not the one on screen, the image loads again through the usual step.
+  /// opened is not the one on screen, the image loads again from its folder.
   func reopenShownSource() {
     guard !closed, phase == .showing, let held = shot, loadingName == nil else { return }
 
     guard let file = openFile, file.name == held.name else {
-      if let current = listing.current { beginLoad(of: current, bypassCache: true) }
-
+      loadShownAgain()
       return
     }
 
     reopeningShown = true
 
     if client.open(file, role: .display) == nil { reopeningShown = false }
+  }
+
+  /// Opens the shown image again after a step that lost its source ended without another image.
+  func reopenLostSource() {
+    guard shownSourceLost, navTask == nil, loadingName == nil else { return }
+
+    shownSourceLost = false
+    reopenShownSource()
+  }
+
+  /// Loads the image on screen again from its folder. The selection may have moved on from it, to a
+  /// step that could not be checked, so the selection stays, and so do the words about it.
+  func loadShownAgain() {
+    guard !closed, phase == .showing, let held = shot else { return }
+
+    // A step under way takes the image's place, and a folder being listed again, or lost, opens
+    // nothing by name. Should the image still be shown afterwards, it is asked for then.
+    guard loadingName == nil, !relistPending, !folderLost else {
+      shownSourceLost = true
+      return
+    }
+
+    if let current = listing.current, current.name == held.name {
+      beginLoad(of: current, bypassCache: true)
+      return
+    }
+
+    guard let folder else { return }
+
+    // Stays set until the file is shown, so a step that withdraws this open asks again.
+    shownSourceLost = true
+    exitZoom()
+    cancelPrefetchOpening()
+    navGeneration += 1
+    loadingName = held.name
+    refresh()
+
+    let generation = navGeneration
+
+    navTask = Task { [weak self] in
+      let result = await SourceLoader.openImage(in: folder, named: held.name)
+
+      guard let self, generation == self.navGeneration, !self.closed else { return }
+
+      self.navTask = nil
+
+      switch result {
+      case .success(let file):
+        self.relisted = false
+        self.show(file: file)
+
+      case .failure(.replaced):
+        // With no new list to come, nothing could open it, and asking again would not end.
+        self.shownSourceLost = !folder.isScoped && !self.relisted
+        self.folderReplaced(stepping: nil)
+
+      case .failure(.access(let error)):
+        self.shownSourceLost = false
+        self.loadingName = nil
+        self.notify(
+          .warning,
+          "\u{201C}\(held.name)\u{201D} could not be opened again. \(error.localizedDescription)",
+          delivery: .message)
+        self.refresh()
+      }
+    }
   }
 }

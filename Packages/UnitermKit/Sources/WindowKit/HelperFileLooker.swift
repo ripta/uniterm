@@ -121,6 +121,9 @@ public enum HelperFileLooker {
     case .posix(let code):
       return code == ENOENT || code == ENOTDIR || code == ELOOP ? .missing : .unreadable
 
+    case .otherFolder:
+      return .nothingThere
+
     case .notRegularFile(let kind):
       switch kind {
       case .fifo: return .special(kind: "a FIFO")

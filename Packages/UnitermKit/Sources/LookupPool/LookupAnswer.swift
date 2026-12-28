@@ -25,12 +25,15 @@ public enum Lookup: Sendable {
   /// from then on.
   case list(LookupPath, watch: LookupWatchHandle?)
 
-  /// Watches one file. A folder is watched by the listing of it.
-  case watch(LookupPath, target: LookupWatchTarget)
+  /// Watches one name in its folder, which the name may be missing from. A link at the name is
+  /// watched as itself, and a link on the way is followed. `watch` reports from then on, and takes
+  /// this name in place of any it watched. A folder's entries are watched by the listing of it.
+  case watch(LookupPath, watch: LookupWatchHandle)
   case makeBookmark(LookupPath)
 
-  /// The system finds the file wherever it now is, so only the caller can say which drive's helper
-  /// should ask. `hint` is where the file was, and nil asks the startup disk's helper.
+  /// The system finds the file wherever it now is, so the pool can only guess which drive's helper
+  /// should ask. It asks the drive of the volume the bookmark names, while that is mounted where it
+  /// was. Otherwise `hint`, where the file was, says which, and nil asks the startup disk's helper.
   case resolveBookmark(Data, hint: LookupPath?)
 
   /// Opens a regular file for reading, or says that the path is a folder.
@@ -92,8 +95,12 @@ public enum LookupValue: Sendable {
   /// The folder's entries all came before this.
   case listed(at: LookupPath)
 
+  /// The watch is set up. `at` is the name, with the links on the way to it followed. It says
+  /// nothing of what the name holds, so a caller looks once it has this answer.
+  case watching(at: LookupPath)
+
   case bookmark(Data)
-  case resolved(LookupPath, isStale: Bool)
+  case resolved(LookupPath, isStale: Bool, isInTrash: Bool)
   case opened(LookupOpened, at: LookupPath)
 
   /// A link stands on the path of a lookup that follows none. `at` is the link itself, and it is
@@ -139,7 +146,7 @@ public enum LookupUnchecked: Sendable, Equatable {
   /// The drive's helper is not started again yet after repeated crashes, and the request cannot wait.
   case restarting
 
-  /// The helper kept crashing while a folder was watched, so the watch was given up.
+  /// The helper kept crashing while a watch ran, so the watch was given up.
   case watchKeptStopping
 
   case cannotStart
@@ -215,13 +222,18 @@ public enum LookupWatchLoss: Sendable, Equatable {
 
   /// Its helper crashed again and again, so the watch is not to be set up again unasked.
   case crashedAgain
+
+  /// The helper could not keep the watch of a name: its folder could not be held any longer, such
+  /// as one that was removed, or no descriptor was left to open what is now at the name. Watching
+  /// again says why, and waits as any retry does. A folder's watch never says this.
+  case unwatched
 }
 
-/// What a folder's watch reports, in order.
+/// What a watch reports, in order.
 public enum LookupWatchEvent: Sendable {
   case changed
 
-  /// The watch is gone. A later listing that names it sets it up again.
+  /// The watch is gone. A later listing or `watch` lookup that names it sets it up again.
   case lost(LookupWatchLoss)
 }
 
@@ -257,12 +269,6 @@ public enum LookupEvent: Sendable {
   /// The listing starts over, so the entries so far are to be dropped.
   case restarted
 
-  /// The watch is set up. `changed` follows for each change, and `watchLost` when it ends.
-  case watching
-
-  case changed
-  case watchLost(LookupWatchLoss)
-
-  /// The last event of a lookup, except a watch that was set up.
+  /// The last event of a lookup.
   case finished(LookupAnswer)
 }

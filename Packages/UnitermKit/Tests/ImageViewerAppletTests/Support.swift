@@ -7,6 +7,7 @@ import HelperHost
 import ImageTestSupport
 import ImageViewerModel
 import ImageWire
+import SourceTestSupport
 import UniformTypeIdentifiers
 import XCTest
 
@@ -224,12 +225,14 @@ final class PaneFactory {
     settings: HelperSettings? = nil, scanPace: ScanPace = ScanPace(),
     sleeper: ManualSleeper? = nil, startDirectory: String? = nil,
     helperBudget: ImageHelperBudget = ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
-    bitmapBudget: ImageBitmapBudget = ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20)
+    bitmapBudget: ImageBitmapBudget = ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
+    sources: SourceResolver = .testing()
   ) -> ImageViewerApplet {
     ImageViewerApplet(
       startDirectory: startDirectory ?? folder.path, settings: settings ?? Harness.settings(),
       helperBudget: helperBudget, bitmapBudget: bitmapBudget, scanPace: scanPace,
-      slideshowSleep: Self.sleep(sleeper), directories: DirectoryResolver.testing())
+      slideshowSleep: Self.sleep(sleeper), directories: DirectoryResolver.testing(),
+      sources: sources)
   }
 
   func restored(
@@ -240,7 +243,8 @@ final class PaneFactory {
       restoring: record.appletDescription(), settings: Harness.settings(),
       helperBudget: ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20), scanPace: scanPace,
-      slideshowSleep: Self.sleep(sleeper), directories: DirectoryResolver.testing())
+      slideshowSleep: Self.sleep(sleeper), directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     return prepare(pane)
   }
@@ -358,4 +362,20 @@ actor OpenGate {
 
     waiters = []
   }
+}
+
+/// Holds a folder scan's thread between batches until a test lets it go.
+///
+/// The scan runs on Swift's cooperative pool, which has one thread for each core. So `release` must
+/// not need that pool. A hold that waited for a `Task` to end it could never end once held scans had
+/// every thread, and each later test in the process then timed out.
+final class ScanHold: Sendable {
+  private let turnstile = DispatchSemaphore(value: 0)
+
+  func hold() {
+    turnstile.wait()
+    turnstile.signal()
+  }
+
+  func release() { turnstile.signal() }
 }

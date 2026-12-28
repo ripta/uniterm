@@ -353,9 +353,9 @@ final class ImageHiddenTabsTests: XCTestCase {
     XCTAssertTrue(warnings(host).isEmpty, "\(warnings(host))")
   }
 
-  /// Catches a lost source that reopens the file on screen for a step that waits on a prefetch. The
-  /// step's own image loads, never the one the pane left.
-  func testALostSourceDuringAPromotedPrefetchLoadsTheImageTheUserSteppedTo() async throws {
+  /// Catches a lost source that reopens the file on screen for a step that waits on an image whose
+  /// prefetch was still opening. The step's own image loads, never the one the pane left.
+  func testALostSourceDuringAStepOntoAnOpeningPrefetchLoadsThatImage() async throws {
     let pane = panes.makePane()
     let (tab, host) = panes.prepare(pane)
     let gate = OpenGate()
@@ -379,20 +379,16 @@ final class ImageHiddenTabsTests: XCTestCase {
 
     tab.step(.next)
 
-    XCTAssertEqual(tab.prefetch?.promoted, true)
+    XCTAssertNil(tab.prefetch, "the step waits behind the prefetch")
 
     tab.sourcesLost()
 
-    XCTAssertNil(tab.prefetch, "the promoted prefetch stayed")
     XCTAssertFalse(tab.loadReopened, "the old file was opened again")
 
-    guard tab.prefetch == nil else { return }
-
+    await gate.release()
     await tab.untilQuiet()
 
     XCTAssertEqual(tab.committedName, "b.png")
     XCTAssertEqual(tab.phase, .showing)
-
-    await gate.release()
   }
 }

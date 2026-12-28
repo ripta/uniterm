@@ -49,6 +49,9 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   public let openPicker: OpenPicker
   public let directoryResolver: DirectoryResolver
 
+  /// Finds a tab's file again, through the lookup helpers in the app.
+  let sources: SourceResolver
+
   /// Required by the source-replacing contract. The pane never starts a swap, since every open
   /// adds a tab.
   public let sourceSwap = SourceSwap()
@@ -201,10 +204,12 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   /// no one, shows no name, and offers no search.
   public convenience init(
     startDirectory: String?, region: GeoRegion? = nil, places: PlaceServices = .none,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     self.init(
-      places: places, directories: directories, picker: picker, selected: 0, closed: []
+      places: places, directories: directories, sources: sources, picker: picker, selected: 0,
+      closed: []
     ) {
       [MapTab(startDirectory: startDirectory, region: region, places: $0)]
     }
@@ -214,10 +219,12 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   /// disk or the network. A description this build cannot read is refused.
   public convenience init(
     restoring description: AppletDescription, places: PlaceServices = .none,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
     self.init(
       restored: try MapViewerPane(description), places: places, directories: directories,
+      sources: sources,
       picker: picker)
   }
 
@@ -225,10 +232,12 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   /// the selected tab builds its view and reads its file when the pane starts.
   convenience init(
     restored pane: MapViewerPane, places: PlaceServices = .none, directories: DirectoryResolver,
+    sources: SourceResolver,
     picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     self.init(
-      places: places, directories: directories, picker: picker, selected: pane.selected,
+      places: places, directories: directories, sources: sources, picker: picker,
+      selected: pane.selected,
       closed: pane.closed
     ) { places in
       pane.tabs.map { MapTab(restored: $0, places: places) }
@@ -236,7 +245,8 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   }
 
   private init(
-    places: PlaceServices, directories: DirectoryResolver, picker: @escaping OpenPicker,
+    places: PlaceServices, directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker,
     selected: Int, closed: [MapViewerPane.ClosedTab],
     makeTabs: (PlaceServices) -> [MapTab]
   ) {
@@ -244,6 +254,7 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
 
     openPicker = picker
     directoryResolver = directories
+    self.sources = sources
     services = places
     list = ViewerTabs(tabs: tabs, selected: selected)
     closedTabs = ClosedViewerTabs(closed)
@@ -256,6 +267,7 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
     for tab in tabs { adopt(tab) }
 
     wireTabBar()
+    wireKeyboard()
 
     let first = tabs[selected]
 
@@ -274,13 +286,15 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
 
   /// The restore pair the app registers.
   public static func restoration(
-    places: PlaceServices, directories: DirectoryResolver, picker: @escaping OpenPicker
+    places: PlaceServices, directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker
   ) -> AppletRestoration {
     AppletRestoration(
       typeID: MapViewerDescription.typeID,
       step: { try MapViewerPane($0) },
       build: {
-        MapViewerApplet(restored: $0, places: places, directories: directories, picker: picker)
+        MapViewerApplet(
+          restored: $0, places: places, directories: directories, sources: sources, picker: picker)
       })
   }
 
@@ -288,10 +302,12 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   /// opens `file` as its first tab, with no empty tab beside it.
   public static func opening(
     _ source: SourceFile, startDirectory: String, places: PlaceServices = .none,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) -> MapViewerApplet {
     let applet = MapViewerApplet(
-      startDirectory: startDirectory, places: places, directories: directories, picker: picker)
+      startDirectory: startDirectory, places: places, directories: directories, sources: sources,
+      picker: picker)
 
     applet.selected.replace(with: source, startDirectory: startDirectory)
 
@@ -301,10 +317,12 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   /// As above, for a file read by its path.
   public static func opening(
     _ file: URL, startDirectory: String, places: PlaceServices = .none,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) -> MapViewerApplet {
     opening(
       SourceFile(file), startDirectory: startDirectory, places: places, directories: directories,
+      sources: sources,
       picker: picker)
   }
 
@@ -341,6 +359,13 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
       return host?.applet(self, menuForTab: id)
     }
     container.tabBar.onNew = { [weak self] in self?.openPanelForNewTab() }
+  }
+
+  private func wireKeyboard() {
+    container.onKeyboardArrived = { [weak self] in self?.selected.keyboardArrived() }
+    container.onKeyboardLeft = { [weak self] in
+      for tab in self?.tabs ?? [] { tab.keyboardLeft() }
+    }
   }
 
   // MARK: Source
@@ -408,6 +433,8 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
     container.tabBar.onClose = nil
     container.tabBar.onMenu = nil
     container.tabBar.onNew = nil
+    container.onKeyboardArrived = nil
+    container.onKeyboardLeft = nil
 
     for tab in tabs { tab.shutDown() }
   }
@@ -623,6 +650,10 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   var canSave: Bool { selected.canSave }
   var canTryAgain: Bool { !closed && selected.canTryAgain }
   func tryAgain() { selected.tryAgain() }
+  var canReload: Bool {
+    !closed && (selected.canTryAgain || selected.canFollowAgain || selected.hasEndedWatch)
+  }
+  func reload() { selected.reloadCommand() }
   var document: Data? { selected.document }
   var canClearFile: Bool { selected.canClearFile }
   var canFitPins: Bool { selected.canFitPins }

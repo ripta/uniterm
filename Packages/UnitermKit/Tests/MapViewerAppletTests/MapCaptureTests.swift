@@ -5,6 +5,7 @@ import DirectoryTestSupport
 import GeoData
 import MapKit
 import SourceAccess
+import SourceTestSupport
 import Theme
 import XCTest
 
@@ -46,7 +47,8 @@ final class MapCaptureTests: XCTestCase {
   private let red = ThemeColor(hex: 0xFF0000)
 
   private func shown(width: Double = 600, height: Double = 400) -> MapViewerApplet {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled],
       backing: .buffered, defer: false)

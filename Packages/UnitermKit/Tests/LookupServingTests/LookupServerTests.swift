@@ -12,7 +12,11 @@ private struct ScriptedLookups: LookupOperations {
   }
   var onList: @Sendable (LookupPath) -> [LookupEntry] = { _ in [] }
   var listing: (@Sendable (() -> Bool, ([LookupEntry]) -> Void) -> Void)?
-  var onWatch: @Sendable (@escaping @Sendable () -> Void) -> LookupWatch = { _ in LookupWatch {} }
+  var onNameWatch:
+    @Sendable (
+      LookupPath, @escaping @Sendable (@escaping @Sendable () -> Void) -> Void,
+      @escaping @Sendable (LookupNameEvent) -> Void
+    ) -> LookupNameWatch = { _, _, _ in LookupNameWatch(arm: { nil }, stop: {}) }
   var onFolderWatch: @Sendable (@escaping @Sendable () -> Void) -> LookupFolderWatch = { _ in
     LookupFolderWatch(arm: { _ in true }, stop: {})
   }
@@ -23,6 +27,12 @@ private struct ScriptedLookups: LookupOperations {
 
   func info(_ path: LookupPath) -> Result<LookupInfo, LookupFailure> { onInfo(path) }
 
+  func openMember(_ path: LookupPath, of folder: LookupFolderID)
+    -> Result<LookupOpenedFile, LookupFailure>
+  {
+    .failure(.otherFolder)
+  }
+
   func reach(_ folder: LookupPath, names: [Data], wanted: () -> Bool)
     -> Result<[Int], LookupReachFailure>
   {
@@ -30,8 +40,8 @@ private struct ScriptedLookups: LookupOperations {
   }
 
   func list(
-    _ path: LookupPath, opened: (LookupPath?) -> Bool, wanted: () -> Bool,
-    batch: ([LookupEntry]) -> Void
+    _ path: LookupPath, of folder: LookupFolderID?, opened: (LookupPath?) -> Bool,
+    wanted: () -> Bool, batch: ([LookupEntry]) -> Void
   ) -> LookupFailure? {
     guard opened(path) else { return nil }
 
@@ -44,10 +54,12 @@ private struct ScriptedLookups: LookupOperations {
     return nil
   }
 
-  func watch(
-    _ target: LookupWatchTarget, _ path: LookupPath, changed: @escaping @Sendable () -> Void
-  ) -> Result<LookupWatch, LookupFailure> {
-    .success(onWatch(changed))
+  func nameWatch(
+    _ path: LookupPath,
+    retire: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void,
+    report: @escaping @Sendable (LookupNameEvent) -> Void
+  ) -> LookupNameWatch {
+    onNameWatch(path, retire, report)
   }
 
   func folderWatch(changed: @escaping @Sendable () -> Void) -> LookupFolderWatch {
@@ -57,11 +69,11 @@ private struct ScriptedLookups: LookupOperations {
   func makeBookmark(_ path: LookupPath) -> Result<Data, LookupFailure> { .success(path.bytes) }
 
   func resolveBookmark(_ bookmark: Data)
-    -> Result<(path: LookupPath, isStale: Bool), LookupFailure>
+    -> Result<LookupBookmarkTarget, LookupFailure>
   {
     guard let path = LookupPath(bytes: bookmark) else { return .failure(.posix(ENOENT)) }
 
-    return .success((path, false))
+    return .success(LookupBookmarkTarget(path: path, isStale: false, isInTrash: false))
   }
 
   var onOpen: @Sendable (LookupPath) -> Result<LookupOpenedFile, LookupFailure> = { _ in
@@ -83,6 +95,19 @@ private final class Steps: @unchecked Sendable {
 
   func add(_ step: String) {
     lock.withLock { steps.append(step) }
+  }
+}
+
+private final class Reports: @unchecked Sendable {
+  private let lock = NSLock()
+  private var reports: [String: @Sendable (LookupNameEvent) -> Void] = [:]
+
+  func set(_ name: String, _ report: @escaping @Sendable (LookupNameEvent) -> Void) {
+    lock.withLock { reports[name] = report }
+  }
+
+  func report(_ name: String, _ event: LookupNameEvent) {
+    lock.withLock { reports[name] }?(event)
   }
 }
 
@@ -270,53 +295,91 @@ final class LookupServerTests: XCTestCase {
     XCTAssertEqual(stopped.all, ["unwanted"])
   }
 
-  /// Catches a change reported while the watch was still starting being lost, or sent before the
-  /// watch is said to be set up.
-  func testAChangeDuringTheStartFollowsTheWatchingReply() throws {
+  /// Catches a change told while the watch was still starting being lost, and one that waits for
+  /// the reply.
+  func testAChangeDuringTheStartReachesUniterm() throws {
     let channel = try serve(
-      ScriptedLookups(onWatch: { changed in
-        changed()
+      ScriptedLookups(onNameWatch: { _, _, report in
+        LookupNameWatch(
+          arm: {
+            report(.changed)
 
-        return LookupWatch {}
+            return nil
+          }, stop: {})
       }))
 
-    try channel.send(.watch(request: 1, target: .file, path: try XCTUnwrap(LookupPath("/a"))))
+    try channel.send(.watch(request: 1, watch: 5, path: try XCTUnwrap(LookupPath("/a"))))
 
+    XCTAssertEqual(try channel.receive().message, .changed(watch: 5))
     XCTAssertEqual(try channel.receive().message, .watching(request: 1))
-    XCTAssertEqual(try channel.receive().message, .changed(request: 1))
   }
 
-  /// Catches a watch that starts after its stop and is then left running.
-  func testAWatchStoppedWhileItStartsIsEnded() throws {
+  /// Catches a stop that waits for the start of its watch, which can block for as long as a mount
+  /// does not answer, and a watch that was stopped and still tells.
+  func testAWatchStoppedWhileItStartsIsStoppedAtOnceAndTellsNothing() throws {
     let release = DispatchSemaphore(value: 0)
     let started = DispatchSemaphore(value: 0)
-    let ended = DispatchSemaphore(value: 0)
+    let stopped = DispatchSemaphore(value: 0)
     let channel = try serve(
-      ScriptedLookups(onWatch: { _ in
-        started.signal()
-        release.wait()
+      ScriptedLookups(onNameWatch: { _, _, report in
+        LookupNameWatch(
+          arm: {
+            started.signal()
+            release.wait()
+            report(.changed)
 
-        return LookupWatch { ended.signal() }
+            return .posix(ECANCELED)
+          }, stop: { stopped.signal() })
       }))
 
     defer { release.signal() }
 
     let path = try XCTUnwrap(LookupPath("/a"))
 
-    try channel.send(.watch(request: 1, target: .file, path: path))
+    try channel.send(.watch(request: 1, watch: 5, path: path))
     XCTAssertEqual(started.wait(timeout: .now() + 30), .success)
 
-    try channel.send(.stop(request: 1))
-
-    // The next reply shows the stop was read, since the server reads in order.
-    try channel.send(.info(request: 2, path: path))
-    XCTAssertEqual(
-      try channel.receive().message, .failed(request: 2, failure: .posix(ENOENT)))
+    try channel.send(.stop(watch: 5))
+    XCTAssertEqual(stopped.wait(timeout: .now() + 30), .success)
 
     release.signal()
 
-    XCTAssertEqual(ended.wait(timeout: .now() + 30), .success)
-    XCTAssertEqual(try channel.receive().message, .withdrawn(request: 1))
+    XCTAssertEqual(
+      try channel.receive().message, .failed(request: 1, failure: .posix(ECANCELED)))
+  }
+
+  /// Catches a second request for a number that leaves the first watch running, or lets it go on
+  /// telling, and a watch that lost its folder still held or not said.
+  func testAWatchSetUpAgainReplacesTheOneItsNumberHad() throws {
+    let steps = Steps()
+    let reports = Reports()
+    let channel = try serve(
+      ScriptedLookups(onNameWatch: { path, _, report in
+        let name = path.text ?? "?"
+        reports.set(name, report)
+
+        return LookupNameWatch(arm: { nil }, stop: { steps.add("stopped \(name)") })
+      }))
+
+    for (request, name) in [(UInt64(1), "/a"), (2, "/b")] {
+      try channel.send(
+        .watch(request: request, watch: 5, path: try XCTUnwrap(LookupPath(name))))
+      XCTAssertEqual(try channel.receive().message, .watching(request: request))
+    }
+
+    XCTAssertEqual(steps.all, ["stopped /a"])
+
+    reports.report("/a", .changed)
+    reports.report("/b", .lost)
+    XCTAssertEqual(try channel.receive().message, .unwatched(watch: 5))
+
+    // It is gone, so a stop finds nothing, and neither does what it tells later.
+    reports.report("/b", .changed)
+    try channel.send(.stop(watch: 5))
+    try channel.send(.info(request: 3, path: try XCTUnwrap(LookupPath("/a"))))
+    XCTAssertEqual(
+      try channel.receive().message, .failed(request: 3, failure: .posix(ENOENT)))
+    XCTAssertEqual(steps.all, ["stopped /a"])
   }
 
   /// Catches a withdrawn lookup answered before its call returns, which would free its place while a
@@ -484,9 +547,9 @@ final class LookupServerTests: XCTestCase {
     XCTAssertEqual(steps.all, ["made"])
 
     changes.report()
-    XCTAssertEqual(try channel.receive().message, .changed(request: 5))
+    XCTAssertEqual(try channel.receive().message, .changed(watch: 5))
 
-    try channel.send(.stop(request: 5))
+    try channel.send(.stop(watch: 5))
     try channel.send(.list(request: 3, watch: 5, path: path))
     _ = try channel.receive()
     _ = try channel.receive()
@@ -518,7 +581,7 @@ final class LookupServerTests: XCTestCase {
     try channel.send(.list(request: 1, watch: 5, path: path))
     XCTAssertEqual(started.wait(timeout: .now() + 30), .success)
 
-    try channel.send(.stop(request: 5))
+    try channel.send(.stop(watch: 5))
 
     XCTAssertEqual(stopped.wait(timeout: .now() + 30), .success)
     release.signal()
@@ -545,12 +608,14 @@ final class LookupServerTests: XCTestCase {
     XCTAssertThrowsError(try channel.receive())
   }
 
-  /// Catches ends of watches on a dead mount taking every thread the lookups run on.
-  func testStuckWatchEndsDoNotStopOtherLookups() throws {
+  /// Catches closes of watches on a dead mount taking every thread the lookups run on.
+  func testStuckWatchClosesDoNotStopOtherLookups() throws {
     let release = DispatchSemaphore(value: 0)
     let count = 80
     let channel = try serve(
-      ScriptedLookups(onWatch: { _ in LookupWatch { release.wait() } }))
+      ScriptedLookups(onNameWatch: { _, retire, _ in
+        LookupNameWatch(arm: { nil }, stop: { retire { release.wait() } })
+      }))
 
     defer {
       for _ in 0..<count { release.signal() }
@@ -559,29 +624,31 @@ final class LookupServerTests: XCTestCase {
     let path = try XCTUnwrap(LookupPath("/a"))
 
     for request in 1...UInt64(count) {
-      try channel.send(.watch(request: request, target: .file, path: path))
+      try channel.send(.watch(request: request, watch: request, path: path))
       XCTAssertEqual(try channel.receive().message, .watching(request: request))
     }
 
-    for request in 1...UInt64(count) {
-      try channel.send(.stop(request: request))
+    for watch in 1...UInt64(count) {
+      try channel.send(.stop(watch: watch))
     }
 
-    try channel.send(.info(request: 0, path: path))
+    try channel.send(.info(request: 100, path: path))
 
     XCTAssertEqual(
-      try channel.receive().message, .failed(request: 0, failure: .posix(ENOENT)))
+      try channel.receive().message, .failed(request: 100, failure: .posix(ENOENT)))
   }
 
   func testStopEndsARunningWatch() throws {
     let ended = DispatchSemaphore(value: 0)
     let channel = try serve(
-      ScriptedLookups(onWatch: { _ in LookupWatch { ended.signal() } }))
+      ScriptedLookups(onNameWatch: { _, _, _ in
+        LookupNameWatch(arm: { nil }, stop: { ended.signal() })
+      }))
 
-    try channel.send(.watch(request: 1, target: .file, path: try XCTUnwrap(LookupPath("/a"))))
+    try channel.send(.watch(request: 1, watch: 5, path: try XCTUnwrap(LookupPath("/a"))))
     XCTAssertEqual(try channel.receive().message, .watching(request: 1))
 
-    try channel.send(.stop(request: 1))
+    try channel.send(.stop(watch: 5))
 
     XCTAssertEqual(ended.wait(timeout: .now() + 30), .success)
   }

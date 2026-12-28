@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DirectoryTestSupport
+import SourceTestSupport
 import XCTest
 
 @testable import TextViewerApplet
@@ -18,7 +19,7 @@ final class RestorePairTests: XCTestCase {
 
     let restorers = AppletRestorers([
       TextViewerApplet.restoration(
-        directories: DirectoryResolver.testing(), picker: { _, _ in [] })
+        directories: DirectoryResolver.testing(), sources: .testing(), picker: { _, _ in [] })
     ])
 
     let prepared = await Task.detached { restorers.prepare(description) }.value
@@ -43,7 +44,7 @@ final class RestorePairTests: XCTestCase {
 
     let restorers = AppletRestorers([
       TextViewerApplet.restoration(
-        directories: DirectoryResolver.testing(), picker: { _, _ in [] })
+        directories: DirectoryResolver.testing(), sources: .testing(), picker: { _, _ in [] })
     ])
 
     let prepared = await Task.detached { restorers.prepare(description) }.value
@@ -61,7 +62,7 @@ final class RestorePairTests: XCTestCase {
 
     let restorers = AppletRestorers([
       TextViewerApplet.restoration(
-        directories: DirectoryResolver.testing(), picker: { _, _ in [] })
+        directories: DirectoryResolver.testing(), sources: .testing(), picker: { _, _ in [] })
     ])
 
     let prepared = await Task.detached { restorers.prepare(description) }.value

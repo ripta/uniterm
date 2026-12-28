@@ -46,12 +46,62 @@ final class LookupOperationsTests: XCTestCase {
 
     XCTAssertEqual(operations.info(through).failure, loop)
     XCTAssertEqual(
-      operations.list(linkedFolder, opened: { _ in true }, wanted: { true }) { _ in }, loop)
+      operations.list(linkedFolder, of: nil, opened: { _ in true }, wanted: { true }) { _ in }, loop
+    )
     XCTAssertEqual(operations.open(linkedFile).failure, loop)
     XCTAssertEqual(operations.open(linkedFolder).failure, loop)
     XCTAssertEqual(operations.open(through).failure, loop)
-    XCTAssertEqual(operations.watch(.file, linkedFile) {}.failure, loop)
+
+    // A link at a watched name is watched as itself, and one on the way is refused.
+    let watched = operations.nameWatch(through, retire: { $0() }, report: { _ in })
+    let watchedLink = operations.nameWatch(linkedFile, retire: { $0() }, report: { _ in })
+    defer {
+      watched.stop()
+      watchedLink.stop()
+    }
+
+    XCTAssertEqual(watched.arm(), loop)
+    XCTAssertNil(watchedLink.arm())
     XCTAssertEqual(operations.makeBookmark(through).failure, loop)
+  }
+
+  /// Catches a bookmark of a link that names the link's target.
+  func testABookmarkOfALinkNamesTheLink() throws {
+    let link = folder + "/to-file"
+    let bookmark = try operations.makeBookmark(path(link)).get()
+
+    XCTAssertEqual(try operations.resolveBookmark(bookmark).get().path.text, link)
+  }
+
+  /// Catches a file in a Trash not said to be in one, and a file that may not be opened losing
+  /// where it is, which would read as a bookmark that leads nowhere.
+  func testAFoundFileSaysWhetherItIsInATrashEvenWhenItMayNotBeOpened() throws {
+    let made = folder + "/inner/notes.txt"
+    let trashed = folder + "/.Trash/notes.txt"
+    let bookmark = try operations.makeBookmark(path(made)).get()
+
+    XCTAssertFalse(try operations.resolveBookmark(bookmark).get().isInTrash)
+
+    XCTAssertEqual(mkdir(folder + "/.Trash", 0o700), 0)
+    XCTAssertEqual(rename(made, trashed), 0)
+
+    let found = try operations.resolveBookmark(bookmark).get()
+
+    XCTAssertEqual(found.path.text, trashed)
+    XCTAssertTrue(found.isInTrash)
+
+    var refused = operations
+
+    refused.openFound = { _ in .failure(.posix(EPERM)) }
+
+    let unopened = try refused.resolveBookmark(bookmark).get()
+
+    XCTAssertEqual(unopened.path.text, trashed)
+    XCTAssertTrue(unopened.isInTrash)
+
+    refused.openFound = { _ in .failure(.posix(EIO)) }
+
+    XCTAssertEqual(refused.resolveBookmark(bookmark).failure, .posix(EIO))
   }
 
   /// Catches a resolved bookmark that names a precomposed file by its decomposed form, which a
@@ -78,6 +128,70 @@ private struct Listed {
 
   var entries: [LookupEntry] {
     batches.joined().sorted { $0.name.lexicographicallyPrecedes($1.name) }
+  }
+}
+
+extension LookupOperationsTests {
+  private func identity(_ text: String) throws -> LookupFolderID {
+    let info = try operations.info(path(text)).get()
+
+    return LookupFolderID(device: info.device, inode: info.inode)
+  }
+
+  /// Catches a member read from a folder that took the listed one's path, and a folder that is gone
+  /// reported as a missing file.
+  func testAMemberOpensOnlyThroughTheFolderItNames() throws {
+    let inner = folder + "/inner"
+    let listed = try identity(inner)
+    let member = try path(inner + "/notes.txt")
+
+    let opened = try operations.openMember(member, of: listed).get()
+    let descriptor = try XCTUnwrap(opened.descriptor)
+
+    defer { Darwin.close(descriptor) }
+
+    XCTAssertEqual(opened.facts.info.kind, .regularFile)
+    XCTAssertFalse(opened.facts.passesFolder)
+
+    XCTAssertEqual(rename(inner, folder + "/moved"), 0)
+    XCTAssertEqual(operations.openMember(member, of: listed).failure, .otherFolder)
+
+    XCTAssertEqual(mkdir(inner, 0o700), 0)
+    try Data("other".utf8).write(to: URL(fileURLWithPath: inner + "/notes.txt"))
+    XCTAssertEqual(operations.openMember(member, of: listed).failure, .otherFolder)
+  }
+
+  /// Catches a member that is a link followed by the open, or one that is no file opened.
+  func testAMemberThatIsALinkOrNoFileIsRefused() throws {
+    let listed = try identity(folder)
+
+    XCTAssertEqual(
+      operations.openMember(try path(folder + "/to-file"), of: listed).failure, .posix(ELOOP))
+    XCTAssertEqual(
+      operations.openMember(try path(folder + "/inner"), of: listed).failure,
+      .notRegularFile(.folder))
+    XCTAssertEqual(
+      operations.openMember(try path(folder + "/gone"), of: listed).failure, .posix(ENOENT))
+  }
+
+  /// Catches a listing that reads the names of a folder that took the listed one's path.
+  func testAListingOfAnotherFolderReadsNoName() throws {
+    let inner = folder + "/inner"
+    let listed = try identity(inner)
+
+    XCTAssertEqual(rename(inner, folder + "/moved"), 0)
+    XCTAssertEqual(mkdir(inner, 0o700), 0)
+
+    var read = false
+    let failure = operations.list(
+      try path(inner), of: listed,
+      opened: { _ in
+        read = true
+        return true
+      }, wanted: { true }, batch: { _ in read = true })
+
+    XCTAssertEqual(failure, .otherFolder)
+    XCTAssertFalse(read)
   }
 }
 
@@ -300,7 +414,7 @@ extension LookupOperationsTests {
 
     let wanted: () -> Bool = { true }
 
-    listed.failure = operations.list(try path(text), opened: opened, wanted: wanted) {
+    listed.failure = operations.list(try path(text), of: nil, opened: opened, wanted: wanted) {
       listed.batches.append($0)
     }
 
@@ -418,7 +532,7 @@ extension LookupOperationsTests {
     }
 
     XCTAssertNil(
-      operations.list(try path(folder), opened: { _ in false }, wanted: { true }) { _ in
+      operations.list(try path(folder), of: nil, opened: { _ in false }, wanted: { true }) { _ in
         XCTFail("a batch was given")
       })
   }
@@ -545,15 +659,26 @@ extension LookupOperationsTests {
     XCTAssertEqual(looks.withLock { $0 }, 1)
   }
 
-  /// Catches a file that is gone read as anything but not there, and a failure that says nothing
-  /// about a file read as not there.
+  /// Catches a file that is gone read as anything but not there, and a bookmark that the system
+  /// cannot read taken for a drive that did not answer.
   func testOnlyAMissingFileIsNotThere() throws {
     let made = folder + "/inner/notes.txt"
     let bookmark = try operations.makeBookmark(path(made)).get()
 
     XCTAssertEqual(unlink(made), 0)
     XCTAssertEqual(operations.resolveBookmark(bookmark).failure, .posix(ENOENT))
-    XCTAssertEqual(operations.resolveBookmark(Data("junk".utf8)).failure, .posix(EFTYPE))
+
+    for damaged in [Data("junk".utf8), bookmark.prefix(bookmark.count / 2), Data(count: 1024)] {
+      XCTAssertEqual(operations.resolveBookmark(damaged).failure, .posix(EILSEQ))
+    }
+  }
+
+  /// Catches a failure that says nothing about a bookmark or its file read as an answer.
+  func testAnUnknownFailureSaysNothingAboutTheFile() {
+    let error = NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError)
+
+    XCTAssertEqual(
+      SystemLookups.bookmarkFailure(error, volume: "/", mounts: []), .posix(EFTYPE))
   }
 
   /// Catches a file on a volume that is not mounted read as gone, since the system reports both

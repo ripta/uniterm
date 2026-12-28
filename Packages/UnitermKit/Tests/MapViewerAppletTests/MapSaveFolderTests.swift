@@ -4,6 +4,7 @@ import AppletTestSupport
 import DirectoryTestSupport
 import Foundation
 import GeoData
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -18,7 +19,8 @@ final class MapSaveFolderTests: XCTestCase {
   ) -> (MapViewerApplet, RecordingHost) {
     let host = RecordingHost()
     let applet = MapViewerApplet(
-      startDirectory: startDirectory, directories: gate.resolver(home: "/synthetic/home"))
+      startDirectory: startDirectory, directories: gate.resolver(home: "/synthetic/home"),
+      sources: .testing())
     applet.host = host
     applet.addPin(at: GeoCoordinate(latitude: 1, longitude: 1))
     addTeardownBlock { @MainActor in applet.close() }

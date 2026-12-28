@@ -2,6 +2,7 @@ import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
 import GeoData
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -31,7 +32,8 @@ final class MapUnreadSaveTests: XCTestCase {
       original = try Data(contentsOf: file)
       try Self.chmod(["+a", "everyone deny read", file.path])
 
-      applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+      applet = MapViewerApplet(
+        startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
       applet.host = host
       applet.resolveConflict = { [weak self] _, _ in
         self?.questions += 1
@@ -102,7 +104,8 @@ final class MapUnreadSaveTests: XCTestCase {
       }
 
       let host = RecordingHost()
-      let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+      let applet = MapViewerApplet(
+        startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
       addTeardownBlock { @MainActor in applet.close() }
       var questions = 0
       applet.host = host

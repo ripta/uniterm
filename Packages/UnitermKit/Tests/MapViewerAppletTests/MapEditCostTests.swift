@@ -5,6 +5,7 @@ import DirectoryTestSupport
 import Foundation
 import GeoData
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -103,7 +104,8 @@ final class MapEditCostTests: XCTestCase {
 
       try Self.document(bytes: mebibytes << 20).write(to: file)
 
-      let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+      let applet = MapViewerApplet(
+        startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
       applet.limits.maxBytes = 128 << 20
       applet.replaceSource(with: file, startDirectory: scratch.url.path)
       await applet.opening?.value
@@ -173,7 +175,8 @@ final class MapEditCostTests: XCTestCase {
 
       try Self.document(bytes: mebibytes << 20).write(to: file)
 
-      let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+      let applet = MapViewerApplet(
+        startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
       applet.limits.maxBytes = 128 << 20
       applet.replaceSource(with: file, startDirectory: scratch.url.path)
       await applet.opening?.value
@@ -220,7 +223,8 @@ final class MapEditCostTests: XCTestCase {
 
       try Self.document(bytes: mebibytes << 20).write(to: file)
 
-      let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+      let applet = MapViewerApplet(
+        startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
       applet.limits.maxBytes = 128 << 20
       applet.replaceSource(with: file, startDirectory: scratch.url.path)
       await applet.opening?.value

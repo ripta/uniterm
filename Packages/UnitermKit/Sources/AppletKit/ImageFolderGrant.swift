@@ -36,6 +36,10 @@ public final class GrantedFile: @unchecked Sendable {
 /// not a regular file, and any file outside the grant are nil, with no way to tell them apart.
 public typealias ImageFolderOpener = @Sendable (ImageFolderRead) async -> GrantedFile?
 
+/// Opens the file a read names, inside the folder and nowhere else, or nil. Every disk check is the
+/// opener's, since the grant holds none.
+public typealias ImageFolderLookup = @Sendable (ImageFolderRead) async -> OpenedPath?
+
 /// The input file's folder a run holds, as the window hands it to dispatch with a command's caller.
 ///
 /// The folder is canonical, and its comparison and protected list are what the run's own approval
@@ -48,37 +52,33 @@ public struct AppletInputFolder: Sendable, Equatable {
   let reader: ImageFolderReader
   let opener: ImageFolderOpener
 
-  /// A reader or an opener other than the default is for a caller that wants to see each read, such
-  /// as a test that holds one open. The defaults walk the disk under `ScopedOpen`.
+  /// `lookup` finds and opens each file. A reader or an opener other than the default is for a
+  /// caller that wants to see each read, such as a test that holds one open.
   public init(
     folder: String, comparison: PathComparison = .exact, protected: ProtectedLocations = .current,
-    reader: ImageFolderReader? = nil, opener: ImageFolderOpener? = nil
+    lookup: @escaping ImageFolderLookup, reader: ImageFolderReader? = nil,
+    opener: ImageFolderOpener? = nil
   ) {
     self.folder = folder
     self.comparison = comparison
     self.protected = protected
-    self.reader = reader ?? Self.scopedRead
-    self.opener = opener ?? Self.scopedOpen
+    self.reader = reader ?? { await Self.read($0, finding: lookup) }
+    self.opener = opener ?? { await Self.open($0, finding: lookup) }
   }
 
   @concurrent
-  private static func scopedOpen(_ request: ImageFolderRead) async -> GrantedFile? {
-    switch ScopedOpen.open(
-      relative: request.relative, name: request.name, underCanonical: request.folder,
-      comparison: request.comparison, protected: request.protected)
-    {
-    case .failure:
-      return nil
+  private static func open(
+    _ request: ImageFolderRead, finding lookup: ImageFolderLookup
+  ) async -> GrantedFile? {
+    guard let opened = await lookup(request), case .file(let info) = opened.kind,
+      info.size <= request.limit
+    else { return nil }
 
-    case .success(let opened):
-      guard case .file(let info) = opened.kind, info.size <= request.limit else { return nil }
+    let descriptor = opened.takeDescriptor()
 
-      let descriptor = opened.takeDescriptor()
+    guard descriptor >= 0 else { return nil }
 
-      guard descriptor >= 0 else { return nil }
-
-      return GrantedFile(descriptor: descriptor, size: info.size)
-    }
+    return GrantedFile(descriptor: descriptor, size: info.size)
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -86,25 +86,17 @@ public struct AppletInputFolder: Sendable, Equatable {
   }
 
   @concurrent
-  private static func scopedRead(_ request: ImageFolderRead) async -> Data? {
-    switch ScopedOpen.open(
-      relative: request.relative, name: request.name, underCanonical: request.folder,
-      comparison: request.comparison, protected: request.protected)
-    {
-    case .failure:
-      return nil
+  private static func read(
+    _ request: ImageFolderRead, finding lookup: ImageFolderLookup
+  ) async -> Data? {
+    guard let opened = await lookup(request), case .file(let info) = opened.kind else { return nil }
 
-    case .success(let opened):
-      guard case .file(let info) = opened.kind else { return nil }
+    let result = RegularFile.read(
+      descriptor: opened.fileDescriptor, path: request.name, size: info.size, limit: request.limit)
 
-      let result = RegularFile.read(
-        descriptor: opened.fileDescriptor, path: request.name, size: info.size,
-        limit: request.limit)
-
-      switch result {
-      case .success(let data): return data
-      case .failure: return nil
-      }
+    switch result {
+    case .success(let data): return data
+    case .failure: return nil
     }
   }
 }

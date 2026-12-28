@@ -22,16 +22,34 @@ struct ScopedLookupOpen {
   let pool: LookupPool
   let scope: ReadScope
   let protected: ProtectedLocations
+  var waiting = Waiting()
+
+  /// Who waits for the open, and the folder it must be in.
+  struct Waiting: Sendable {
+    /// A script's read is refused while an ended helper remains for its drive. A pane waits.
+    var asker = LookupAsker.noPane
+    var priority = LookupPriority.normal
+    var again = false
+
+    /// The folder that must still hold the name asked for, or nil for any.
+    var folder: FileIdentity?
+
+    /// Set for folders a run already holds, with the comparison its approval used. Each must still
+    /// be exactly its own real path, so one that a link replaced since covers nothing.
+    var approval: PathComparison?
+  }
 
   static func open(
     path: String, in scope: ReadScope, over pool: LookupPool,
-    protected: ProtectedLocations = .current
+    protected: ProtectedLocations = .current, waiting: Waiting = Waiting()
   ) async -> Result<OpenedPath, ScopedOpenError> {
     guard path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count <= ReadScope.maxPathBytes
     else { return .failure(.unavailable) }
 
-    return await ScopedLookupOpen(pool: pool, scope: scope, protected: protected)
-      .open(ScopedOpen.names(of: path))
+    return await ScopedLookupOpen(
+      pool: pool, scope: scope, protected: protected, waiting: waiting
+    )
+    .open(ScopedOpen.names(of: path))
   }
 
   /// What asking where one of the scope's folders leads came to.
@@ -108,13 +126,16 @@ struct ScopedLookupOpen {
     guard let written = PathComparison.plainComponents(of: directory) else { return .gone }
 
     // A folder that may not be searched is named by the walk to it, which says where it leads.
-    switch await LookupFolderResolver.resolve(directory, over: pool) {
+    switch await leads(directory) {
     case .real(let real, let comparison, isFolder: true):
-      guard let resolved = PathComparison.plainComponents(of: real) else { return .gone }
+      guard let resolved = PathComparison.plainComponents(of: real),
+        waiting.approval == nil || Self.isSame(resolved, written, by: .exact)
+      else { return .gone }
 
       return .root(
         ScopedOpen.Root(
-          written: written, resolved: resolved, resolvedPath: real, comparison: comparison))
+          written: written, resolved: resolved, resolvedPath: real,
+          comparison: waiting.approval ?? comparison))
 
     case .unchecked(let reason):
       return .unchecked(reason)
@@ -124,10 +145,16 @@ struct ScopedLookupOpen {
     }
   }
 
+  /// Where a folder leads, asked as whoever waits for the open.
+  private func leads(_ folder: String) async -> FolderResolution {
+    await LookupFolderResolver.resolve(
+      folder, over: pool, for: waiting.asker, priority: waiting.priority, again: waiting.again)
+  }
+
   /// The protected places with the home folder's links resolved. A failure says that they could not
   /// be asked about, since a place under the real home folder would then go unnoticed.
   private func resolvedProtected() async -> Result<ProtectedLocations, ScopedOpenError> {
-    switch await LookupFolderResolver.resolve(protected.home, over: pool) {
+    switch await leads(protected.home) {
     case .real(let real, _, _): .success(protected.adding(resolvedHome: real))
     case .gone, .notUTF8: .success(protected)
     case .unchecked(let reason): .failure(.unchecked(reason))
@@ -155,6 +182,7 @@ struct ScopedLookupOpen {
     var tracked = start.root.resolved
     var queue = start.rest
     var links = 0
+    var folder = waiting.folder.map { LookupFolderID(device: $0.device, inode: $0.inode) }
 
     while true {
       while queue.first == ".." {
@@ -174,7 +202,9 @@ struct ScopedLookupOpen {
 
       let isLast = queue.isEmpty
       let answer = await pool.answer(
-        isLast ? .openHeld(path) : .info(path, followsLink: false), for: .noPane, links: .report)
+        isLast ? .openHeld(path) : .info(path, followsLink: false), for: waiting.asker,
+        priority: waiting.priority, links: .report, skippingRestartWait: waiting.again,
+        folder: isLast ? folder : nil)
       let link: (at: Int, target: Data)
 
       switch answer {
@@ -207,6 +237,9 @@ struct ScopedLookupOpen {
       case .no(.notRegularFile):
         return .failure(.unsupported)
 
+      case .no(.otherFolder):
+        return .failure(.otherFolder)
+
       case .unchecked(let reason):
         return .failure(.unchecked(reason.message))
 
@@ -220,6 +253,9 @@ struct ScopedLookupOpen {
           link.at > $0.resolved.count && $0.comparison.isInside(candidate, $0.resolved)
         })
       else { return .failure(.unavailable) }
+
+      // A member that is a link leads elsewhere, where the folder it was listed in says nothing.
+      if link.at == candidate.count, queue.isEmpty { folder = nil }
 
       links += 1
 
@@ -273,7 +309,9 @@ struct ScopedLookupOpen {
     guard let file = opened.file else { return .failure(.denied) }
 
     guard let real = opened.realPath?.text, let names = PathComparison.plainComponents(of: real),
-      Self.isSame(names, approved), ScopedOpen.allows(names, roots: roots, protected: protected)
+      Self.isSame(
+        names, approved, by: PathComparison(isCaseSensitive: opened.isCaseSensitive)),
+      ScopedOpen.allows(names, roots: roots, protected: protected)
     else { return .failure(.unavailable) }
 
     return .success(
@@ -283,9 +321,12 @@ struct ScopedLookupOpen {
         protected: protected, roots: roots))
   }
 
-  /// Whether the system names the opened file by the approved path. The data volume's folders have
-  /// two spellings, and a volume may name a file in another case than it was asked for.
-  private static func isSame(_ real: [String], _ approved: [String]) -> Bool {
+  /// Whether the system names what it opened by the approved path. The data volume's folders have
+  /// two spellings, and a volume that does not tell case apart may name a file in another case than
+  /// it was asked for.
+  private static func isSame(
+    _ real: [String], _ approved: [String], by comparison: PathComparison
+  ) -> Bool {
     func unprefixed(_ names: [String]) -> [String] {
       MountPaths.unprefixed(names.map { Data($0.utf8) }).map { String(decoding: $0, as: UTF8.self) }
     }
@@ -293,6 +334,6 @@ struct ScopedLookupOpen {
     let real = unprefixed(real)
     let approved = unprefixed(approved)
 
-    return real.count == approved.count && PathComparison.alwaysFolding.isInside(real, approved)
+    return real.count == approved.count && comparison.isInside(real, approved)
   }
 }

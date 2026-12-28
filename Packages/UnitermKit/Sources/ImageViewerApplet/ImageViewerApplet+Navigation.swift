@@ -15,7 +15,7 @@ extension ImageTab {
 
   /// Lists the folder in the background. The first batch of a fresh folder selects its first image.
   /// A reload gathers the whole scan before it replaces the listing.
-  func startScan(reload: Bool = false) {
+  func startScan(reload: Bool = false, ask: SourceAsk = SourceAsk()) {
     guard let folder else { return }
 
     scanTask?.cancel()
@@ -25,7 +25,7 @@ extension ImageTab {
 
     let generation = scanGeneration
     let stream = FolderScan.updates(
-      of: folder, supporting: types, sort: listing.sort, pace: scanPace)
+      of: folder, supporting: types, sort: listing.sort, pace: scanPace, ask: ask)
 
     scanTask = Task { [weak self] in
       for await update in stream {
@@ -76,9 +76,21 @@ extension ImageTab {
 
       finishScan(ordered: ordered)
 
-    case .failed(let error):
+    case .failed(.replaced):
+      reloadBuffer = nil
+      folderReplaced(stepping: nil)
+
+    case .failed(.access(let error)):
       if reloadBuffer != nil {
         reloadBuffer = nil
+
+        // With no image to keep, a notice would leave the pane saying that it is opening.
+        if relistPending || phase == .opening {
+          relistFailed(error.localizedDescription)
+          return
+        }
+
+        stepAfterRelist = nil
         notify(
           .warning, "The folder could not be listed again: \(error.localizedDescription)",
           delivery: .message)
@@ -108,18 +120,26 @@ extension ImageTab {
   }
 
   private func scanFailed(_ error: SourceAccessError) {
+    var reason: String?
+
+    if case .unchecked(_, let why) = error { reason = why }
+
     if listing.count == 0 {
       landing = nil
+
+      // A drive that did not answer may answer the next time.
+      lookupUnanswered = reason != nil
       phase = .problem(
         PaneMessage(
           text: error.localizedDescription, offersOpen: true,
-          offersRetry: false))
+          offersRetry: reason != nil))
       failRemote(.unreadable, path: record.path)
       refresh()
       return
     }
 
     folderNotListed = true
+    folderUnchecked = reason
     listing.finish()
     postNotListedNotice()
     refresh()
@@ -159,11 +179,30 @@ extension ImageTab {
         : "The folder has no images in it now."
 
       notify(.warning, text, delivery: .message)
+      stepAfterRelist = nil
+      relistPending = false
+      failRemote(.noImages, path: record.path)
+
+      if phase == .opening { showNoImages() }
+
+      refresh()
       return
     }
 
+    let step = stepAfterRelist
+
+    stepAfterRelist = nil
+    relistPending = false
+    folderLost = false
+
+    if step != nil { uncheckedName = nil }
+
+    // The selection stays on the last thing asked for, also while it is opening or after it could
+    // not be checked.
+    let asked = step ?? loadingName ?? uncheckedName
+
     let outcome = ImageListing.reloaded(
-      from: ordered ?? scanned, keeping: committedName ?? record.current,
+      from: ordered ?? scanned, keeping: asked ?? committedName ?? record.current,
       modified: record.currentModified,
       sort: listing.sort, isOrdered: ordered != nil)
 
@@ -175,15 +214,21 @@ extension ImageTab {
     let reloaded =
       "Reloaded. \(listing.count.formatted()) \(listing.count == 1 ? "image" : "images")."
 
-    if scanLeftOut > 0 {
+    if relisted, let folder {
+      notify(
+        .info,
+        "\u{201C}\(SourceAccessError.name(of: folder.path))\u{201D} was moved or replaced, so it was listed again.",
+        delivery: .message)
+    } else if scanLeftOut > 0 {
       notify(.warning, "\(reloaded) \(LeftOutImages.notice(scanLeftOut))", delivery: .message)
     } else {
       notify(.info, reloaded, delivery: .message)
     }
 
-    if !outcome.kept { pump() }
+    if !outcome.kept || step != nil { pump() }
 
     refresh()
+    reopenLostSource()
     maybePrefetch()
   }
 
@@ -199,6 +244,14 @@ extension ImageTab {
 
     prefetchTask?.cancel()
     prefetchTask = nil
+
+    relisting?.cancel()
+    relisting = nil
+    stepAfterRelist = nil
+    relistPending = false
+    uncheckedName = nil
+    openingWait?.task.cancel()
+    openingWait = nil
   }
 
   // MARK: Stepping
@@ -214,9 +267,46 @@ extension ImageTab {
     guard let target = listing.target(for: step) else { return }
 
     travelsForward = step.isForward
+    uncheckedName = nil
+    folderLost = false
     listing.select(target)
+
+    // The folder that was listed is gone. The new listing shows what was asked for last.
+    if relistPending {
+      stepAfterRelist = listing.current?.name
+      refresh()
+      return
+    }
+
+    withdrawSupersededOpen()
     refresh()
     pump()
+    reopenLostSource()
+  }
+
+  /// Withdraws the open of an image the selection has left, so a held key piles up no lookups, and
+  /// an open that hangs holds back no later step. An image the helper has begun to decode runs on.
+  func withdrawSupersededOpen() {
+    guard let loading = loadingName, listing.current?.name != loading else { return }
+
+    guard navTask != nil else { return }
+
+    navTask?.cancel()
+    navTask = nil
+    navGeneration += 1
+    loadingName = nil
+    nameShownImage()
+  }
+
+  /// True while what a step asked for has not been opened.
+  var isOpeningStep: Bool { navTask != nil || relistPending }
+
+  /// Puts the saved image back to the one on screen.
+  private func nameShownImage() {
+    guard let held = shot else { return }
+
+    record.current = held.name
+    record.currentModified = held.modified
   }
 
   func handle(key: ImageKey) -> Bool {
@@ -252,8 +342,8 @@ extension ImageTab {
 
   /// Loads the selection when the pane is not busy loading another image.
   func pump() {
-    guard !closed, loadingName == nil, let target = listing.current,
-      target.name != committedName
+    guard !closed, !relistPending, loadingName == nil, let target = listing.current,
+      target.name != committedName, target.name != uncheckedName
     else { return }
 
     beginLoad(of: target, bypassCache: false)
@@ -262,8 +352,10 @@ extension ImageTab {
   /// Starts showing `image`. A decode the pane already holds for it is used as it is. A decode in
   /// flight for it becomes the shown image when it arrives. Otherwise the file is opened off the
   /// main thread and handed to the helper.
-  func beginLoad(of image: ListedImage, bypassCache: Bool) {
+  func beginLoad(of image: ListedImage, bypassCache: Bool, ask: SourceAsk = SourceAsk()) {
     exitZoom()
+    uncheckedName = nil
+    folderLost = false
     navGeneration += 1
     navTask?.cancel()
     navTask = nil
@@ -280,7 +372,11 @@ extension ImageTab {
         bitmapBudget.giveBack(entry.value.bytes, lease: lease)
       }
 
-      if var job = prefetch, job.name == image.name, job.modified == image.modified {
+      // A prefetch the helper has is promoted. One still being opened runs behind everything else
+      // its drive is asked for, so it is withdrawn and asked for again as the step's own.
+      if var job = prefetch, job.name == image.name, job.modified == image.modified,
+        job.source != nil
+      {
         job.promoted = true
         prefetch = job
         loadingName = image.name
@@ -304,15 +400,23 @@ extension ImageTab {
     }
 
     navTask = Task { [weak self] in
-      let result = await SourceLoader.openImage(in: folder, named: image.name)
+      let result = await SourceLoader.openImage(in: folder, named: image.name, ask: ask)
 
       guard let self, generation == self.navGeneration, !self.closed else { return }
 
       self.navTask = nil
 
       switch result {
-      case .success(let file): self.show(file: file)
-      case .failure: self.targetVanished(image)
+      case .success(let file):
+        self.relisted = false
+        self.show(file: file)
+
+      case .failure(.replaced): self.folderReplaced(stepping: image.name)
+
+      case .failure(.access(.unchecked(_, let reason))):
+        self.stepUnchecked(image, reason: reason)
+
+      case .failure(.access): self.targetVanished(image)
       }
     }
   }
@@ -327,6 +431,9 @@ extension ImageTab {
     dropFrames()
     framesFrozen = false
     retireShown(keeping: next.name)
+
+    // The file of an image that left the screen is not held on to.
+    if openFile?.name != next.name { openFile = nil }
 
     shot = next
     info = next.info
@@ -350,6 +457,167 @@ extension ImageTab {
     if plan.isAnimated { startAnimating() }
 
     shownSettled()
+  }
+
+  /// The next image could not be checked, which says nothing about whether it is there. The pane
+  /// keeps the image it shows, and the selection stays on the one that was asked for, so the user
+  /// can step on, step back, or try again.
+  func stepUnchecked(_ image: ListedImage, reason: String) {
+    let text = "\u{201C}\(image.name)\u{201D} could not be checked. \(reason)"
+
+    loadingName = nil
+    holdImage(with: text, selected: image.name, offersRetry: true)
+  }
+
+  /// Keeps the image on screen with words about what could not be shown in its place, or shows the
+  /// words alone when there is none. A command waiting for the step ends as failed.
+  private func holdImage(with text: String, selected name: String?, offersRetry: Bool) {
+    stopSlideshow()
+
+    // Set first, so nothing asks for it again on its own.
+    uncheckedName = name
+    failRemote(.unreadable, path: nil)
+
+    guard shot != nil, phase == .showing else {
+      problem(text, offersRetry: offersRetry, code: .unreadable)
+      return
+    }
+
+    nameShownImage()
+    content.showNotice(text, offersRetry: offersRetry)
+    notify(.warning, text, delivery: .historyOnly)
+
+    if framesFrozen {
+      framesFrozen = false
+      startAnimating()
+    }
+
+    refresh()
+    reopenLostSource()
+  }
+
+  /// The folder that was listed is no longer at its path, so nothing more is opened by that path.
+  /// The pane finds it once and lists what it finds. A program's folder is not looked for, since
+  /// the program may read only what it named.
+  func folderReplaced(stepping name: String?, ask: SourceAsk = SourceAsk()) {
+    loadingName = nil
+
+    guard let folder, record.path != nil else { return }
+
+    // A second report of a change that is being followed adds nothing. The user's own ask starts
+    // over.
+    guard relisting == nil || ask.again else { return }
+
+    let asked = name ?? stepAfterRelist ?? listing.current?.name
+
+    guard !folder.isScoped, !relisted else {
+      relistPending = false
+      stepAfterRelist = nil
+      folderLost = !folder.isScoped
+      holdImage(
+        with: "\u{201C}\(SourceAccessError.name(of: folder.path))\u{201D} was moved or replaced, "
+          + "so no other image of it can be shown.",
+        selected: asked, offersRetry: !folder.isScoped)
+      return
+    }
+
+    relisted = true
+    relistPending = true
+    stepAfterRelist = asked
+    uncheckedName = nil
+    nameShownImage()
+    relist(ask: ask)
+    refresh()
+  }
+
+  /// The user's own ask after the folder could not be shown, which starts from the beginning.
+  func startOver() {
+    let asked = uncheckedName ?? stepAfterRelist
+
+    folderLost = false
+    relisted = false
+    folderReplaced(stepping: asked, ask: SourceAsk(again: true))
+  }
+
+  /// Lists what is at the folder's path. When nothing is, the source's bookmark says where it went,
+  /// and it is never followed into a Trash.
+  private func relist(ask: SourceAsk) {
+    guard let sources = pane?.sources, let path = record.path else { return }
+
+    let bookmark = record.bookmark
+    let isFile = record.kind == .file
+    let was = folder?.folder.identity
+    let generation = loadGeneration
+
+    func folderOf(_ source: String) -> String {
+      isFile ? (source as NSString).deletingLastPathComponent : source
+    }
+
+    relisting?.cancel()
+    relisting = Task { [weak self] in
+      var folderPath = folderOf(path)
+      var opened = await sources.folders.open(folderPath, ask)
+      var moved: ResolvedSource?
+
+      switch opened {
+      case .success(let found) where found.isFolder: break
+      case .failure(.unchecked): break
+
+      case .success, .failure:
+        switch await sources.resolve(
+          path: path, bookmark: bookmark, followsIntoTrash: false, ask: ask)
+        {
+        case .success(let found) where found.movedFrom != nil:
+          moved = found
+          folderPath = folderOf(found.file.path)
+          opened = await sources.folders.open(folderPath, ask)
+
+        case .success: break
+        case .failure(let error): opened = .failure(error)
+        }
+      }
+
+      guard let self, !Task.isCancelled, generation == self.loadGeneration, !self.closed else {
+        return
+      }
+
+      self.relisting = nil
+
+      switch opened {
+      case .success(let found) where found.isFolder:
+        if let moved {
+          self.record.path = moved.file.path
+          self.record.bookmark = moved.bookmark
+        } else if isFile, found.identity != was {
+          // The bookmark is of a file in the folder that was there before.
+          self.record.bookmark = nil
+        }
+
+        self.folder = OpenedFolder(
+          SourceFolder(path: folderPath, identity: found.identity), access: sources.folders)
+        self.dropPrefetched()
+        self.startScan(reload: true, ask: ask)
+
+      case .success:
+        self.relistFailed("It is gone.")
+
+      case .failure(let error):
+        self.relistFailed(error.localizedDescription)
+      }
+
+      self.refresh()
+    }
+  }
+
+  /// The folder could not be listed again, which the user's Try Again can ask once more.
+  private func relistFailed(_ why: String) {
+    let asked = stepAfterRelist ?? listing.current?.name
+
+    relistPending = false
+    stepAfterRelist = nil
+    folderLost = true
+    holdImage(
+      with: "The folder could not be listed again. \(why)", selected: asked, offersRetry: true)
   }
 
   /// A file was deleted since the scan. It is skipped with a warning, and the pane goes on to the
@@ -390,6 +658,7 @@ extension ImageTab {
     }
 
     refresh()
+    reopenLostSource()
   }
 
   /// What follows an image finishing: a selection that moved on while it loaded, then the prefetch.
@@ -430,17 +699,33 @@ extension ImageTab {
   func reloadFolder() {
     guard let path = record.path, phase != .empty else { return }
 
+    if folderLost || relistPending {
+      startOver()
+      return
+    }
+
     if tryAgain(atOnce: true) { return }
+
+    // The user's own ask, so it waits for no new helper and follows a changed folder afresh.
+    let unchecked = uncheckedName
+
+    relisted = false
+    uncheckedName = nil
 
     if folder == nil || folderNotListed {
       begin(
         path: path, bookmark: record.bookmark,
         wanted: record.current.map { WantedImage(name: $0, modified: record.currentModified) },
-        origin: .user)
+        origin: .user, ask: SourceAsk(again: true))
       return
     }
 
-    startScan(reload: true)
+    // A step that could not be checked is tried again, as the button beside its words does.
+    if let current = listing.current, current.name == unchecked {
+      beginLoad(of: current, bypassCache: true, ask: SourceAsk(again: true))
+    }
+
+    startScan(reload: true, ask: SourceAsk(again: true))
   }
 
   var hasSource: Bool { record.path != nil && phase != .empty }

@@ -30,8 +30,9 @@ final class LookupWireFuzzTests: XCTestCase {
     return [
       LookupAppMessage.hello(version: LookupProtocol.version).frame(),
       LookupAppMessage.info(request: 1, path: path).frame(),
-      LookupAppMessage.watch(request: 2, target: .file, path: path).frame(),
-      LookupAppMessage.stop(request: 2).frame(),
+      LookupAppMessage.watch(request: 2, watch: 3, path: path).frame(),
+      LookupAppMessage.stop(watch: 2).frame(),
+      LookupHelperMessage.unwatched(watch: 3).frame(),
       LookupAppMessage.withdraw(request: 2).frame(),
       LookupAppMessage.list(request: 2, watch: 3, path: path).frame(),
       LookupHelperMessage.folder(request: 2, realPath: path, isWatched: true).frame(),
@@ -50,11 +51,17 @@ final class LookupWireFuzzTests: XCTestCase {
           LookupEntry(name: Data([0xFF, 0x41]), kind: .link),
         ]
       ).frame(),
-      LookupHelperMessage.resolved(request: 3, path: path, isStale: false).frame(),
+      LookupHelperMessage.resolved(request: 3, path: path, isStale: false, isInTrash: true).frame(),
       LookupHelperMessage.failed(request: 4, failure: .posix(2)).frame(),
       LookupHelperMessage.withdrawn(request: 5).frame(),
       LookupAppMessage.open(request: 7, path: path).frame(),
       LookupAppMessage.openHeld(request: 7, path: path).frame(),
+      LookupAppMessage.openMember(
+        request: 7, path: path, of: LookupFolderID(device: 1, inode: 2)
+      ).frame(),
+      LookupAppMessage.list(
+        request: 7, watch: 0, path: path, of: LookupFolderID(device: 1, inode: 2)
+      ).frame(),
       LookupHelperMessage.opened(
         request: 7, facts: LookupOpenedFacts(info: info, realPath: path)
       ).frame(),

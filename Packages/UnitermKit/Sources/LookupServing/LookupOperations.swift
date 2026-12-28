@@ -5,16 +5,6 @@ import Foundation
 import LookupWire
 import UniformTypeIdentifiers
 
-/// A watch under way.
-public struct LookupWatch: Sendable {
-  /// Ends it. It is called once.
-  public let end: @Sendable () -> Void
-
-  public init(end: @escaping @Sendable () -> Void) {
-    self.end = end
-  }
-}
-
 /// The watch of the folder a tab shows. Its stream is started by `arm`, and one stream is kept
 /// across listings of the same folder.
 public struct LookupFolderWatch: Sendable {
@@ -44,6 +34,21 @@ public struct LookupOpenedFile: Sendable {
   }
 }
 
+/// Where a bookmark led.
+public struct LookupBookmarkTarget: Equatable, Sendable {
+  public var path: LookupPath
+  public var isStale: Bool
+
+  /// Whether what was found is in a Trash.
+  public var isInTrash: Bool
+
+  public init(path: LookupPath, isStale: Bool, isInTrash: Bool) {
+    self.path = path
+    self.isStale = isStale
+    self.isInTrash = isInTrash
+  }
+}
+
 /// The calls that look at the file system. Every one can block for as long as a server takes to
 /// answer. A test supplies its own, to record what was asked or to hold an answer back.
 public protocol LookupOperations: Sendable {
@@ -51,22 +56,27 @@ public protocol LookupOperations: Sendable {
 
   /// Opens the folder, gives the open folder's real path to `opened`, then its entries in batches,
   /// and returns nil once every one was given. It reads no name when `opened` says no, and stops
-  /// between two names once `wanted` does, and returns nil then too.
+  /// between two names once `wanted` does, and returns nil then too. With `folder`, it reads none
+  /// unless the open folder is that one.
   func list(
-    _ path: LookupPath, opened: (LookupPath?) -> Bool, wanted: () -> Bool,
-    batch: ([LookupEntry]) -> Void
+    _ path: LookupPath, of folder: LookupFolderID?, opened: (LookupPath?) -> Bool,
+    wanted: () -> Bool, batch: ([LookupEntry]) -> Void
   ) -> LookupFailure?
 
-  func watch(
-    _ target: LookupWatchTarget, _ path: LookupPath, changed: @escaping @Sendable () -> Void
-  ) -> Result<LookupWatch, LookupFailure>
+  /// The watch of one name in its folder, which holds nothing yet. It looks at nothing. `retire`
+  /// runs each close where nothing waits for it.
+  func nameWatch(
+    _ path: LookupPath,
+    retire: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void,
+    report: @escaping @Sendable (LookupNameEvent) -> Void
+  ) -> LookupNameWatch
 
   /// A folder watch that has no stream yet. It looks at nothing.
   func folderWatch(changed: @escaping @Sendable () -> Void) -> LookupFolderWatch
 
   func makeBookmark(_ path: LookupPath) -> Result<Data, LookupFailure>
 
-  func resolveBookmark(_ bookmark: Data) -> Result<(path: LookupPath, isStale: Bool), LookupFailure>
+  func resolveBookmark(_ bookmark: Data) -> Result<LookupBookmarkTarget, LookupFailure>
 
   /// Opens a regular file for reading, and says what it is, from the open descriptor. A folder is
   /// answered with its facts and no descriptor. Anything else is refused, and never waited for.
@@ -74,6 +84,11 @@ public protocol LookupOperations: Sendable {
 
   /// As `open`, but a folder is opened for reading and comes with its descriptor.
   func openHeld(_ path: LookupPath) -> Result<LookupOpenedFile, LookupFailure>
+
+  /// Opens the regular file that `path` names, through an open of its parent that has to be
+  /// `folder`. A parent that is another folder, or that is gone, is `otherFolder`.
+  func openMember(_ path: LookupPath, of folder: LookupFolderID)
+    -> Result<LookupOpenedFile, LookupFailure>
 
   /// The first link a path passes through, or nil when none is found. It follows no link, looks at
   /// no mount point, and looks past no name that a call on the whole path would not have walked.
@@ -93,8 +108,6 @@ public protocol LookupOperations: Sendable {
 /// the end is reported as itself by `info` and fails the others the same way. uniterm follows a
 /// link itself. Bookmarks are the exception, as each says.
 public struct SystemLookups: LookupOperations {
-  private static let events = DispatchQueue(label: "uniterm.lookup.file-events")
-
   /// The mount table, read without asking any server. A test supplies its own.
   var mounts: @Sendable () -> [MountedVolume]? = { MountTable.read() }
 
@@ -109,6 +122,35 @@ public struct SystemLookups: LookupOperations {
     {
       fstatat($0, $1, $2, $3)
     }
+
+  /// Opens a resolved bookmark's file for events only, which needs no read access, and opens a
+  /// link as itself. A test refuses it, as a folder that the helper may not open would.
+  var openFound: @Sendable (URL) -> Result<Int32, LookupFailure> = { url in
+    let descriptor = url.withUnsafeFileSystemRepresentation { name in
+      name.map { Darwin.open($0, O_EVTONLY | O_SYMLINK | O_NONBLOCK | O_CLOEXEC) } ?? -1
+    }
+
+    return descriptor >= 0 ? .success(descriptor) : .failure(.posix(errno))
+  }
+
+  /// Runs once a watch of a name holds what it watches, before it handles any event. A test makes a
+  /// change there.
+  var beforeReady: @Sendable () -> Void = {}
+
+  /// Opens a watched name in its folder, which a test replaces to refuse it.
+  var openWatched: @Sendable (Int32, UnsafePointer<CChar>, Int32) -> Int32 = { openat($0, $1, $2) }
+
+  /// Runs what a watch does after a wait. Tests run it themselves.
+  var later: @Sendable (Duration, DispatchQueue, @escaping @Sendable () -> Void) -> Void = {
+    delay, queue, work in
+    let (seconds, attoseconds) = delay.components
+    let nanoseconds = Int(seconds) * 1_000_000_000 + Int(attoseconds / 1_000_000_000)
+
+    queue.asyncAfter(deadline: .now() + .nanoseconds(nanoseconds), execute: work)
+  }
+
+  /// Closes what a watch of a name held, which a test replaces to hold a close back.
+  var closeWatched: @Sendable (Int32) -> Void = { _ = Darwin.close($0) }
 
   public init() {}
 
@@ -142,18 +184,31 @@ public struct SystemLookups: LookupOperations {
       device: UInt64(UInt32(bitPattern: found.st_dev)), inode: found.st_ino,
       modifiedSeconds: Int64(found.st_mtimespec.tv_sec),
       modifiedNanoseconds: UInt32(clamping: found.st_mtimespec.tv_nsec),
-      contentType: contentType)
+      contentType: contentType, mode: UInt32(found.st_mode), ownerID: found.st_uid,
+      groupID: found.st_gid)
   }
 
   public func list(
-    _ path: LookupPath, opened: (LookupPath?) -> Bool, wanted: () -> Bool,
-    batch: ([LookupEntry]) -> Void
+    _ path: LookupPath, of expected: LookupFolderID?, opened: (LookupPath?) -> Bool,
+    wanted: () -> Bool, batch: ([LookupEntry]) -> Void
   ) -> LookupFailure? {
     let descriptor = path.withCString {
       Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
     }
 
-    guard descriptor >= 0 else { return .posix(errno) }
+    guard descriptor >= 0 else {
+      let code = errno
+
+      if expected != nil, code == ENOENT || code == ENOTDIR { return .otherFolder }
+
+      return .posix(code)
+    }
+
+    if let expected, let failure = Self.check(descriptor, is: expected) {
+      Darwin.close(descriptor)
+
+      return failure
+    }
 
     guard let stream = fdopendir(descriptor) else {
       let code = errno
@@ -280,12 +335,14 @@ public struct SystemLookups: LookupOperations {
     return LookupPath(bytes: Data(stored.prefix { $0 != 0 }))
   }
 
-  public func watch(
-    _ target: LookupWatchTarget, _ path: LookupPath, changed: @escaping @Sendable () -> Void
-  ) -> Result<LookupWatch, LookupFailure> {
-    switch target {
-    case .file: return watchFile(path, changed: changed)
-    }
+  public func nameWatch(
+    _ path: LookupPath,
+    retire: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void,
+    report: @escaping @Sendable (LookupNameEvent) -> Void
+  ) -> LookupNameWatch {
+    let watcher = NameWatcher(path, calls: self, retire: retire, report: report)
+
+    return LookupNameWatch(arm: { watcher.arm() }, stop: { watcher.stop() })
   }
 
   /// The stream follows by its nature. The path it is given is that of a folder already open with no
@@ -305,8 +362,7 @@ public struct SystemLookups: LookupOperations {
   /// tells the two forms apart can name another file or none. So a bookmark is given out only once
   /// it leads back to the file it was made of.
   ///
-  /// A link on the way is refused. Making and checking a bookmark follows by its nature, though, so
-  /// for a path that ends in a link the system can look past it.
+  /// A link on the way is refused. A path that ends in a link gets a bookmark of the link.
   public func makeBookmark(_ path: LookupPath) -> Result<Data, LookupFailure> {
     guard path.text != nil else { return .failure(.posix(EILSEQ)) }
 
@@ -347,10 +403,9 @@ public struct SystemLookups: LookupOperations {
   /// any drive.
   ///
   /// The system names what it found in decomposed form, so the name is read back from the file
-  /// itself, as it is stored.
-  public func resolveBookmark(_ bookmark: Data)
-    -> Result<(path: LookupPath, isStale: Bool), LookupFailure>
-  {
+  /// itself, as it is stored. A file that may not be opened keeps the system's name, so uniterm
+  /// still learns where it is, and that it is in a Trash.
+  public func resolveBookmark(_ bookmark: Data) -> Result<LookupBookmarkTarget, LookupFailure> {
     var isStale = false
 
     let url: URL
@@ -368,25 +423,56 @@ public struct SystemLookups: LookupOperations {
           error as NSError, volume: stored?.volume?.path, mounts: mounts()))
     }
 
-    // Opened for events only, which needs no read access. A link is opened as itself.
-    let descriptor = url.withUnsafeFileSystemRepresentation { name in
-      name.map { Darwin.open($0, O_EVTONLY | O_SYMLINK | O_NONBLOCK | O_CLOEXEC) } ?? -1
+    // Judged before the open, which the system can refuse for a file in a Trash.
+    let isInTrash = Self.isInTrash(url)
+
+    switch openFound(url) {
+    case .success(let descriptor):
+      defer { Darwin.close(descriptor) }
+
+      guard let path = Self.path(of: descriptor) else {
+        return .failure(.posix(ENOENT))
+      }
+
+      return .success(LookupBookmarkTarget(path: path, isStale: isStale, isInTrash: isInTrash))
+
+    case .failure(.posix(let code)) where code == EACCES || code == EPERM:
+      guard let path = Self.path(of: url) else { return .failure(.posix(code)) }
+
+      return .success(LookupBookmarkTarget(path: path, isStale: isStale, isInTrash: isInTrash))
+
+    case .failure(let failure):
+      return .failure(failure)
+    }
+  }
+
+  /// The name is looked at first. It answers for a Trash the process may not read. The system is
+  /// then asked, which knows a Trash by any other name.
+  private static func isInTrash(_ url: URL) -> Bool {
+    if TrashNames.holds(url.pathComponents) { return true }
+
+    var relationship = FileManager.URLRelationship.other
+
+    do {
+      try FileManager.default.getRelationship(
+        &relationship, of: .trashDirectory, in: [], toItemAt: url)
+    } catch {
+      return false
     }
 
-    guard descriptor >= 0 else { return .failure(.posix(errno)) }
+    return relationship == .contains
+  }
 
-    defer { Darwin.close(descriptor) }
-
-    guard let path = Self.path(of: descriptor) else {
-      return .failure(.posix(ENOENT))
+  private static func path(of url: URL) -> LookupPath? {
+    url.withUnsafeFileSystemRepresentation { name in
+      name.flatMap { LookupPath(bytes: Data(bytes: $0, count: strlen($0))) }
     }
-
-    return .success((path, isStale))
   }
 
   /// What a bookmark that was not followed says about its file. Only "no such file" says that the
   /// file is not there, and not when its volume is not mounted, which the system reports the same
-  /// way. `EFTYPE` stands for a failure that says nothing about the file.
+  /// way. A bookmark that the system cannot read leads nowhere whatever any drive does, and
+  /// `EILSEQ` says so. `EFTYPE` stands for a failure that says nothing about the file.
   static func bookmarkFailure(
     _ error: NSError, volume: String?, mounts: [MountedVolume]?
   ) -> LookupFailure {
@@ -396,9 +482,13 @@ public struct SystemLookups: LookupOperations {
       return .posix(Int32(under.code))
     }
 
-    guard error.domain == NSCocoaErrorDomain,
-      error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError
-    else { return .posix(EFTYPE) }
+    guard error.domain == NSCocoaErrorDomain else { return .posix(EFTYPE) }
+
+    if error.code == NSFileReadCorruptFileError { return .posix(EILSEQ) }
+
+    guard error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError else {
+      return .posix(EFTYPE)
+    }
 
     if let volume, let mounts, !mounts.contains(where: { $0.mountPoint == Data(volume.utf8) }) {
       return .posix(ENXIO)
@@ -418,6 +508,69 @@ public struct SystemLookups: LookupOperations {
 
   public func openHeld(_ path: LookupPath) -> Result<LookupOpenedFile, LookupFailure> {
     open(path, holdingFolder: true)
+  }
+
+  public func openMember(_ path: LookupPath, of expected: LookupFolderID)
+    -> Result<LookupOpenedFile, LookupFailure>
+  {
+    let bytes = path.bytes
+
+    guard let slash = bytes.lastIndex(of: UInt8(ascii: "/")),
+      slash < bytes.index(before: bytes.endIndex),
+      let parent = LookupPath(bytes: slash == bytes.startIndex ? Data("/".utf8) : bytes[..<slash])
+    else { return .failure(.posix(EINVAL)) }
+
+    let name = bytes[bytes.index(after: slash)...].map { CChar(bitPattern: $0) } + [0]
+
+    // Opened for search, which asks no right to read it, since the name is already known.
+    let folder = parent.withCString {
+      Darwin.open($0, O_EXEC | O_DIRECTORY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+    }
+
+    guard folder >= 0 else {
+      let code = errno
+
+      return .failure(code == ENOENT || code == ENOTDIR ? .otherFolder : .posix(code))
+    }
+
+    defer { Darwin.close(folder) }
+
+    if let failure = Self.check(folder, is: expected) { return .failure(failure) }
+
+    var found = stat()
+    let looked = name.withUnsafeBufferPointer {
+      status(folder, $0.baseAddress!, &found, AT_SYMLINK_NOFOLLOW)
+    }
+
+    guard looked == 0 else { return .failure(.posix(errno)) }
+
+    let named = Self.kind(mode: found.st_mode)
+
+    switch named {
+    case .regularFile: break
+    case .link: return .failure(.posix(ELOOP))
+    default: return .failure(.notRegularFile(named))
+    }
+
+    let descriptor = name.withUnsafeBufferPointer {
+      openat(folder, $0.baseAddress!, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    }
+
+    guard descriptor >= 0 else { return .failure(.posix(errno)) }
+
+    return opened(descriptor, at: path, holdingFolder: false)
+  }
+
+  /// Nil when the open folder is the one expected.
+  private static func check(_ descriptor: Int32, is expected: LookupFolderID) -> LookupFailure? {
+    var found = stat()
+
+    guard fstat(descriptor, &found) == 0 else { return .posix(errno) }
+
+    let same =
+      UInt64(UInt32(bitPattern: found.st_dev)) == expected.device && found.st_ino == expected.inode
+
+    return same ? nil : .otherFolder
   }
 
   private func open(_ path: LookupPath, holdingFolder: Bool)
@@ -460,6 +613,13 @@ public struct SystemLookups: LookupOperations {
         LookupOpenedFile(facts: LookupOpenedFacts(info: info, realPath: nil), descriptor: nil))
     }
 
+    return opened(descriptor, at: path, holdingFolder: holdingFolder)
+  }
+
+  /// Judges what was opened from the descriptor itself, which it takes over.
+  private func opened(_ descriptor: Int32, at path: LookupPath, holdingFolder: Bool)
+    -> Result<LookupOpenedFile, LookupFailure>
+  {
     var opened = stat()
     let code: Int32? = fstat(descriptor, &opened) == 0 ? nil : errno
     let kind = Self.kind(mode: opened.st_mode)
@@ -651,32 +811,6 @@ public struct SystemLookups: LookupOperations {
     else { return nil }
 
     return identifier
-  }
-
-  private func watchFile(_ path: LookupPath, changed: @escaping @Sendable () -> Void)
-    -> Result<LookupWatch, LookupFailure>
-  {
-    let descriptor = path.withCString {
-      Darwin.open($0, O_EVTONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
-    }
-
-    guard descriptor >= 0 else { return .failure(.posix(errno)) }
-
-    let source = DispatchSource.makeFileSystemObjectSource(
-      fileDescriptor: descriptor,
-      eventMask: [.write, .extend, .attrib, .link, .rename, .delete, .revoke], queue: Self.events)
-
-    source.setEventHandler(handler: changed)
-    source.setCancelHandler { Darwin.close(descriptor) }
-    source.activate()
-
-    let watching = Cancellation(source: source)
-
-    return .success(LookupWatch { watching.source.cancel() })
-  }
-
-  private struct Cancellation: @unchecked Sendable {
-    let source: any DispatchSourceFileSystemObject
   }
 
   static func kind(mode: mode_t) -> LookupKind {

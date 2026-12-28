@@ -135,7 +135,7 @@ extension TextViewerApplet: AppletCommandHandling {
     var made: AppletTabID?
 
     let took = try host?.applet(self, take: .opening, for: command.budget) {
-      let file = URL(fileURLWithPath: real)
+      let file = URL(fileURLWithPath: real, isDirectory: false)
 
       made = addTab(
         opening: file, startDirectory: SourceStartDirectory.of(file, isFolder: false), for: caller)

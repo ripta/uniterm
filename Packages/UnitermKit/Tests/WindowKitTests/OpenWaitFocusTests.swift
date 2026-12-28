@@ -3,6 +3,7 @@ import AppletKit
 import DirectoryResolution
 import PaneModel
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import DataViewerApplet
@@ -240,10 +241,14 @@ final class OpenWaitFocusTests: XCTestCase {
     ).write(to: map)
 
     let path = folder.path
-    let textViewer = TextViewerApplet(startDirectory: path, directories: .testing())
-    let imageViewer = ImageViewerApplet(startDirectory: path, directories: .testing())
-    let dataViewer = DataViewerApplet(startDirectory: path, directories: .testing())
-    let mapViewer = MapViewerApplet(startDirectory: path, directories: .testing())
+    let textViewer = TextViewerApplet(
+      startDirectory: path, directories: .testing(), sources: .testing())
+    let imageViewer = ImageViewerApplet(
+      startDirectory: path, directories: .testing(), sources: .testing())
+    let dataViewer = DataViewerApplet(
+      startDirectory: path, directories: .testing(), sources: .testing())
+    let mapViewer = MapViewerApplet(
+      startDirectory: path, directories: .testing(), sources: .testing())
     let explorer = FileExplorerApplet(
       showing: path, home: DirectoryResolver.testing().home,
       lister: FolderLister(looking: liveLookupPool()))
@@ -296,10 +301,17 @@ final class OpenWaitFocusTests: XCTestCase {
     let path = fixture.routing.directory.path
 
     let viewers: [(String, any Applet)] = [
-      ("text", TextViewerApplet(startDirectory: path, directories: .testing())),
-      ("image", ImageViewerApplet(startDirectory: path, directories: .testing())),
-      ("data", DataViewerApplet(startDirectory: path, directories: .testing())),
-      ("map", MapViewerApplet(startDirectory: path, directories: .testing())),
+      (
+        "text", TextViewerApplet(startDirectory: path, directories: .testing(), sources: .testing())
+      ),
+      (
+        "image",
+        ImageViewerApplet(startDirectory: path, directories: .testing(), sources: .testing())
+      ),
+      (
+        "data", DataViewerApplet(startDirectory: path, directories: .testing(), sources: .testing())
+      ),
+      ("map", MapViewerApplet(startDirectory: path, directories: .testing(), sources: .testing())),
     ]
 
     for (name, applet) in viewers {
@@ -340,10 +352,17 @@ final class OpenWaitFocusTests: XCTestCase {
     let path = fixture.routing.directory.path
 
     let viewers: [(String, any Applet)] = [
-      ("text", TextViewerApplet(startDirectory: path, directories: .testing())),
-      ("image", ImageViewerApplet(startDirectory: path, directories: .testing())),
-      ("data", DataViewerApplet(startDirectory: path, directories: .testing())),
-      ("map", MapViewerApplet(startDirectory: path, directories: .testing())),
+      (
+        "text", TextViewerApplet(startDirectory: path, directories: .testing(), sources: .testing())
+      ),
+      (
+        "image",
+        ImageViewerApplet(startDirectory: path, directories: .testing(), sources: .testing())
+      ),
+      (
+        "data", DataViewerApplet(startDirectory: path, directories: .testing(), sources: .testing())
+      ),
+      ("map", MapViewerApplet(startDirectory: path, directories: .testing(), sources: .testing())),
       (
         "explorer",
         FileExplorerApplet(

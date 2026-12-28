@@ -12,10 +12,15 @@ public enum LookupFolderResolver {
     { folder in await resolve(folder, over: pool) }
   }
 
-  static func resolve(_ folder: String, over pool: LookupPool) async -> FolderResolution {
+  static func resolve(
+    _ folder: String, over pool: LookupPool, for asker: LookupAsker = .noPane,
+    priority: LookupPriority = .normal, again: Bool = false
+  ) async -> FolderResolution {
     guard let path = LookupPath(folder) else { return .gone }
 
-    return resolution(of: await pool.answer(.open(path), for: .noPane))
+    return resolution(
+      of: await pool.answer(
+        .open(path), for: asker, priority: priority, skippingRestartWait: again))
   }
 
   static func resolution(of answer: LookupAnswer) -> FolderResolution {

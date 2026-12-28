@@ -3,6 +3,7 @@ import AppletTestSupport
 import DirectoryTestSupport
 import Foundation
 import GeoData
+import SourceTestSupport
 import XCTest
 import os
 
@@ -50,7 +51,8 @@ final class MapKeptFileTests: XCTestCase {
   private func rig() async throws -> Rig {
     let scratch = try GeoScratch(self)
     let file = try scratch.write("a.geojson", Self.collection("A"))
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
 
     applet.host = host
@@ -284,7 +286,8 @@ final class MapKeptFileTests: XCTestCase {
       let scratch = try GeoScratch(self)
       let file = try scratch.write("a.geojson", Self.collection("A"))
       let moved = scratch.url.appendingPathComponent("moved.geojson")
-      let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+      let applet = MapViewerApplet(
+        startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
       let host = RecordingHost()
       let context = isOwn ? "its own bytes" : "another map"
 
@@ -504,7 +507,7 @@ final class MapKeptFileTests: XCTestCase {
     try write("Back", to: rig.file)
 
     let reopened = try MapViewerApplet(
-      restoring: description, directories: DirectoryResolver.testing())
+      restoring: description, directories: DirectoryResolver.testing(), sources: .testing())
     addTeardownBlock { @MainActor in reopened.close() }
     reopened.start(origin: .user)
 
@@ -659,7 +662,7 @@ final class MapKeptFileTests: XCTestCase {
     try write("Back", to: rig.file)
 
     let reopened = try MapViewerApplet(
-      restoring: description, directories: DirectoryResolver.testing())
+      restoring: description, directories: DirectoryResolver.testing(), sources: .testing())
     addTeardownBlock { @MainActor in reopened.close() }
     reopened.start(origin: .user)
 
@@ -685,7 +688,7 @@ final class MapKeptFileTests: XCTestCase {
     MapViewerApplet, RecordingHost
   ) {
     let applet = try MapViewerApplet(
-      restoring: description, directories: DirectoryResolver.testing())
+      restoring: description, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
 
     applet.host = host
@@ -774,7 +777,7 @@ final class MapKeptFileTests: XCTestCase {
     try Trouble.removed.strike(rig.file)
 
     let reopened = try MapViewerApplet(
-      restoring: description, directories: DirectoryResolver.testing())
+      restoring: description, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     var asked = 0
 
@@ -797,7 +800,8 @@ final class MapKeptFileTests: XCTestCase {
   func testASaveBeforeTheReopenedTabReadsItsFileDoesNotReportSuccess() async throws {
     let rig = try await editedRig()
     let reopened = try MapViewerApplet(
-      restoring: rig.applet.describe(), directories: DirectoryResolver.testing())
+      restoring: rig.applet.describe(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     addTeardownBlock { @MainActor in reopened.close() }
 
     let saved = await reopened.selected.save()
@@ -819,7 +823,7 @@ final class MapKeptFileTests: XCTestCase {
         MapViewerPane.undoPart(
           closed: [], unsaved: [0: UnsavedPins(document: pins, base: rig.saved, path: other)])))
     let reopened = try MapViewerApplet(
-      restoring: description, directories: DirectoryResolver.testing())
+      restoring: description, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
 
     reopened.host = host
@@ -868,7 +872,8 @@ final class MapKeptFileTests: XCTestCase {
     let scratch = try GeoScratch(self)
     let file = try scratch.write("a.geojson", Self.collection("A"))
     let moved = scratch.url.appendingPathComponent("moved.geojson")
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     applet.replaceSource(with: file, startDirectory: scratch.url.path)
     await applet.opening?.value
@@ -897,7 +902,8 @@ final class MapKeptFileTests: XCTestCase {
   ) {
     let rig = try await editedRig()
     let reopened = try MapViewerApplet(
-      restoring: rig.applet.describe(), directories: DirectoryResolver.testing())
+      restoring: rig.applet.describe(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     let host = RecordingHost()
 
     reopened.host = host
@@ -1013,7 +1019,8 @@ final class MapKeptFileTests: XCTestCase {
   ) {
     let scratch = try GeoScratch(self)
     let file = try scratch.write(name, Self.collection("A"))
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     applet.replaceSource(with: file, startDirectory: scratch.url.path)
     await applet.opening?.value
@@ -1200,7 +1207,8 @@ final class MapKeptFileTests: XCTestCase {
     let scratch = try GeoScratch(self)
     let outside = try scratch.write("a.geojson", Self.collection("A"))
     let file = try trash(outside, in: scratch)
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     applet.replaceSource(with: file, startDirectory: scratch.url.path)
     await applet.opening?.value
@@ -1230,7 +1238,8 @@ final class MapKeptFileTests: XCTestCase {
 
     try Data(Self.collection("A").utf8).write(to: file)
 
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     var moved: NSURL?
 
     applet.replaceSource(with: file, startDirectory: mount.path)
@@ -1341,7 +1350,7 @@ final class MapKeptFileTests: XCTestCase {
     try Trouble.removed.strike(rig.file)
 
     let reopened = try MapViewerApplet(
-      restoring: description, directories: DirectoryResolver.testing())
+      restoring: description, directories: DirectoryResolver.testing(), sources: .testing())
     addTeardownBlock { @MainActor in reopened.close() }
 
     let tab = reopened.selected

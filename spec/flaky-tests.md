@@ -3753,6 +3753,21 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - N is not counted yet.
 - Status: fixed, awaiting clean CI runs.
 
+### The image viewer package tests, stuck once held folder scans had every pool thread
+
+- Seen: 2026-12-28, once, in CI `package (1)` attempt 4 of #335, run 52281207178, on a GitHub runner with 3 cores.
+- Evidence: `ImageViewerControlTests.testEndingTheGrantLeavesAUsersReloadOfAFolderADriverShowed` failed with "the user's
+  Reload never ended". Then 31 more tests of that class and `ImageViewerNavigationTests` timed out, and the process
+  crashed on an index in a listing that never came. The crash report shows all 3 threads of Swift's cooperative pool
+  waiting at the same line of `driverShowedPartlyListedFolder`.
+- Cause: the tests. A held scan blocked its pool thread until a new `Task` signalled it, and that `Task` needed a pool
+  thread too. The test before leaves one held scan, and this test holds two. With 3 cores that is every thread.
+- Reproduced: on the test VM, which has 6 cores, with 3 pool threads taken up. The same 11 tests of
+  `ImageViewerControlTests` failed as in CI. With the fix, all 283 tests of `ImageViewerAppletTests` passed there.
+- Fix: "Let a test release a held folder scan without a pool thread". `ScanHold` is signalled by the test itself.
+- N is not counted yet.
+- Status: fixed, awaiting clean CI runs.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`

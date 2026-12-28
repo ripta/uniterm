@@ -29,8 +29,7 @@ final class LookupPoolLinkTests: XCTestCase {
     return base + "/scope"
   }
 
-  /// What a lookup that follows no link reported first: its answer, or nothing when it set up a
-  /// watch, which gives no answer of its own.
+  /// What a lookup that follows no link was answered.
   private func answerToALinkLookup(_ lookup: Lookup, _ pool: LookupPool) async throws
     -> LookupAnswer?
   {
@@ -40,16 +39,9 @@ final class LookupPoolLinkTests: XCTestCase {
     reported.assertForOverFulfill = false
 
     let ticket = pool.start(lookup, for: .pane, links: .report) { event in
-      switch event {
-      case .finished(let found):
+      if case .finished(let found) = event {
         answer.withLock { $0 = found }
         reported.fulfill()
-
-      case .watching:
-        reported.fulfill()
-
-      default:
-        break
       }
     }
 
@@ -63,23 +55,34 @@ final class LookupPoolLinkTests: XCTestCase {
   /// or anything else that is not the path asked about or a beginning of it.
   func testALookupThatFollowsNoLinkTellsOfItAndSendsNothingPastThePathAskedAbout() async throws {
     let scope = try makeScope()
-    let cases: [(lookup: (LookupPath) -> Lookup, path: String, link: String, target: String)] = [
-      ({ .open($0) }, "/out/secret", "/out", "../outside"),
-      ({ .open($0) }, "/inner/secret", "/inner/secret", base + "/outside/secret"),
-      (
-        { .info($0, followsLink: true) }, "/inner/secret", "/inner/secret", base + "/outside/secret"
-      ),
-      ({ .info($0, followsLink: false) }, "/out/secret", "/out", "../outside"),
-      ({ .list($0, watch: nil) }, "/out", "/out", "../outside"),
-      ({ .reach(in: $0, names: [Data("secret".utf8)]) }, "/out", "/out", "../outside"),
-      ({ .watch($0, target: .file) }, "/out/secret", "/out", "../outside"),
-    ]
+    let cases:
+      [(
+        lookup: (LookupPath, LookupPool) -> Lookup, path: String, link: String, target: String
+      )] = [
+        ({ path, _ in .open(path) }, "/out/secret", "/out", "../outside"),
+        ({ path, _ in .open(path) }, "/inner/secret", "/inner/secret", base + "/outside/secret"),
+        (
+          { path, _ in .info(path, followsLink: true) }, "/inner/secret", "/inner/secret",
+          base + "/outside/secret"
+        ),
+        ({ path, _ in .info(path, followsLink: false) }, "/out/secret", "/out", "../outside"),
+        ({ path, _ in .list(path, watch: nil) }, "/out", "/out", "../outside"),
+        (
+          { path, _ in .reach(in: path, names: [Data("secret".utf8)]) }, "/out", "/out",
+          "../outside"
+        ),
+        (
+          { path, pool in .watch(path, watch: pool.makeWatch { _ in }) }, "/out/secret", "/out",
+          "../outside"
+        ),
+      ]
 
     for (lookup, path, link, target) in cases {
       let sent = SentMessages()
       let pool = liveLookupPool { sent.add($0) }
       let asked = scope + path
-      let answer = try await answerToALinkLookup(lookup(try XCTUnwrap(LookupPath(asked))), pool)
+      let answer = try await answerToALinkLookup(
+        lookup(try XCTUnwrap(LookupPath(asked)), pool), pool)
 
       guard case .yes(.link(let at, let found)) = answer else {
         XCTFail("\(String(describing: answer)) for \(asked)")
@@ -88,7 +91,8 @@ final class LookupPoolLinkTests: XCTestCase {
 
       XCTAssertEqual(at.text, scope + link, path)
       XCTAssertEqual(String(decoding: found, as: UTF8.self), target, path)
-      XCTAssertEqual(sent.all.count, 1, path)
+      // A watch that was refused is also stopped, which names no path.
+      XCTAssertEqual(sent.all.filter { !$0.path.isEmpty }.count, 1, path)
 
       for message in sent.all {
         XCTAssertTrue((asked + "/").hasPrefix(message.path + "/"), "\(message.path) for \(path)")
@@ -335,8 +339,9 @@ extension LookupAppMessage {
   /// The path a request names, or nothing for one that names none.
   fileprivate var path: String {
     switch self {
-    case .info(_, let path), .list(_, _, let path), .watch(_, _, let path), .open(_, let path),
-      .openHeld(_, let path), .makeBookmark(_, let path), .reach(_, let path, _):
+    case .info(_, let path), .list(_, _, let path, _), .watch(_, _, let path), .open(_, let path),
+      .openHeld(_, let path), .openMember(_, let path, _), .makeBookmark(_, let path),
+      .reach(_, let path, _):
       return String(decoding: path.bytes, as: UTF8.self)
 
     case .hello, .stop, .resolveBookmark, .withdraw:
@@ -356,5 +361,64 @@ private final class SentMessages: @unchecked Sendable {
     if case .hello = message { return }
 
     lock.withLock { messages.append(message) }
+  }
+}
+
+/// The folder a request names, on the way through links, sent to real helpers.
+final class LookupPoolFolderTests: XCTestCase {
+  private var base = ""
+
+  override func setUpWithError() throws {
+    base = try scratchFolder(self)
+
+    let manager = FileManager.default
+
+    for name in ["/listed", "/elsewhere"] {
+      try manager.createDirectory(atPath: base + name, withIntermediateDirectories: true)
+    }
+
+    XCTAssertTrue(manager.createFile(atPath: base + "/listed/own", contents: Data("o".utf8)))
+    XCTAssertTrue(manager.createFile(atPath: base + "/elsewhere/kept", contents: Data("k".utf8)))
+    XCTAssertEqual(symlink("../elsewhere/kept", base + "/listed/link"), 0)
+    XCTAssertEqual(symlink("listed", base + "/alias"), 0)
+  }
+
+  private func identity(_ path: String, _ pool: LookupPool) async throws -> LookupFolderID {
+    let answer = await pool.answer(.info(LookupPath(path)!, followsLink: true), for: .pane)
+
+    guard case .yes(.info(let info, _)) = answer else {
+      throw XCTSkip("\(path) was not found")
+    }
+
+    return LookupFolderID(device: info.device, inode: info.inode)
+  }
+
+  private func opens(_ path: String, in folder: LookupFolderID, _ pool: LookupPool) async -> String
+  {
+    let answer = await pool.answer(.openHeld(LookupPath(path)!), for: .pane, folder: folder)
+
+    switch answer {
+    case .yes(.opened): return "opened"
+    case .no(.otherFolder): return "other folder"
+    default: return "\(answer)"
+    }
+  }
+
+  /// Catches the folder lost on the way through a link above it, which would open a name in any
+  /// folder the link leads to, and a listed link refused because its file is in another folder.
+  func testTheFolderHoldsThroughALinkAboveItAndNotPastAListedLink() async throws {
+    let pool = liveLookupPool()
+    let listed = try await identity(base + "/listed", pool)
+    let elsewhere = try await identity(base + "/elsewhere", pool)
+
+    let member = await opens(base + "/alias/own", in: listed, pool)
+    let wrong = await opens(base + "/alias/own", in: elsewhere, pool)
+    let link = await opens(base + "/listed/link", in: listed, pool)
+    let wrongLink = await opens(base + "/listed/link", in: elsewhere, pool)
+
+    XCTAssertEqual(member, "opened")
+    XCTAssertEqual(wrong, "other folder")
+    XCTAssertEqual(link, "opened")
+    XCTAssertEqual(wrongLink, "other folder")
   }
 }

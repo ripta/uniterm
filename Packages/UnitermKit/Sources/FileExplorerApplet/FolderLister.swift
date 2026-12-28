@@ -425,9 +425,6 @@ public final class FolderLister: Sendable {
 
       case .finished(let answer):
         finish(answer)
-
-      case .watching, .changed, .watchLost:
-        break
       }
     }
 

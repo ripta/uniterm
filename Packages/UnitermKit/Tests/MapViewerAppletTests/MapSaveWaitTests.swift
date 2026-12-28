@@ -6,6 +6,7 @@ import DirectoryTestSupport
 import Foundation
 import GeoData
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -45,7 +46,8 @@ final class MapSaveWaitTests: XCTestCase {
       try scratch.write($0, GeoFixtures.collection([GeoFixtures.point($0, 1, 1)]))
     }
     let originals = try files.map { try Data(contentsOf: $0) }
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let host = RecordingHost()
     applet.host = host
     applet.start(origin: .user)

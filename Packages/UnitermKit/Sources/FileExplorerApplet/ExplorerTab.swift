@@ -61,7 +61,7 @@ final class ExplorerTab: ViewerTab {
 
   /// How long after a tab set a lost watch up by itself before it may do so again, so a drive that
   /// sticks each time never has helpers ended and started in a loop.
-  static let recoveryRenewal = 60.0
+  static let recoveryRenewal = RecoveryPace.interval
 
   /// Why a folder is listed again.
   enum RefreshReason {
@@ -166,7 +166,7 @@ final class ExplorerTab: ViewerTab {
   private var watchIsLost = false
 
   /// Set from an automatic recovery until another may be made.
-  private var recoveryWait: (any ScheduledWork)?
+  private lazy var recoveryPace = RecoveryPace(scheduler: scheduler)
 
   /// True while the listing that runs was started to recover a lost watch, with nobody asking.
   private var isRecovering = false
@@ -579,7 +579,8 @@ final class ExplorerTab: ViewerTab {
     guard !closed, generation == watchGeneration else { return }
 
     switch event {
-    case .changed, .lost(.crashed):
+    // Only the watch of a name says `unwatched`, and listing again says why.
+    case .changed, .lost(.crashed), .lost(.unwatched):
       refresh(.event)
 
     case .lost(.ended):
@@ -593,16 +594,11 @@ final class ExplorerTab: ViewerTab {
 
   /// Sets a lost watch up again, when this tab may do so by itself.
   private func recoverIfDue() {
-    guard !closed, watchIsLost, recoveryWait == nil, folder.state == .shown, listing != nil,
-      isFocused()
+    guard !closed, watchIsLost, folder.state == .shown, listing != nil, isFocused(),
+      recoveryPace.begin(elapsed: { [weak self] in self?.recoverIfDue() })
     else { return }
 
     watchIsLost = false
-    recoveryWait = scheduler.schedule(after: Self.recoveryRenewal) { [weak self] in
-      self?.recoveryWait = nil
-      self?.recoverIfDue()
-    }
-
     read(showingAsItArrives: false)
     isRecovering = true
   }
@@ -643,8 +639,7 @@ final class ExplorerTab: ViewerTab {
   private func userAsked() {
     watchIsLost = false
     isRecovering = false
-    recoveryWait?.cancel()
-    recoveryWait = nil
+    recoveryPace.reset()
     watch?.renew()
   }
 
@@ -780,8 +775,7 @@ final class ExplorerTab: ViewerTab {
     closed = true
     watch?.stop()
     watch = nil
-    recoveryWait?.cancel()
-    recoveryWait = nil
+    recoveryPace.reset()
     links?.stop()
     links = nil
     pendingCheck?.cancel()

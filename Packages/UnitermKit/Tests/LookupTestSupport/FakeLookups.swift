@@ -42,10 +42,17 @@ public struct FakeOpened: Sendable {
   /// The open file, which the pool takes over, or nil for a folder.
   public var descriptor: Int32?
 
-  public init(info: LookupInfo, realPath: String? = nil, descriptor: Int32? = nil) {
+  /// What the volume of what was opened says of itself.
+  public var isCaseSensitive: Bool
+
+  public init(
+    info: LookupInfo, realPath: String? = nil, descriptor: Int32? = nil,
+    isCaseSensitive: Bool = true
+  ) {
     self.info = info
     self.realPath = realPath
     self.descriptor = descriptor
+    self.isCaseSensitive = isCaseSensitive
   }
 
   /// A folder that is there.
@@ -228,7 +235,7 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
 
     func send(_ message: LookupAppMessage) {
       switch message {
-      case .list(let request, let watch, let path):
+      case .list(let request, let watch, let path, _):
         let watcher = watch == 0 ? nil : watcher(watch)
 
         run(request) { call in self.answer(request, watcher, Self.text(path), call) }
@@ -262,8 +269,11 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
       case .openHeld(let request, let path):
         runOpening(request, holdingFolder: true) { self.open(Self.text(path)) }
 
-      case .stop(let request):
-        lock.withLock { watchers.removeValue(forKey: request) }?.stop()
+      case .openMember(let request, let path, _):
+        runOpening(request) { self.open(Self.text(path)) }
+
+      case .stop(let watch):
+        lock.withLock { watchers.removeValue(forKey: watch) }?.stop()
 
       case .withdraw(let request):
         lock.withLock { calls[request] }?.withdraw()
@@ -310,7 +320,7 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
           guard let self else { return }
 
           replies.sync {
-            if !isDead { events(.message(LookupIncoming(message: .changed(request: number)))) }
+            if !isDead { events(.message(LookupIncoming(message: .changed(watch: number)))) }
           }
         }
         watchers[number] = watcher
@@ -355,7 +365,8 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
         switch found {
         case .success(let opened):
           var facts = LookupOpenedFacts(
-            info: opened.info, realPath: opened.realPath.flatMap { LookupPath($0) })
+            info: opened.info, realPath: opened.realPath.flatMap { LookupPath($0) },
+            isCaseSensitive: opened.isCaseSensitive)
           var descriptor = opened.descriptor
 
           if holdingFolder, opened.info.kind == .folder, let path = opened.realPath {

@@ -5,6 +5,7 @@ import AtomicFile
 import DirectoryTestSupport
 import Foundation
 import GeoData
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -29,7 +30,8 @@ final class MapSaveRaceTests: XCTestCase {
   private func rig() async throws -> Rig {
     let scratch = try GeoScratch(self)
     let file = try scratch.write("a.geojson", Self.collection("A"))
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
 
     applet.replaceSource(with: file, startDirectory: scratch.url.path)
     await applet.opening?.value

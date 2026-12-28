@@ -634,3 +634,110 @@ tab files come last.
   user's.
 - **Crash reports:** the VM listed aborts of the document decoder, image decoder, and list converter helpers. None names
   uniterm. Their cause was not checked.
+
+## M8: viewers' watches, bookmarks, and folder listings
+
+### Bookmarks and the Trash
+
+- **What it does:** the four viewers find a moved file, and learn whether a file is in the Trash, through the lookup
+  helpers. A file that could not be checked is its own answer, with Try Again, also for a restored tab. A map never
+  follows its bookmark on such an answer. A file on a healthy drive opens at once, and its bookmark is renewed after
+  that.
+- **Checks:** `make fmt`, `make lint`, and `make check` pass. The full package run on the final files had 8,893 tests,
+  49 skipped and no failures. The sandbox run had 34 tests, the fuzz run 37, and five UI classes 118, all with no
+  failures. Those three ran before one test file's last edit, and no product file changed after them.
+- **First full run after the rebase:** this part's first package run was also the first on the rebased branch, and it
+  had no failures.
+- **Probe:** in the VM, `getRelationship` in the helper's sandbox told a file in the Trash from an ordinary one, on the
+  startup disk and on a disk image. The VM has System Integrity Protection off, so a Trash that macOS protects from the
+  helper was not tried.
+- **Review:** no way was found for a map to take on a path that the user did not open. Five problems were fixed. A URL
+  built without its kind looked at the disk on the main thread. A replaced map load was reported as a failure. A closed
+  map tab kept a stuck helper alive. A damaged bookmark offered a Try Again that could not work. One As built line was
+  wrong.
+- **New check:** `scripts/check-file-url-kind.sh` runs in `make check`, and refuses a file URL built without its kind in
+  the viewers, WindowKit, and SourceAccess.
+- **Best guesses:** a bookmark is asked of the drive that it names while that drive is mounted. This was not tried with
+  a frozen share. A bookmark is kept unless it is known to name another file. The rest are in the Decision Log.
+- **Still open:** `appendingPathComponent` can look at the disk in the same way, and those calls were not swept.
+
+### The helper's watches of files
+
+- **What it does:** a lookup helper can watch one file by its name. It holds the file and its folder, watches again
+  after a rename or a replacement, and reports a change of mode or owner. Nothing in the app uses it yet. File and
+  folder watches now share one set of crash rules.
+- **Measured:** the helper raises its own open-file limit to 10,240. A helper that was started with a limit of 256 then
+  held 5,118 watches.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 8,923 tests,
+  49 skipped and no failures. The sandbox run had 36 tests and no failures. Fuzz had 37 tests and `FileExplorerUITests`
+  12, with no failures, both before the review fixes. No message changed after them.
+- **Signal 11 on the way:** four package runs crashed in one text viewer test, while clean builds passed. Five test
+  targets built a type of `LookupServing` through a default argument without naming that module, so an incremental build
+  kept their old objects. `Package.swift` now names it, in a commit of its own. The crash was reproduced on purpose, and
+  is gone with the fix and no clean build. CI builds from scratch, so it could not meet this. Other default arguments of
+  the same kind were not looked for.
+- **Review:** one bug, in a watch that is lost while it is asked for again. The helper kept a watch that uniterm did not
+  know of. It is fixed. Four statements and comments were corrected.
+- **Best guesses:** a file that macOS refuses to open is looked at again, at waits that double from 0.5 to 5 seconds,
+  for as long as the watch lasts. One bad file can end healthy watches on its drive, which return in turns. This is a
+  new entry under ADR Deviations.
+
+### Text and map viewers' watches
+
+- **What it does:** a text or map tab follows its file through the drive's lookup helper. uniterm itself makes no file
+  call for it, and holds no descriptor. Each link on the path is watched, and so is the final file. A change of
+  permissions or owner now counts, which closes the bug on permissions.
+- **When following stops:** a tab says "Not following changes" when its helper kept crashing, or when it may not open
+  the folder. Reload brings the watch back. After uniterm ended a helper, the shown tab of the focused pane recovers by
+  itself, at most once in 60 seconds. A hidden tab recovers when it is selected or its pane gains the keyboard.
+- **Frozen NFS server in the VM:** with a text tab and a map tab on the share, a change to a local file showed after
+  0.19 seconds. The two tabs closed in 0.03 seconds, and the share's helper was gone after 4.0 seconds. This was before
+  the review fixes and was not repeated. SMB was not tried.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 8,967 tests,
+  49 skipped and no failures. `MapViewerUITests` and `TextViewerUITests` had 60 tests and no failures. Before the last
+  two small fixes, those two classes with `FileExplorerUITests`, `ImageViewerUITests`, and `DataViewerUITests` had 113
+  tests, the sandbox run 36, and fuzz 37, with no failures. The scope widened to the image and data viewers, since they
+  share the tab container.
+- **Reviews:** two. Neither found a way to lose a map edit or to save over a foreign change. Fixed after them: hidden
+  tabs that recovered by themselves, a script's reload that reset the crash count, a skipped wait that an automatic try
+  took over, a map with no way to ask for its watch, and a folder that can be searched but not listed.
+- **An older fault, fixed:** the map's message and its buttons had no panel behind them, since the box had no height.
+- **A flake, fixed:** a browser scroll test read the page's log before the page had heard of the wheel. It failed once,
+  in a full package run. The fix is a commit of its own, with an entry in `spec/flaky-tests.md`.
+- **Best guesses:** only permission errors give a watch up at once. Other failures are tried again, at waits up to 5
+  seconds, and the tab says nothing meanwhile. After a refusal, access that returns is noticed only on Reload. The
+  keyboard that arrives at a pane counts as the user's arrival, even when a program moved it there.
+- **The check of file URLs:** `scripts/check-file-url-kind.sh` now sees a call inside a string interpolation. One call
+  in the image viewer is corrected. This is a commit of its own.
+
+### Images, and the end of M8
+
+- **What it does:** the image viewer lists its folder, steps, prefetches, and opens images through the drive's lookup
+  helper. uniterm holds no descriptor for the folder. A step that could not be checked keeps the shown image and offers
+  Try Again. After half a second of waiting, the status bar says which image is being opened.
+- **Frozen servers in the VM:** with a text tab, a map tab, and an image folder on the share, a step in a local folder
+  and the closing of each tab were taken at once. uniterm quit in 0.2 seconds on NFS and on SMB. On NFS the share's
+  helper was gone within 8 seconds of the last close. On SMB one ended helper stayed until the server answered, and was
+  gone 7 to 14 seconds after that. The first runs were before the review fixes. The waiting step and a slideshow were
+  repeated on NFS after them.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 9,014 tests,
+  49 skipped and no failures. `ImageViewerUITests` and `PresentationUITests` had 30 tests and no failures. Before the
+  last round, those two with `FileOpenUITests` had 47 tests, the sandbox run 36, and fuzz 37, with no failures.
+- **Reviews:** two, and an ADR check over all of M8. No way was found for a program to read more than before. Fixed
+  after them: a program's folder that was renamed emptied the listing, a script's step that failed never ended its
+  handle, a failed new listing left the wrong name, a step during a new listing was overridden, and Reload did not try
+  an unchecked image again.
+- **An older bug, fixed:** an image that loads aside could be asked for twice, and a refused one crashed uniterm. One
+  test failed under load and led to it. The fix is a commit of its own.
+- **Accepted check not fully met:** "steps through a folder's images as before". As built lists the differences. The
+  user has not ruled.
+- **Not built:** the image viewer watched neither its folder nor its image before, so there was no watch to move. Adding
+  one is the user's decision.
+- **Questions for the user:** whether the image viewer should watch its folder and image, and whether the messages of a
+  restored tab should show on the status bar once the user acts in it.
+- **ADR candidate:** something that could not be checked is an answer of its own. It is never read as missing, empty,
+  allowed, or refused. It started before M8.
+- **A false alarm:** a text file on the SMB test share showed a wrong last byte. The test server had written it so, as a
+  comparison of the bytes shows.
+- **M8 is done.** The commits are the ones under the headings above, and "Open and step through images in the lookup
+  helpers".

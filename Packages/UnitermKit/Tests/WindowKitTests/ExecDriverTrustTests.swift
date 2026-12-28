@@ -11,6 +11,7 @@ import GeoData
 import PaneModel
 import ScriptTestSupport
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -469,7 +470,8 @@ final class ExecDriverTrustTests: XCTestCase {
     try await trustIdentity(of: package)
 
     fixture.nextApplet = {
-      MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+      MapViewerApplet(
+        startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     }
 
     let (controller, pane) = try await start(

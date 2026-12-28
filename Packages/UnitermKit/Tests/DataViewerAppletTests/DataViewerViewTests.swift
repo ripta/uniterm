@@ -1,5 +1,6 @@
 import AppKit
 import DirectoryTestSupport
+import SourceTestSupport
 import TableData
 import Theme
 import XCTest
@@ -48,7 +49,8 @@ final class DataViewerViewTests: XCTestCase {
     let file = try scratch.write(
       "kinds.json", #"[{"name":"ann","list":[1,2],"gone":null,"n":3}]"#)
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     _ = hosted(applet.view)
 
     applet.apply(.latte)
@@ -83,7 +85,8 @@ final class DataViewerViewTests: XCTestCase {
     let scratch = try Scratch(self)
     let file = try scratch.write("a.csv", "name\nann\n")
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     _ = hosted(applet.view)
 
     applet.apply(.latte)
@@ -125,7 +128,8 @@ final class DataViewerViewTests: XCTestCase {
     let scratch = try Scratch(self)
     let file = try wideJSON(scratch)
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     let window = hosted(applet.view, width: 900, height: 500)
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
@@ -173,7 +177,8 @@ final class DataViewerViewTests: XCTestCase {
     let scratch = try Scratch(self)
     let file = try scratch.write("people.csv", "name\nann\n")
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
 
@@ -200,7 +205,8 @@ final class DataViewerViewTests: XCTestCase {
     let file = try scratch.write(
       "a.csv", "id,city,note\n1,Lisbon,short\n22,Ulaanbaatar,\(long)\n")
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     _ = hosted(applet.view)
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
@@ -223,7 +229,8 @@ final class DataViewerViewTests: XCTestCase {
     let scratch = try Scratch(self)
     let file = try scratch.write("a.csv", "n\n1111111111\n2\n")
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     _ = hosted(applet.view)
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
@@ -242,7 +249,8 @@ final class DataViewerViewTests: XCTestCase {
     let scratch = try Scratch(self)
     let file = try scratch.write("a.csv", "id,city\n1,Lisbon\n2,Oslo\n")
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     _ = hosted(applet.view)
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
@@ -265,7 +273,8 @@ final class DataViewerViewTests: XCTestCase {
     let scratch = try Scratch(self)
     let file = try scratch.write("a.csv", "name,amount\nann,3\nbob,1250.5\n")
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     _ = hosted(applet.view)
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
@@ -303,6 +312,7 @@ final class DataViewerViewTests: XCTestCase {
     let pasteboard = privatePasteboard()
     let applet = DataViewerApplet(
       startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing(),
       pasteboard: pasteboard)
     _ = hosted(applet.view)
 
@@ -328,6 +338,7 @@ final class DataViewerViewTests: XCTestCase {
     let file = try scratch.write("a.json", #"[{"n":12,"list":[1],"gone":null}]"#)
     let applet = DataViewerApplet(
       startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing(),
       pasteboard: privatePasteboard())
     _ = hosted(applet.view)
 
@@ -362,7 +373,7 @@ final class DataViewerViewTests: XCTestCase {
     var asked = 0
     let applet = DataViewerApplet(
       startDirectory: scratch.url.path, budget: makeBudget(),
-      directories: DirectoryResolver.testing(),
+      directories: DirectoryResolver.testing(), sources: .testing(),
       picker: { _, _ in
         asked += 1
         return [second]
@@ -408,7 +419,8 @@ final class DataViewerViewTests: XCTestCase {
   func testAWideTableShowsTheColumnArrowsAndTheyReachBothEdges() async throws {
     let scratch = try Scratch(self)
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     let window = hosted(applet.view, width: 900, height: 500)
 
     try applet.replaceSource(with: try wideJSON(scratch), startDirectory: scratch.url.path)
@@ -443,7 +455,8 @@ final class DataViewerViewTests: XCTestCase {
 
     let file = try scratch.write("tall.csv", text)
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     let window = hosted(applet.view, width: 600, height: 300)
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
@@ -498,7 +511,8 @@ final class DataViewerViewTests: XCTestCase {
     let scratch = try Scratch(self)
     let file = try scratch.write("a.csv", "city\nRome\nRomeo\n")
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     _ = hosted(applet.view)
 
     applet.apply(.latte)
@@ -529,7 +543,8 @@ final class DataViewerViewTests: XCTestCase {
     let scratch = try Scratch(self)
     let file = try scratch.write("a.csv", "city\nOSLO\nLisbon\nRome\n")
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     _ = hosted(applet.view)
 
     applet.apply(.latte)
@@ -573,7 +588,7 @@ final class DataViewerViewTests: XCTestCase {
     let file = try scratch.write("big.csv", text)
     let applet = DataViewerApplet(
       startDirectory: nil, budget: TableBudget(limit: 40_000, floor: 8_000), pageTarget: 2_000,
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
     _ = hosted(applet.view)
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
@@ -609,7 +624,8 @@ final class DataViewerViewTests: XCTestCase {
     let scratch = try Scratch(self)
     let file = try scratch.write("a.csv", "city\nRome\nRomeo\n")
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
     _ = hosted(applet.view)
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)

@@ -134,6 +134,21 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
   before, and a drive that stops answering after that check still freezes uniterm. See
   [the bug](../bugs/20261226-a-drive-that-stops-answering-just-before-a-driver-starts-freezes-uniterm.md). Run best
   guess, 2026-12-26, which the user has not ruled on.
+- ADR-07 P1: the watches of viewers' files share their drive's helper with folder watches, under the same crash rules.
+  One watch that keeps ending the helper can so give up healthy watches of both kinds on that drive. Run best guess,
+  2026-12-26, which the user has not ruled on.
+- ADR-15 P1: a script's `reload` of a text tab whose watch was given up reads the file again and leaves the watch given
+  up, where the user's Reload follows the file again. Following again skips the wait before a new helper, which the
+  "Retries" section of `CLAUDE.md` lets only a user's own action do. Run best guess, 2026-12-26, which the user has not
+  ruled on.
+
+- ADR-07 P1: a viewer's bookmark lookups, and the image viewer's listings, link lookups, and opens, those of the images
+  of a run's folder included, share their drive's helper and its calls with other panes' lookups. Enough of them stuck on
+  one drive hold back other panes' lookups on that drive. Run best guess, 2026-12-27, which the user has not ruled on.
+- ADR-05 P4: after a viewer's tab has closed, the end of its file watch can still close descriptors, or finish a look at
+  the file, in the helper, and nothing shows it. At most 8 closes run at once in one helper, and each watch holds at most
+  one look. Neither is bounded in time. Such a call does not make a helper stuck, so it can stay until the helper ends.
+  None was seen to hang. Run best guess, 2026-12-27, which the user has not ruled on.
 
 ## Design Decisions (Settled)
 
@@ -996,7 +1011,7 @@ Amended 2026-12-25; see Decision Log.
 
 ### M8: Viewers' watches, bookmarks, and folder listings
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A viewer's watch on a file on a dead drive holds no thread in uniterm, and its stop does not wait.
 - After a crash, a viewer's watch on its file returns at once. After uniterm ends a helper, it returns when the pane is
@@ -1004,6 +1019,167 @@ Amended 2026-12-25; see Decision Log.
 - Viewers' watches, bookmark lookups, and folder listings never take the places kept for a terminal's folder check.
 - A moved file is still found through its bookmark, and a map still tells a file in the Trash from one moved elsewhere.
 - The image viewer steps through a folder's images as before, and a dead drive delays no other folder's.
+
+**As built:**
+
+- M8 is built in four parts. The first moves a viewer's lookups of its stored path and bookmark, and its Trash check,
+  to the helper. The third moves the watches of the text and map viewers. The fourth moves the image viewer's folder
+  listings and its opens.
+- All four viewers find a file again through the helpers, and no viewer falls back to a lookup of its own. The message
+  version is 8.
+- The helper says whether what a bookmark found is in a Trash, and judges it before it opens the file. The read-only
+  profile needed no change. In a macOS 26.6.2 VM, under the shipped profile, the system called a file in the user's
+  Trash and one in a disk image's Trash contained in a Trash, and ordinary files not, with the same answers as without
+  the profile. That VM has System Integrity Protection off, so a Trash that macOS protects from the helper was not
+  tried. A file that the helper may not open is answered with the path the system gave.
+- A bookmark of a link names the link. The pool refuses an empty bookmark and one over 64 KiB, and the viewers treat
+  either as no bookmark.
+- A bookmark is asked of the drive of the volume it names, while something is mounted there. Otherwise the stored path
+  says which drive. That reading the volume from the bookmark asks no file system was not tried against a frozen share.
+- A viewer whose file could not be checked says why and offers Try Again, also for a restored tab. It keeps its stored
+  path and bookmark, and follows nothing.
+- A stored bookmark is kept unless it is known to name another file. When nothing says so and no new one can be made,
+  the stored one stays.
+- A lookup made by a viewer asks as a pane's, outside the places kept for a terminal's folder check. A map's renewal of
+  its bookmark waits in the background.
+- A map that finds its file in a Trash asks about the stored path's folder, to tell a move from a path that already led
+  there. When that folder could not be checked, the answer is "could not be checked".
+- A moved file is stored under the path the helper gave.
+- A lookup of a viewer is withdrawn when its load is replaced or its tab closes. A map also withdraws the lookups of
+  its change check and its bookmark renewal when another file takes the tab. The check itself goes on to that file.
+- A path that is there is shown at once. Its stored bookmark is looked at and renewed afterwards, so a bookmark that
+  names a dead drive holds no file back. A viewer waits for the bookmark before it shows a file only when the path is
+  missing, or when an image's path now holds a folder where it held a file, or the reverse.
+- A bookmark that the system cannot read leads nowhere. It is made again when the path is there, and a missing file is
+  reported as missing. A bookmark on a volume that is not mounted still could not be checked.
+- `make check` refuses a file URL built from a path without its kind in the viewers, WindowKit, and SourceAccess,
+  since the system then looks at the path to learn it.
+- The second part gives the helper the watches that the viewers will use. Nothing in the app asks for one yet. The
+  message version is 9.
+- A watch of a name holds the folder and what stands at the name, each through a descriptor, and tells of a name that
+  comes, goes, or changes, its mode and owner included. A link at the name is watched as itself. A folder that goes and
+  leaves none at its path ends the watch, and the helper says so. So does a shortage of descriptors at a new open of
+  the name.
+- macOS refuses even an event-only open of a file that may not be read, and nothing then says that its mode changed. So
+  a watch looks again at a name that is there and that it could not hold. The waits start at half a second and double up
+  to 5 seconds.
+- Both kinds of watch follow one set of crash rules, with a count, turns, and a limit. The first part's separate file
+  watches are gone.
+- A watch's descriptors close on a bounded queue of the helper's own for such closes, and each watch looks on a queue
+  of its own. A folder's stream still ends on its own queue.
+- The helper raises its soft limit on open files to 10240, or to less when the hard limit or the system's limit for one
+  process is lower. A process is otherwise started with 256. Its profile denies starting programs, so nothing inherits
+  the raised limit.
+- In a macOS 26.6.2 VM, a helper started with a limit of 256 held 5118 watches of files in one folder, at two
+  descriptors each, and refused the next with `EMFILE`. It then used 27 MB of memory.
+- Each change in a folder makes every watch in that folder look at its name once. With thousands of watches in one
+  folder, setting them up while files were added there took too long to finish in two minutes.
+- The third part moves the watches of the text and map viewers to the helper. uniterm no longer opens or looks at a file
+  to watch it, and no viewer falls back to a watcher of its own. The message version is 10.
+- In the VM, a text tab and a map tab held no open descriptor under the folders of their files. By the code, each held
+  two before, or three through a link into another folder. This was not measured before the change.
+- A watch follows each link on the path, up to 32. Each link and the file are watched as names of their own, and each is
+  watched before it is looked at. A rename of a folder above a watched one is still not seen.
+- A folder that is not there, or a name that could not be watched, is tried again after waits that double from half a
+  second to 5 seconds, for as long as the tab watches it. The waits start over once every name has been watched for 10
+  seconds. The first try after a watch is lost this way is at once.
+- After a crash, a watch is asked again at once, and after a second crash soon after it takes turns as a folder watch
+  does. After uniterm ends a helper, it returns when its tab is put in the pane, when the pane gains the keyboard with
+  the tab shown, or when the user asks for the file. That is a text tab's Reload or Try Again, a map's Reload or Save,
+  or the Revert that a save offers. A map's Reload is on while its watch is ended. A window that only comes back on
+  screen does not bring it back.
+- A user's selection of a tab also starts the pace of its recoveries and its count of crashes over. A tab that a close
+  or an open puts in the pane, such as after a script closes the one before it, gets its watch back and resets neither.
+- While the pane has the keyboard, the ended watch of the tab it shows also returns by itself, at most once in 60
+  seconds. A hidden tab's does not. This extends the Pending override on "Panes recover by themselves when a helper goes
+  away" to the viewers. The user has not answered it.
+- A watch that the system refuses with a permission error is given up at once, and the tab says so. A folder that may be
+  searched and not listed is watched like any other. Any other failure to watch is tried again, and the tab says nothing
+  meanwhile.
+- A file replaced by a link that loops, or by a chain of more than 32 links, reads as "Moved or deleted", as before.
+- A program's reload does not start the count of crashes or the pace of recoveries over.
+- The map's box behind its explanation had no size, so the text and its buttons drew straight on the map. That held for
+  Try Again before this part. The box now holds them.
+- A watch that returns is compared with what was last seen, and a difference is reported. A look that could not be
+  checked reports nothing, so it never reads as a removal.
+- A load waits until the watch is set up, or could not be. A file that cannot be watched yet still shows. A map that
+  holds bytes read before its watch was set up checks its file once more after it. The check before a save is unchanged.
+- A change of a file's mode, owner, or group now counts as a change, which closes
+  [the bug on permissions](../bugs/20261225-a-change-of-permissions-alone-is-not-noticed-by-a-file-watch.md). An extended attribute or an access list alone still does not.
+- A watch that is given up says so as "Not following changes" in the status bar. A text tab also warns, and names Reload
+  in the View menu. A map says why on its pane, with a Reload button, and keeps its pins and edits. A script's reload
+  reads a text file again and does not follow it again.
+- A tab that loads while nobody sees it asks for its watch in the background. A restored tab that is not selected does
+  not load until it is, so it asks nothing before that.
+- A check of a file URL's kind now reads inside string interpolations too. A look for calls of
+  `appendingPathComponent` that ask the disk found one, in the image viewer.
+- With a frozen NFS server in the VM, a text tab and a map tab on the share waited, and a change to a local file showed
+  in another tab in 0.2 seconds. Closing the two tabs took 0.03 seconds, and the share's helper was gone 4 seconds later.
+  A frozen SMB server was not tried.
+- The fourth part lists an image folder through the helper, and the helper opens the first image, each step, and each
+  prefetched image. It passes each file open. The message version is 11. The image viewer watches no folder and no file,
+  as before, so it had no watch to move.
+- A listing and each open of an image name the folder that was listed, and the helper refuses another folder at that
+  path. A listed name that is a link is followed, by the drive it leads to.
+- A folder that was renamed or replaced is listed again. What stands at its path is listed first. The bookmark is
+  followed only when no folder is there, and never into a Trash. While the list is made, the shown image stays, and the
+  last step asked for wins once it ends. A list that fails keeps the image, names it, and offers Try Again, which starts
+  over. A program's folder is never listed again, so its message offers no Try Again. A program's folder that is gone is
+  reported once, and its images are not dropped from the list one at a time.
+- A step that could not be checked keeps the shown image, stays on the name that was asked for, and offers Try Again in
+  a bar over the image. A slideshow stops there. Reload Folder tries the image again. A program's next, previous, first,
+  or last that meets such a step ends with an error.
+- A step that has shown nothing for half a second names the image it is opening in the status bar, and says it once to
+  VoiceOver. A slideshow and a hidden tab do not announce it.
+- A step onto an image that is being prefetched asks for it again at the usual priority.
+- The images of a program's run folder, which a slide shows, are found through the helpers too. Their contents are read
+  in uniterm. Each lookup of them asks as a pane's. A folder of the run must still be its own real path, compared as its
+  approval compared it.
+- A list that waits on a link delivers what it knows after half a second.
+- Before this part, a tab that stepped onto a prefetched or cached image kept the file of an earlier image open. It no
+  longer does. A test found it.
+- A load of a chosen or sent image asked the decoder for two decodes when its queue was idle, and its time bound did not
+  start at the send. A refused decode asked again without end and crashed uniterm. Both predate this milestone, and a
+  test that failed once under load led to them.
+- How each check above is met:
+  - A watch on a dead drive: the third part, for the text and map viewers. The data and image viewers watch nothing.
+  - A watch after a crash or an end: the third part.
+  - The places kept for a terminal's folder check: every lookup of a viewer asks as a pane's, the image viewer's
+    listings and opens included.
+  - A moved file and the Trash: the first part.
+  - Stepping: "steps through a folder's images as before" is not fully met, its words stand, and the user has not
+    ruled. A dead drive delayed no step in another folder in the frozen checks below. Images step in the same order, with
+    the same filter, hidden files, and limits. Stepping differs from before in five ways. A folder that was renamed or
+    replaced is listed again. A link is listed once it has been looked up, or by its name after 2 seconds with no answer.
+    A step that could not be checked keeps the image shown, where a failed open used to drop the image from the list. A
+    held or slow step shows no new image until its open ends. A slideshow waits for the open under way.
+- In a macOS 26.6.2 VM, a window held a text tab, a map tab, and an image folder on a frozen share, with a second image
+  folder and a text tab on the local disk. NFS was mounted hard. With the NFS server frozen, a step in the local folder
+  showed within 0.6 seconds, a change to the local text file showed, and Escape and the arrow keys were taken. A step in
+  the share's folder to an image that was not prefetched kept the shown image and was still waiting after 15 seconds,
+  with no message. Stepping back showed at once.
+- Closing the three panes of the share took 0.1 seconds each, and the share's helper was gone 8 seconds after the last.
+  Quitting took 0.2 seconds, and no helper was left.
+- With the SMB server frozen, the same steps, closes, and quit behaved the same. The share's helper, which uniterm had
+  ended, stayed after its panes closed and after uniterm quit. It was gone 7 to 14 seconds after the server answered.
+- With the share mounted soft over NFS, a step said after 6 seconds that the image could not be checked, and kept the
+  image shown. Try Again showed the image once the server answered.
+- With the NFS server frozen under a hard mount, a step that waited said "Opening c.png" in the status bar, in light and
+  dark. A slideshow waited the same way for 25 seconds. Escape and the arrow keys were taken, and a step back to a held
+  image showed. After the server answered, the last image asked for showed.
+- A message that a restored tab posts for information goes to the message history and not to the status bar, by the
+  existing rule for restored tabs. That holds for the message that a folder was listed again, so a user who steps in a
+  restored tab sees the list change and no message on the bar.
+- In the VM, an image tab that had just opened its folder held one descriptor in uniterm, for the shown image, and none
+  for the folder. After a step to a prefetched image it held none. By the code it held two before. This was not measured
+  before the change. [The bug on open files](../bugs/20261225-about-a-hundred-viewer-tabs-can-use-up-the-open-file-limit.md)
+  stays open for many image tabs.
+- Left for M9, which are all reads, and the file facts that come with them:
+  - The image decoder's read of the passed file, and uniterm's `fstat` and path lookup on a passed or checked file.
+  - A text tab's and a map's reload of its file, a workbook's sheets, the map's read of its file before a save, and the
+    data viewer's table load.
+  - The read of an image in a program's run folder, and the reads of saved tab files.
+  - The looks by path that the data viewer and other viewers make of a file that they have read.
 
 ### M9: Viewers' reads take turns for each drive
 
@@ -1380,6 +1556,113 @@ Amended 2026-12-25; see Decision Log.
   answered without being read.
 - 2026-12-26 (run best guess): a check that uniterm makes by itself never starts a program. The pane says "This folder
   answers again" and asks the user to choose Try Again.
+- 2026-12-26 (run best guess): a bookmark is asked of the drive of the volume it names, while that volume is mounted
+  where it was. A file on a share that was moved away from its stored path then does not tie up the helper of another
+  drive.
+- 2026-12-26 (run best guess): a file that the helper may not open still answers where its bookmark leads. A failed
+  answer would drop the stored bookmark of an unreadable file, and would call a file in a protected Trash missing.
+- 2026-12-26 (run best guess): a viewer's lookup asks as a pane's lookup, so it waits for an ended helper and takes no
+  place kept for a terminal. A renewal of a bookmark that nobody waits on runs in the background.
+- 2026-12-26 (run best guess): a reload of the text viewer is given the stored bookmark and does not follow it. It used
+  to be given none, which would have lost the stored bytes when the bookmark could not be checked. A Try Again after a
+  first load that could not be checked does follow it.
+- 2026-12-26 (run best guess): a Try Again that the user chooses skips the wait before a new helper. No check that a
+  viewer makes by itself does.
+- 2026-12-26 (run best guess): a viewer renews a stored bookmark after it shows the file, and waits for a new
+  bookmark only when it has none. Waiting would let the drive a bookmark names hold back a file on another drive. A new
+  bookmark is made on the path's own drive. A quit before the renewal ends saves the old stored bookmark with the
+  path, so a later move can follow the older file. That is no worse than before the renewal moved after the file shows.
+- 2026-12-26 (run best guess): a bookmark that the system reports as corrupt answers `EILSEQ`, an answer about the
+  bookmark. Kept as "could not be checked", it would stay for good and offer a Try Again that cannot work.
+
+- 2026-12-26 (run best guess): a helper keeps one watch for each file name asked, with its own folder descriptor.
+  Watches of files in one folder do not share one. A link and its target are two names, which the viewer asks for.
+- 2026-12-26 (run best guess): watches of names and of folders follow one set of crash rules, since either kind can end
+  the helper and uniterm cannot tell which did.
+- 2026-12-26 (run best guess): a watch whose folder is gone is ended and reported, and the caller sets it up again. The
+  helper does not poll for a folder, which the in-app watcher does today. The third part retries under "Retries" in
+  `CLAUDE.md`.
+- 2026-12-26 (run best guess): a name that is there and cannot be opened is looked at again, with waits that double from
+  half a second to 5 seconds. The wait goes back to half a second when what is at the name changes. Each look reads the
+  mount table and calls `fstatat`, and for a file, a folder, or a link also tries `openat` again. The looks have no
+  limit, since they are cheap, the wait is capped, and they end with the watch. Without them a file that is unlocked
+  stays unread.
+- 2026-12-26 (run best guess): the helper's limit on open files is 10240 at most, the most the system lets a process set
+  while its hard limit is unlimited.
+- 2026-12-26 (run best guess): a FIFO, a socket, or a device at a watched name is not opened, and is looked at again as
+  a name that cannot be opened. A folder there is not told of when its contents change.
+- 2026-12-26 (run best guess): a change of an extended attribute or of an access list alone is not told. The system also
+  changes attributes of files that nothing else changed, so the change time is not compared.
+- 2026-12-26 (run best guess): a name that something is mounted on is never looked at, since even a look asks the
+  mounted server.
+- 2026-12-26 (run best guess): how a viewer watches is part of what resolves its files, and every resolver has to give
+  one. No viewer can so fall back to a watch of its own.
+- 2026-12-26 (run best guess): a viewer's watch is set up before the file is looked at. A map that read its file before
+  the watch was set up checks it once after. A text tab compares which file it read with the one that is watched.
+- 2026-12-26 (run best guess): the first try after a watch is lost because its folder went is at once, so a folder that
+  went is said to have taken the file. Later tries double from 0.5 to 5 seconds with no limit, under "Retries" in
+  `CLAUDE.md`. A try is cheap, the wait is capped, the tries end with the tab, and nothing else says that a folder came
+  back.
+- 2026-12-26 (run best guess): a watched path is followed through links as the old watcher followed it, so a viewer
+  still hears of the file that its path leads to. The later reads by path follow links too, until M9.
+- 2026-12-27 (run best guess): a viewer's watch comes back as the File Explorer's does. Only the tab that the focused
+  pane shows recovers by itself, at most once in 60 seconds. Selecting a tab, the keyboard arriving at its pane, and a
+  user's own request for the file bring back an ended watch. A tab that reaches the pane without the user choosing it,
+  as when a script closes the one before it, gets its watch back too. It resets neither the pace nor the count of
+  crashes, which under "Retries" in `CLAUDE.md` only the user's own action does. No script command selects a viewer's
+  tab. This extends the Pending override on "Panes recover by themselves when a helper goes away", which the user has not
+  answered.
+- 2026-12-27 (run best guess): a watch refused with a permission error is given up at once, under "Retries" in
+  `CLAUDE.md`. Reload watches again.
+- 2026-12-27 (run best guess, correctness fix): a folder that may be searched and not listed is opened for search and
+  watched. A file in it can be read, so it can be followed.
+- 2026-12-26 (run best guess): a watch that is given up is shown in the status bar of both viewers. A text tab also
+  warns and names Reload in the View menu, since its Reload is always there. A map has no Reload of its own at other
+  times, so it shows a button on its pane. A map's Reload keeps its pins and edits, and watches the file again without
+  the wait before a new helper.
+- 2026-12-26 (run best guess): a script's `reload` does not bring back a watch that was given up, and does not skip the
+  wait before a new helper. Only the user's own Reload does.
+- 2026-12-27 (run best guess): a script's `reload` also leaves the count of crashes and the pace of recoveries as they
+  are, so a loop of reloads cannot keep a watch from being given up.
+- 2026-12-26 (run best guess): a tab that loads while nobody sees it asks in the background, so it leaves places for
+  listings and opens. A restored tab that is not selected still loads only when it is selected.
+- 2026-12-26 (run best guess, correctness fix): a change of a file's mode, owner, or group counts as a change. A viewer
+  could not notice that a file it could not read was unlocked.
+
+- 2026-12-27 (run best guess): each listing and each open of an image names the folder that was listed, by device and
+  inode, and the helper opens through that folder or refuses. The message version is 11. uniterm so holds no descriptor
+  of a folder. A folder held open in the helper would cost a descriptor for each tab and be lost at a crash.
+- 2026-12-27 (run best guess): a folder that was renamed or replaced is listed again once, with a message. A folder at
+  the path is listed, so a replaced folder shows what is there now. With no folder there, the bookmark says where it
+  went, so a renamed folder is followed. It is never followed into a Trash. Before, uniterm held the folder open, so a
+  step followed a rename, and stepped on in a folder that had been replaced. A second change before an image opens is
+  reported and not followed. A program's folder is reported and never found again, since another path could widen what
+  the program may read.
+- 2026-12-27 (run best guess): while a folder is listed again, a step is only remembered, and the last one asked for is
+  taken once the list is there. A dead end offers the user's Try Again, which starts over. A program's folder offers
+  none, since nothing there can help. A program's step that waits on any of these ends with an error.
+- 2026-12-27 (run best guess): Reload Folder tries again the image of a step that could not be checked, since it is the
+  command for the button's action.
+- 2026-12-27 (run best guess): a step that has shown nothing for half a second says "Opening <name>" in the status bar,
+  in the viewers' own words for an open. The position in the status bar already names the image asked for, and would
+  otherwise read as the shown one's. It is announced once, and not during a slideshow, which would speak at each image.
+- 2026-12-27 (run best guess): a step onto an image that is being prefetched withdraws the prefetch and asks again at the
+  usual priority. No message changes a lookup's priority once it is asked.
+- 2026-12-27 (run best guess, correctness fix): a run's folder is compared with its real path as its approval compared
+  it, so on a volume that tells case apart a link to a name of another case covers nothing.
+- 2026-12-27 (run best guess): the check "steps through a folder's images as before" is not fully met, and its words
+  stay. The As built block lists the differences.
+- 2026-12-27 (run best guess): a link in an image folder is listed once it has been looked up. When no link has
+  answered for 2 seconds, the rest are listed by name, with the link's own date. Listing every link by name first, and
+  correcting it later, would move rows and the selection under the user. What is known is delivered after half a second,
+  and the shown image stays where the user is.
+- 2026-12-27 (run best guess): a step that could not be checked keeps the shown image and the selected name, stops a
+  slideshow, and offers Try Again. Nothing asks for that image again without the user.
+- 2026-12-27 (run best guess): a step withdraws the open of the step before. A held arrow key on a slow drive so shows
+  no new image until it is released, and opens do not pile up.
+- 2026-12-27 (run best guess): a slideshow waits for the open under way, so it passes over no image of a slow drive.
+- 2026-12-27 (run best guess): the images of a program's run folder are found through the helpers, under a read scope of
+  that folder. The folder must still be its own real path, as the walk in uniterm required.
 
 ## References
 

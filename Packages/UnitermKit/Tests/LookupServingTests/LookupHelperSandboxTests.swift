@@ -170,7 +170,7 @@ final class LookupHelperSandboxTests: XCTestCase {
 
     try change()
 
-    XCTAssertEqual(try helper.channel.receive().message, .changed(request: 9))
+    XCTAssertEqual(try helper.channel.receive().message, .changed(watch: 9))
   }
 
   /// Catches a profile that stops FSEvents.
@@ -181,15 +181,65 @@ final class LookupHelperSandboxTests: XCTestCase {
     }
   }
 
-  /// Catches a profile that stops a watch on one file.
+  /// Catches a profile that stops the watch of a name from seeing a write.
   func testAFileWatchSeesAChange() throws {
     XCTAssertEqual(
-      try ask(.watch(request: 7, target: .file, path: try path(folder + "/notes.txt"))).message,
+      try ask(.watch(request: 7, watch: 9, path: try path(folder + "/notes.txt"))).message,
       .watching(request: 7))
 
     try Data("more".utf8).write(to: URL(fileURLWithPath: folder + "/notes.txt"))
 
-    XCTAssertEqual(try helper.channel.receive().message, .changed(request: 7))
+    XCTAssertEqual(try helper.channel.receive().message, .changed(watch: 9))
+  }
+
+  /// Catches a profile that stops the watch of a name from seeing the name come, and the folder
+  /// go.
+  func testAWatchOfAMissingNameSeesItAppear() throws {
+    XCTAssertEqual(
+      try ask(.watch(request: 7, watch: 9, path: try path(folder + "/inner/later"))).message,
+      .watching(request: 7))
+
+    close(open(folder + "/inner/later", O_WRONLY | O_CREAT, 0o600))
+    XCTAssertEqual(try helper.channel.receive().message, .changed(watch: 9))
+
+    try FileManager.default.removeItem(atPath: folder + "/inner")
+
+    var reply = try helper.channel.receive().message
+
+    while reply == .changed(watch: 9) { reply = try helper.channel.receive().message }
+
+    XCTAssertEqual(reply, .unwatched(watch: 9))
+  }
+
+  /// Catches a helper left at the limit it was started with, which about a hundred watches use up.
+  func testAHelperStartedWithALowLimitHoldsHundredsOfWatches() throws {
+    var limit = rlimit()
+
+    XCTAssertEqual(getrlimit(RLIMIT_NOFILE, &limit), 0)
+
+    var low = limit
+    low.rlim_cur = 256
+    XCTAssertEqual(setrlimit(RLIMIT_NOFILE, &low), 0)
+
+    // A child gets the limit its parent has as it is spawned.
+    let spawned = Result { try RunningHelper(self) }
+
+    XCTAssertEqual(setrlimit(RLIMIT_NOFILE, &limit), 0)
+
+    let limited = try spawned.get()
+
+    for request in 1...UInt64(300) {
+      let file = folder + "/\(request)"
+      XCTAssertTrue(FileManager.default.createFile(atPath: file, contents: Data()))
+
+      try limited.channel.send(.watch(request: request, watch: request, path: try path(file)))
+
+      let reply = try limited.channel.receive().message
+
+      guard reply == .watching(request: request) else {
+        return XCTFail("watch \(request): \(reply)")
+      }
+    }
   }
 
   /// Catches a profile that stops a bookmark from being made or followed.
@@ -202,9 +252,28 @@ final class LookupHelperSandboxTests: XCTestCase {
 
     let found = try ask(.resolveBookmark(request: 2, bookmark: bookmark)).message
 
-    guard case .resolved(_, let moved, _) = found else { return XCTFail("\(found)") }
+    guard case .resolved(_, let moved, _, let isInTrash) = found else {
+      return XCTFail("\(found)")
+    }
 
     XCTAssertEqual(moved, try path(folder + "/inner/moved.txt"))
+    XCTAssertFalse(isInTrash)
+  }
+
+  /// Catches a profile under which the system cannot say that a file is in a Trash.
+  func testABookmarkOfAFileMovedIntoATrashSaysSo() throws {
+    let made = try ask(.makeBookmark(request: 1, path: try path(folder + "/notes.txt"))).message
+
+    guard case .bookmark(_, let bookmark) = made else { return XCTFail("\(made)") }
+
+    XCTAssertEqual(mkdir(folder + "/.Trash", 0o700), 0)
+    XCTAssertEqual(rename(folder + "/notes.txt", folder + "/.Trash/notes.txt"), 0)
+
+    let found = try ask(.resolveBookmark(request: 2, bookmark: bookmark)).message
+
+    guard case .resolved(_, _, _, let isInTrash) = found else { return XCTFail("\(found)") }
+
+    XCTAssertTrue(isInTrash)
   }
 
   /// Catches a profile under which only a file on the temporary folder's own volume is found. The
@@ -227,7 +296,7 @@ final class LookupHelperSandboxTests: XCTestCase {
 
     let found = try ask(.resolveBookmark(request: 2, bookmark: bookmark)).message
 
-    guard case .resolved(_, let resolved, _) = found else { return XCTFail("\(found)") }
+    guard case .resolved(_, let resolved, _, _) = found else { return XCTFail("\(found)") }
 
     XCTAssertEqual(resolved, try path(file))
   }

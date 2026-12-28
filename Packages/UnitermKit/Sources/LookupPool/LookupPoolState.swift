@@ -72,6 +72,10 @@ extension LookupPool {
     var call: Call?
 
     var priority = LookupPriority.normal
+
+    /// The folder a listing or an open must find at the path.
+    var folder: LookupFolderID?
+
     var linkRule = LookupLinks.follow
 
     /// Set once the user asked for this by name, so no drive it is placed on waits to start a helper.
@@ -83,9 +87,18 @@ extension LookupPool {
     var isDone = false
 
     var watch: LookupWatchHandle? {
-      if case .list(_, let watch) = lookup { return watch }
+      switch lookup {
+      case .list(_, let watch): return watch
+      case .watch(_, let watch): return watch
+      default: return nil
+      }
+    }
 
-      return nil
+    /// Whether the lookup is for the watch of a name, which is all it sets up.
+    var watchesName: Bool {
+      if case .watch = lookup { return true }
+
+      return false
     }
 
     init(lookup: Lookup, asker: LookupAsker, handle: LookupTicket) {
@@ -132,8 +145,8 @@ extension LookupPool {
     var crashes = 0
     var isWithdrawn = false
 
-    /// Set on a listing that sets a watch up again in its turn of the line. It keeps the turn for
-    /// the whole step, although its listing may end sooner.
+    /// Set on a listing or a `watch` call that sets a watch up again in its turn of the line. It
+    /// keeps the turn for the whole step, although the call may end sooner.
     var keepsTurn = false
 
     /// Set on a call that was let ahead of a watch's turn, which waits for it.
@@ -146,8 +159,6 @@ extension LookupPool {
 
     /// Whether this call starts a watch in the helper.
     var startsWatch: Bool {
-      if purpose != .step, case .watch = request.lookup { return true }
-
       return watch.map { !$0.isStopped } ?? false
     }
 
@@ -174,7 +185,8 @@ extension LookupPool {
       isDragCheck || !isTerminalCheck && request.priority == .background
     }
 
-    /// The watch this call sets up, which only the listing itself does, and no step on its way.
+    /// The watch this call sets up, which only the listing or the `watch` call itself does, and no
+    /// step on its way.
     var watch: LookupWatchHandle? { purpose == .step ? nil : request.watch }
 
     var message: LookupAppMessage {
@@ -187,12 +199,19 @@ extension LookupPool {
       case .info: return .info(request: number, path: at)
       case .list(_, let watch):
         return .list(
-          request: number, watch: watch.map { $0.isStopped ? 0 : $0.number } ?? 0, path: at)
-      case .watch(_, let target): return .watch(request: number, target: target, path: at)
+          request: number, watch: watch.map { $0.isStopped ? 0 : $0.number } ?? 0, path: at,
+          of: request.folder)
+      case .watch(_, let watch): return .watch(request: number, watch: watch.number, path: at)
       case .makeBookmark: return .makeBookmark(request: number, path: at)
       case .resolveBookmark(let data, _): return .resolveBookmark(request: number, bookmark: data)
-      case .open: return .open(request: number, path: at)
-      case .openHeld: return .openHeld(request: number, path: at)
+      case .open, .openHeld:
+        if let folder = request.folder {
+          return .openMember(request: number, path: at, of: folder)
+        }
+
+        if case .open = request.lookup { return .open(request: number, path: at) }
+
+        return .openHeld(request: number, path: at)
       case .reach(_, let names): return .reach(request: number, folder: at, names: names)
       }
     }
@@ -235,12 +254,9 @@ extension LookupPool {
     /// Calls sent and not yet finally answered, withdrawn ones included.
     var out: [UInt64: Call] = [:]
 
-    /// The file watches that run.
-    var watches: [UInt64: Call] = [:]
-
-    /// The folder watches the helper has been told of, by their numbers. A watch is one from the
-    /// moment its listing is sent, so a change that comes before the listing's folder is delivered.
-    var folderWatches: [UInt64: LookupWatchHandle] = [:]
+    /// The watches the helper has been told of, by their numbers. A watch is one from the moment
+    /// its listing or its own request is sent, so a change that comes before the reply is delivered.
+    var watches: [UInt64: LookupWatchHandle] = [:]
 
     /// An ended helper that has not exited. The startup disk never keeps one.
     var ended: Helper?

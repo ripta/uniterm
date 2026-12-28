@@ -262,7 +262,9 @@ extension TextTab {
   private func runFile(_ job: TextAside, _ file: URL, sentByProgram: Bool) async throws {
     let resolved: ResolvedSource
 
-    switch await SourceResolver.resolve(path: file.path, bookmark: nil) {
+    guard let sources = pane?.sources else { throw CancellationError() }
+
+    switch await sources.resolve(path: file.path, bookmark: nil) {
     case .failure(let error):
       try requireCurrent(job)
 
@@ -275,7 +277,7 @@ extension TextTab {
 
     try requireCurrent(job)
 
-    let watcher = FileWatcher(url: file, policy: watchPolicy) { [weak self] signature in
+    let watcher = makeWatcher(of: file) { [weak self] signature in
       guard let self else { return }
 
       if job.committed {
@@ -287,7 +289,7 @@ extension TextTab {
 
     job.watcher = watcher
 
-    await watcher.whenArmed()
+    await watcher?.whenArmed()
 
     try requireCurrent(job)
 

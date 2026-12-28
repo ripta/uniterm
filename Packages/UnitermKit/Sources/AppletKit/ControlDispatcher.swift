@@ -619,7 +619,7 @@ public final class ControlDispatcher {
   public static func refusal(for error: ScopedOpenError) -> AppletCommandError {
     switch error {
     case .unavailable: return unreadable
-    case .missing: return AppletCommandError(.failed, "nothing is at that path")
+    case .missing, .otherFolder: return AppletCommandError(.failed, "nothing is at that path")
     case .unsupported:
       return AppletCommandError(.failed, "that path is neither a file nor a folder")
     case .denied: return AppletCommandError(.failed, "the system did not allow reading that path")

@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import AppletTestSupport
 import DocumentTestSupport
 import XCTest
 
@@ -33,7 +34,7 @@ final class PDFPageReferenceTests: XCTestCase {
     func input(opener: ImageFolderOpener? = nil) -> AppletInputFolder {
       AppletInputFolder(
         folder: grant, comparison: .exact, protected: ProtectedLocations(home: home),
-        opener: opener)
+        lookup: diskImageFolderLookup, opener: opener)
     }
   }
 

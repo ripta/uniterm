@@ -25,19 +25,20 @@ public final class LookupServer: @unchecked Sendable {
   private let version: UInt16
   private let workers = OperationQueue()
 
-  /// Ends file watches, which can block on a mount that no longer answers. A blocked end holds its
-  /// thread, so at most 8 run at once, and the rest wait. Without the bound they could take every
-  /// thread the lookups run on.
+  /// Closes what the watches of names held, and a close can block on a mount that no longer
+  /// answers. A blocked close holds its thread, so at most 8 run at once, and the rest wait. Without
+  /// the bound they could take every thread the lookups run on.
   private let ending = OperationQueue()
 
-  /// Guards the requests and the folder watches.
+  /// Guards the requests and the watches.
   private let lock = NSLock()
 
-  /// The requests not yet answered, and the file watches that run.
+  /// The requests not yet answered.
   private var requests: [UInt64: Request] = [:]
 
-  /// The folder watches, by the number uniterm gave each.
+  /// The folder watches and the watches of names, by the number uniterm gave each.
   private var folderWatches: [UInt64: LookupFolderWatch] = [:]
+  private var nameWatches: [UInt64: (identity: UUID, watch: LookupNameWatch)] = [:]
 
   public init(
     socket: FramedSocket, operations: any LookupOperations = SystemLookups(),
@@ -114,14 +115,14 @@ public final class LookupServer: @unchecked Sendable {
         }
       }
 
-    case .list(let request, let watch, let path):
+    case .list(let request, let watch, let path, let folder):
       // Made on the reading thread, so a `stop` that follows always finds it.
       let watching = watch == 0 ? nil : folderWatch(watch)
 
       return answer(request) { [self] entry in
         let wanted = { !self.isWithdrawn(entry) }
         let failure = operations.list(
-          path,
+          path, of: folder,
           opened: { realPath in
             guard wanted() else { return false }
 
@@ -143,11 +144,18 @@ public final class LookupServer: @unchecked Sendable {
         return Reply(.listed(request: request))
       }
 
-    case .watch(let request, let target, let path):
-      return watch(request: request, target: target, path: path)
+    case .watch(let request, let watch, let path):
+      // Made on the reading thread, so a `stop` that follows always finds it.
+      let watching = nameWatch(watch, path)
 
-    case .stop(let request):
-      stop(request: request)
+      return answer(request) { [self] _ in
+        if let failure = watching.arm() { return failed(request, failure, at: path) }
+
+        return Reply(.watching(request: request))
+      }
+
+    case .stop(let watch):
+      stop(watch: watch)
 
     case .withdraw(let request):
       withdraw(request: request)
@@ -164,7 +172,10 @@ public final class LookupServer: @unchecked Sendable {
       return answer(request) { [self] _ in
         switch operations.resolveBookmark(bookmark) {
         case .success(let found):
-          return Reply(.resolved(request: request, path: found.path, isStale: found.isStale))
+          return Reply(
+            .resolved(
+              request: request, path: found.path, isStale: found.isStale,
+              isInTrash: found.isInTrash))
 
         case .failure(let failure):
           return Reply(.failed(request: request, failure: failure))
@@ -186,6 +197,18 @@ public final class LookupServer: @unchecked Sendable {
     case .openHeld(let request, let path):
       return answer(request) { [self] _ in
         switch operations.openHeld(path) {
+        case .success(let opened):
+          return Reply(
+            .opened(request: request, facts: opened.facts), descriptor: opened.descriptor)
+
+        case .failure(let failure):
+          return failed(request, failure, at: path)
+        }
+      }
+
+    case .openMember(let request, let path, let folder):
+      return answer(request) { [self] _ in
+        switch operations.openMember(path, of: folder) {
         case .success(let opened):
           return Reply(
             .opened(request: request, facts: opened.facts), descriptor: opened.descriptor)
@@ -259,49 +282,6 @@ public final class LookupServer: @unchecked Sendable {
     return true
   }
 
-  private func watch(request: UInt64, target: LookupWatchTarget, path: LookupPath) -> Bool {
-    guard let entry = claim(request) else { return false }
-
-    workers.addOperation { [self] in
-      guard begin(entry, request: request) else { return }
-
-      let started = operations.watch(target, path) { [weak self] in
-        entry.changed { self?.reply(.changed(request: request)) }
-      }
-
-      lock.lock()
-
-      let withdrawn = entry.withdrawn
-
-      if case .success(let running) = started, !withdrawn {
-        entry.running = running
-      } else {
-        requests[request] = nil
-      }
-
-      lock.unlock()
-
-      switch started {
-      case .success(let running) where withdrawn:
-        end(running)
-        reply(.withdrawn(request: request))
-
-      case .success:
-        entry.announce {
-          reply(.watching(request: request))
-        } changed: {
-          reply(.changed(request: request))
-        }
-
-      case .failure(let failure):
-        reply(
-          withdrawn ? .withdrawn(request: request) : failed(request, failure, at: path).message)
-      }
-    }
-
-    return true
-  }
-
   private func claim(_ request: UInt64) -> Request? {
     lock.lock()
     defer { lock.unlock() }
@@ -340,7 +320,7 @@ public final class LookupServer: @unchecked Sendable {
     if let watch = folderWatches[number] { return watch }
 
     let watch = operations.folderWatch { [weak self] in
-      self?.reply(.changed(request: number))
+      self?.reply(.changed(watch: number))
     }
     folderWatches[number] = watch
 
@@ -350,8 +330,7 @@ public final class LookupServer: @unchecked Sendable {
   private func withdraw(request: UInt64) {
     lock.lock()
 
-    // A watch that runs was answered already, so only `stop` ends it.
-    guard let entry = requests[request], entry.running == nil else {
+    guard let entry = requests[request] else {
       lock.unlock()
       return
     }
@@ -367,30 +346,52 @@ public final class LookupServer: @unchecked Sendable {
     if waiting { reply(.withdrawn(request: request)) }
   }
 
-  private func stop(request: UInt64) {
-    lock.lock()
-
-    if let folder = folderWatches.removeValue(forKey: request) {
-      lock.unlock()
-      folder.stop()
-      return
+  /// A new watch of the name under `number`, in place of the one that number had.
+  private func nameWatch(_ number: UInt64, _ path: LookupPath) -> LookupNameWatch {
+    let ending = ending
+    let identity = UUID()
+    let watch = operations.nameWatch(path) { close in
+      ending.addOperation(close)
+    } report: { [weak self] event in
+      self?.report(event, of: number, identity)
     }
 
-    let running = requests[request]?.running
+    lock.lock()
 
-    if running != nil { requests[request] = nil }
+    let old = nameWatches.updateValue((identity, watch), forKey: number)
 
     lock.unlock()
 
-    if let running {
-      end(running)
-    } else {
-      withdraw(request: request)
-    }
+    old?.watch.stop()
+
+    return watch
   }
 
-  private func end(_ watch: LookupWatch) {
-    ending.addOperation { watch.end() }
+  /// What a watch that was stopped or replaced tells is dropped.
+  private func report(_ event: LookupNameEvent, of number: UInt64, _ identity: UUID) {
+    lock.lock()
+
+    let isCurrent = nameWatches[number]?.identity == identity
+
+    if isCurrent, event == .lost { nameWatches[number] = nil }
+
+    lock.unlock()
+
+    guard isCurrent else { return }
+
+    reply(event == .lost ? .unwatched(watch: number) : .changed(watch: number))
+  }
+
+  private func stop(watch number: UInt64) {
+    lock.lock()
+
+    let folder = folderWatches.removeValue(forKey: number)
+    let name = nameWatches.removeValue(forKey: number)
+
+    lock.unlock()
+
+    folder?.stop()
+    name?.watch.stop()
   }
 
   private func reply(_ message: LookupHelperMessage) {
@@ -407,37 +408,9 @@ public final class LookupServer: @unchecked Sendable {
     }
   }
 
-  /// One request. A change of a watch can be reported before the call that started it returns, so it
-  /// is held until `watching` has gone.
+  /// One request, guarded by the server's lock.
   private final class Request: @unchecked Sendable {
-    /// Guarded by the server's lock.
     var started = false
     var withdrawn = false
-    var running: LookupWatch?
-
-    private let order = NSLock()
-    private var announced = false
-    private var held = false
-
-    func announce(_ watching: () -> Void, changed: () -> Void) {
-      order.lock()
-      defer { order.unlock() }
-
-      watching()
-      announced = true
-
-      if held { changed() }
-    }
-
-    func changed(_ send: () -> Void) {
-      order.lock()
-      defer { order.unlock() }
-
-      if announced {
-        send()
-      } else {
-        held = true
-      }
-    }
   }
 }

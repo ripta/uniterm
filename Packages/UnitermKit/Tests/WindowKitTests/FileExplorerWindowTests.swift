@@ -210,7 +210,9 @@ final class FileExplorerWindowTests: XCTestCase {
     let fixture = makeFixture(
       lister: FolderLister(
         looking: liveLookupPool(sent: { message in
-          if case .list(_, _, let path) = message { asked.withLock { $0.append(path.text ?? "") } }
+          if case .list(_, _, let path, _) = message {
+            asked.withLock { $0.append(path.text ?? "") }
+          }
         })))
     let (controller, pane) = try fixture.openWindow()
 

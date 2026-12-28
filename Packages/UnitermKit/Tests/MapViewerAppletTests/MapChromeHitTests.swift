@@ -1,6 +1,7 @@
 import AppKit
 import DirectoryTestSupport
 import MapKit
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -13,7 +14,8 @@ final class MapChromeHitTests: XCTestCase {
   /// what a later macOS names its views, and it does not cover the callout, which needs a pin
   /// selected on screen.
   func testMapKitsOwnChromeIsNotTheEmptyMap() throws {
-    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
       backing: .buffered, defer: false)

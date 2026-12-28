@@ -1,6 +1,7 @@
 import AppletKit
 import DirectoryTestSupport
 import GeoData
+import SourceTestSupport
 import XCTest
 
 @testable import MapViewerApplet
@@ -31,7 +32,8 @@ final class MapViewerInspectionTests: XCTestCase {
       region: region, style: .satellite, path: "/synthetic/places.geojson")
 
     let applet = try MapViewerApplet(
-      restoring: description.appletDescription(), directories: DirectoryResolver.testing())
+      restoring: description.appletDescription(), directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     let shown = fields(applet)
 

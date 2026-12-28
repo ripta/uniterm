@@ -14,6 +14,8 @@ public enum LookupHelperMain {
     // Before the first message is read, and never without it.
     guard LookupSandbox.apply() else { return LookupServerEnd.unsandboxed }
 
+    LookupFileLimit.raise()
+
     let socket = FramedSocket(descriptor: HelperChannel.socketDescriptor)
 
     return LookupServer(socket: socket).run()

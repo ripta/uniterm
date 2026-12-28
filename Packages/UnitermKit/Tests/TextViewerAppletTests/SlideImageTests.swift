@@ -1,4 +1,5 @@
 import AppKit
+import AppletTestSupport
 import XCTest
 
 @testable import AppletKit
@@ -102,7 +103,8 @@ final class SlideImageTests: XCTestCase {
       if let reads { reader = { request in await reads.read(request) } }
 
       return AppletInputFolder(
-        folder: folder ?? grant, comparison: .exact, protected: protected, reader: reader)
+        folder: folder ?? grant, comparison: .exact, protected: protected,
+        lookup: diskImageFolderLookup, reader: reader)
     }
   }
 

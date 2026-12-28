@@ -105,6 +105,7 @@ final class ImageViewerView: NSView {
   private let retryButton = NSButton(title: "Try Again", target: nil, action: nil)
   private let buttons = NSStackView()
   private let messageStack = NSStackView()
+  private let notice = ImageNoticeBar()
   /// The zoom and pan of the image on screen, or nil while there is none.
   private(set) var viewport: ZoomViewport?
 
@@ -173,6 +174,19 @@ final class ImageViewerView: NSView {
       messageStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
     ])
 
+    notice.retryButton.target = self
+    notice.retryButton.action = #selector(retryPressed)
+    notice.translatesAutoresizingMaskIntoConstraints = false
+    notice.isHidden = true
+    addSubview(notice)
+
+    NSLayoutConstraint.activate([
+      notice.centerXAnchor.constraint(equalTo: centerXAnchor),
+      notice.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+      notice.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16),
+      notice.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
+    ])
+
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("image-viewer")
@@ -209,7 +223,39 @@ final class ImageViewerView: NSView {
     appearance = NSAppearance(named: palette.flavor == .mocha ? .darkAqua : .aqua)
     layer?.backgroundColor = palette[.base].cgColor
     messageLabel.textColor = palette[.subtext1].nsColor
+    notice.apply(palette)
   }
+
+  /// Says something over the image that stays on screen, with a way to try again.
+  func showNotice(_ text: String, offersRetry: Bool = true) {
+    notice.label.stringValue = text
+    notice.retryButton.isHidden = !offersRetry
+    notice.isHidden = false
+    NSAccessibility.post(
+      element: notice.label, notification: .announcementRequested,
+      userInfo: [
+        .announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+      ])
+  }
+
+  /// Tells VoiceOver something that shows away from where the user is.
+  func announce(_ text: String) {
+    NSAccessibility.post(
+      element: self, notification: .announcementRequested,
+      userInfo: [
+        .announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+      ])
+  }
+
+  func hideNotice() {
+    notice.isHidden = true
+  }
+
+  /// The words shown over the image, or nil with none.
+  var noticeText: String? { notice.isHidden ? nil : notice.label.stringValue }
+
+  /// True while the words over the image come with a Try Again button.
+  var noticeOffersRetry: Bool { !notice.isHidden && !notice.retryButton.isHidden }
 
   /// Shows `image`, whose pixels are of `native` size at full resolution. The image shows at fit,
   /// unless `keepingZoom` is set and the image on screen is the same size, as when a sharper decode
@@ -257,6 +303,7 @@ final class ImageViewerView: NSView {
     imageLayer.contents = nil
     imageLayer.isHidden = true
     messageStack.isHidden = false
+    hideNotice()
     messageLabel.stringValue = message.text
     messageLabel.isHidden = message.text.isEmpty
     openButton.isHidden = !message.offersOpen

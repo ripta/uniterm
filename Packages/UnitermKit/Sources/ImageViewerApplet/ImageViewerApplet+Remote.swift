@@ -169,6 +169,10 @@ extension ImageTab {
   ) throws(AppletCommandError) -> AppletCommandReply {
     try requireRoom()
 
+    guard let sources = pane?.sources else {
+      throw AppletCommandError(.failed, "the pane is closing")
+    }
+
     supersedeAside()
 
     record = ImageViewerDescription(
@@ -181,7 +185,8 @@ extension ImageTab {
 
     startLoading(wanted: nil, origin: .user, reading: nil) {
       await SourceLoader.load(
-        opened: opened, scope: scope, realPath: realPath, sort: sort, types: supported)
+        opened: opened, scope: scope, realPath: realPath, sort: sort, types: supported,
+        sources: sources)
     }
 
     watchDrivenLoad(grant)
@@ -214,10 +219,18 @@ extension ImageTab {
 
     try requireRoom()
 
-    let wanted = listing.target(for: step).map { listing.images[$0].name } ?? listing.current?.name
+    let target = listing.target(for: step)
+    let wanted = target.map { listing.images[$0].name } ?? listing.current?.name
     let reply = try started(.step, wanted: wanted)
 
     self.step(step)
+
+    // At an end of the order nothing moves, so a selected image that could not be checked is not
+    // going to show.
+    if target == nil, let uncheckedName, uncheckedName != committedName {
+      failRemote(.unreadable, path: nil)
+    }
+
     observeRemote()
 
     return reply

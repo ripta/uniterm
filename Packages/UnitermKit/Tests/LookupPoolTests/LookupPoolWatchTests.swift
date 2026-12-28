@@ -23,12 +23,12 @@ final class LookupPoolWatchTests: XCTestCase {
     let sent = rig.sent(helper)
 
     XCTAssertEqual(sent.map(\.watch), [tab.number])
-    helper.reply(.changed(request: tab.number))
+    helper.reply(.changed(watch: tab.number))
     rig.pool.settle()
     XCTAssertEqual(tab.heard, ["changed"])
 
     helper.finish(sent[0], "/w")
-    helper.reply(.changed(request: tab.number))
+    helper.reply(.changed(watch: tab.number))
     rig.pool.settle()
     XCTAssertEqual(tab.heard, ["changed", "changed"])
   }
@@ -59,12 +59,12 @@ final class LookupPoolWatchTests: XCTestCase {
     let helper = rig.greeted(0)
 
     helper.reply(.failed(request: rig.sent(helper)[0].request, failure: .posix(ENOENT)))
-    XCTAssertEqual(rig.sent(helper), [.stop(request: tab.number)])
+    XCTAssertEqual(rig.sent(helper), [.stop(watch: tab.number)])
 
     tab.list()
     let unwatched = rig.sent(helper)[0].request
     helper.folder(unwatched, at: "/w", isWatched: false)
-    XCTAssertEqual(rig.sent(helper), [.stop(request: tab.number)])
+    XCTAssertEqual(rig.sent(helper), [.stop(watch: tab.number)])
     helper.reply(.listed(request: unwatched))
 
     tab.list()
@@ -84,8 +84,8 @@ final class LookupPoolWatchTests: XCTestCase {
     helper.finish(rig.sent(helper)[0], "/w")
 
     running.watch.stop()
-    XCTAssertEqual(rig.sent(helper), [.stop(request: running.number)])
-    helper.reply(.changed(request: running.number))
+    XCTAssertEqual(rig.sent(helper), [.stop(watch: running.number)])
+    helper.reply(.changed(watch: running.number))
 
     for index in 0..<6 { _ = rig.info("/w/\(index)") }
 
@@ -113,7 +113,7 @@ final class LookupPoolWatchTests: XCTestCase {
     XCTAssertEqual(rig.sent(local), [])
     share.finish(rig.sent(share)[0], "/Volumes/share/w")
 
-    XCTAssertEqual(rig.sent(local), [.stop(request: tab.number)])
+    XCTAssertEqual(rig.sent(local), [.stop(watch: tab.number)])
     XCTAssertEqual(tab.heard, [])
   }
 
@@ -588,39 +588,289 @@ final class LookupPoolWatchTests: XCTestCase {
     for tab in [running, pending] { XCTAssertFalse(tab.heard.contains("lost crashedAgain")) }
   }
 
-  /// Catches a crash laid to the one lookup out although a file's watch ran beside it.
-  func testACrashBesideARunningFileWatchIsLaidToNoLookup() {
+  /// Catches a crash laid to the one lookup out although the watch of a name ran beside it.
+  func testACrashBesideARunningNameWatchIsLaidToNoLookup() {
     let rig = Rig()
-    let file = LookupPath("/f")!
-
-    func watch(on helper: FakeHelper) {
-      let sent = rig.sent(helper)
-      XCTAssertEqual(sent.map(\.summary), ["watch /f"])
-      for message in sent { helper.reply(.watching(request: message.request)) }
-    }
-
-    _ = rig.ask(.watch(file, target: .file))
-    var helper = rig.greeted(0)
-    watch(on: helper)
+    let file = NameTab(rig, "/f")
+    var helper = startName(rig, file)
     let slow = rig.info("/slow")
     _ = rig.sent(helper)
 
     helper.exit()
     rig.pool.settle()
+    XCTAssertEqual(file.heard, ["lost crashed"])
     helper = rig.greeted(1)
     _ = rig.sent(helper)
-    _ = rig.ask(.watch(file, target: .file))
+    file.watchAgain()
     XCTAssertEqual(rig.sent(helper), [], "a new watch joined the lookup sent again")
 
     rig.advance(LookupPoolLimits().longestResendStep)
-    watch(on: helper)
+    helper.finish(rig.sent(helper))
     helper.exit()
     rig.pool.settle()
 
     XCTAssertEqual(slow.all, [])
   }
 
+  // MARK: Watches of names
+
+  /// Catches a request that is not answered once the watch is up, or says more than that, and a
+  /// change that is not delivered, also one that came before the reply.
+  func testAWatchOfANameAnswersOnceAndThenReportsChanges() {
+    let rig = Rig()
+    let tab = NameTab(rig, "/w/f")
+    tab.watchAgain()
+    let helper = rig.greeted(0)
+    let sent = rig.sent(helper)
+
+    XCTAssertEqual(sent, [.watch(request: sent[0].request, watch: tab.number, path: path("/w/f"))])
+    helper.reply(.changed(watch: tab.number))
+    helper.reply(.watching(request: sent[0].request))
+    helper.reply(.changed(watch: tab.number))
+    rig.pool.settle()
+
+    XCTAssertEqual(tab.answers, ["yes watching /w/f"])
+    XCTAssertEqual(tab.heard, ["changed", "changed"])
+  }
+
+  /// Catches a watch that is stopped and left running in its helper, and a waiting request that is
+  /// never answered or starts the watch again.
+  func testStoppingAWatchOfANameEndsItAndAnswersWhatWaits() {
+    let rig = Rig()
+    let running = NameTab(rig, "/w/f")
+    let helper = startName(rig, running)
+
+    running.watch.stop()
+    XCTAssertEqual(rig.sent(helper), [.stop(watch: running.number)])
+
+    let out = NameTab(rig, "/w/g")
+    out.watchAgain()
+    let request = rig.sent(helper)[0].request
+
+    out.watch.stop()
+    XCTAssertEqual(
+      rig.sent(helper), [.withdraw(request: request), .stop(watch: out.number)])
+    XCTAssertEqual(out.answers, ["unchecked withdrawn"])
+
+    helper.reply(.watching(request: request))
+    XCTAssertEqual(rig.sent(helper), [])
+
+    running.watchAgain()
+    rig.pool.settle()
+    XCTAssertEqual(rig.sent(helper), [])
+    XCTAssertEqual(running.answers, ["yes watching /w/f", "unchecked withdrawn"])
+  }
+
+  /// Catches a withdrawn request that leaves its watch in the helper, whether its reply or its
+  /// withdrawal comes back, and a refused one that leaves the watch it replaced counted as up.
+  func testAWatchOfANameThatNobodyWantsOrThatFailsIsDropped() {
+    let rig = Rig()
+    let tab = NameTab(rig, "/w/f")
+    let helper = startName(rig, tab)
+
+    for reply in [false, true] {
+      tab.watchAgain()
+      let request = rig.sent(helper)[0].request
+
+      rig.withdraw(tab.listing!)
+      XCTAssertEqual(rig.sent(helper), [.withdraw(request: request)])
+      helper.reply(reply ? .watching(request: request) : .withdrawn(request: request))
+      XCTAssertEqual(rig.sent(helper), [.stop(watch: tab.number)])
+    }
+
+    tab.watchAgain()
+    helper.reply(.failed(request: rig.sent(helper)[0].request, failure: .posix(ENOENT)))
+    XCTAssertEqual(rig.sent(helper), [.stop(watch: tab.number)])
+    XCTAssertEqual(tab.answers.last, "no 2")
+
+    helper.exit()
+    rig.pool.settle()
+    XCTAssertEqual(tab.heard, [])
+  }
+
+  /// Catches the failure of a request that another has replaced ending the newer watch.
+  func testAReplacedRequestLeavesTheNewerWatchUp() {
+    let rig = Rig()
+    let tab = NameTab(rig, "/w/f")
+    tab.watchAgain()
+    let helper = rig.greeted(0)
+    let first = rig.sent(helper)[0].request
+    let older = tab.listing!
+    tab.watchAgain()
+    let second = rig.sent(helper)[0].request
+
+    rig.withdraw(older)
+    helper.reply(.watching(request: second))
+    helper.reply(.withdrawn(request: first))
+
+    XCTAssertEqual(rig.sent(helper), [.withdraw(request: first)])
+    helper.exit()
+    rig.pool.settle()
+    XCTAssertEqual(tab.heard, ["lost crashed"])
+  }
+
+  /// Catches a watch whose folder went that says nothing, one that stays counted against its
+  /// helper, a request answered as watching although the watch was already gone, and a watch left
+  /// running in a helper that the pool no longer counts.
+  func testAWatchThatItsHelperCannotKeepIsReportedLost() {
+    let rig = Rig()
+    let tab = NameTab(rig, "/w/f")
+    let helper = startName(rig, tab)
+
+    helper.reply(.unwatched(watch: tab.number))
+    rig.pool.settle()
+    XCTAssertEqual(tab.heard, ["lost unwatched"])
+    XCTAssertEqual(rig.sent(helper), [])
+
+    helper.exit()
+    rig.pool.settle()
+    XCTAssertEqual(tab.heard, ["lost unwatched"])
+
+    tab.watchAgain()
+    let fresh = rig.greeted(1)
+    let request = rig.sent(fresh)[0].request
+    fresh.reply(.unwatched(watch: tab.number))
+    fresh.reply(.watching(request: request))
+    rig.pool.settle()
+
+    XCTAssertEqual(tab.answers.last, "unchecked failed(\(EAGAIN))")
+    XCTAssertEqual(tab.heard, ["lost unwatched"])
+    // The old watch may have said it, and then the helper holds the new one.
+    XCTAssertEqual(rig.sent(fresh), [.stop(watch: tab.number)])
+  }
+
+  /// The same for a watch that is asked again while it is up, whose old folder went before its
+  /// helper read the request, and for one whose request is withdrawn by then.
+  func testAWatchAskedAgainAsItIsLostLeavesNoneInTheHelper() {
+    for isWithdrawn in [false, true] {
+      let rig = Rig()
+      let tab = NameTab(rig, "/w/f")
+      let helper = startName(rig, tab)
+
+      tab.watchAgain()
+      let request = rig.sent(helper)[0].request
+
+      if isWithdrawn {
+        rig.withdraw(tab.listing!)
+        XCTAssertEqual(rig.sent(helper), [.withdraw(request: request)])
+      }
+
+      helper.reply(.unwatched(watch: tab.number))
+      helper.reply(.watching(request: request))
+      rig.pool.settle()
+
+      XCTAssertEqual(rig.sent(helper), [.stop(watch: tab.number)], "\(isWithdrawn)")
+      // With no request left to answer, the watch that was up says that it is gone.
+      XCTAssertEqual(tab.heard, isWithdrawn ? ["lost unwatched"] : [], "\(isWithdrawn)")
+    }
+  }
+
+  /// Catches an end by uniterm told as a crash, and a watch of a name that holds a stuck helper.
+  func testAWatchOfANameSaysItWasEndedAndDoesNotHoldItsHelper() {
+    let rig = Rig()
+    let tab = NameTab(rig, "/Volumes/share/f")
+    let share = startName(rig, tab)
+    let stuck = rig.info("/Volumes/share/stuck")
+
+    rig.withdraw(stuck)
+    rig.advance(wait)
+
+    XCTAssertTrue(share.isKilled)
+    XCTAssertEqual(tab.heard, ["lost ended"])
+  }
+
+  /// Catches a link at the watched name that is followed, so another name is watched.
+  func testALinkAtTheWatchedNameIsNotFollowed() {
+    let rig = Rig()
+    let tab = NameTab(rig, "/w/link")
+    tab.watchAgain()
+    let helper = rig.greeted(0)
+    let request = rig.sent(helper)[0].request
+
+    helper.reply(.watching(request: request))
+    rig.pool.settle()
+
+    XCTAssertEqual(rig.sent(helper), [])
+    XCTAssertEqual(tab.answers, ["yes watching /w/link"])
+  }
+
+  /// Catches the watch of a name that ends its helper alone set up without end, which had no count.
+  func testAWatchOfANameThatEndsItsHelperAloneIsGivenUp() {
+    let rig = Rig()
+    let tab = NameTab(rig, "/a/f")
+    let first = startName(rig, tab)
+
+    first.exit()
+    rig.pool.settle()
+    tab.watchAgain()
+    let second = rig.greeted(1)
+    second.finish(rig.sent(second))
+    second.exit()
+    rig.pool.settle()
+
+    XCTAssertEqual(tab.heard, ["lost crashed", "lost crashedAgain"])
+    XCTAssertEqual(rig.helpers.count, 2)
+  }
+
+  /// Catches a folder watch given up for a crash that the watch of a name ran beside, and the other
+  /// way around.
+  func testNeitherKindOfWatchIsBlamedAsAloneBesideTheOther() {
+    let rig = Rig()
+    let folder = Tab(rig, "/a")
+    let name = NameTab(rig, "/a/f")
+
+    for round in 0..<2 {
+      folder.list()
+      name.watchAgain()
+      rig.advance(.seconds(1))
+
+      let helper = rig.greeted(round)
+      helper.finish(rig.sent(helper))
+      // A turn keeps its step, and the next one follows it.
+      rig.advance(LookupPoolLimits().longestResendStep)
+      helper.finish(rig.sent(helper))
+      helper.exit()
+      rig.pool.settle()
+    }
+
+    XCTAssertEqual(folder.heard, ["lost crashed", "lost crashed"])
+    XCTAssertEqual(name.heard, ["lost crashed", "lost crashed"])
+  }
+
+  /// Catches a bad watch of one kind never told apart from healthy ones of the other, so they are
+  /// given up with it.
+  func testTheBadWatchIsFoundAmongHealthyOnesOfTheOtherKind() {
+    for badIsName in [false, true] {
+      for delay: Duration in [.zero, .seconds(3)] {
+        let run = Run(badAfter: delay, healthy: 3, badIsName: badIsName)
+
+        XCTAssertEqual(run.bad.heard.last, "lost crashedAgain", "\(badIsName) \(delay)")
+
+        for tab in run.healthy {
+          XCTAssertFalse(
+            tab.heard.contains("lost crashedAgain"), "\(badIsName) \(delay) \(tab.path)")
+          XCTAssertTrue(run.isWatched(tab), "\(badIsName) \(delay) \(tab.path)")
+        }
+      }
+    }
+  }
+
   // MARK: Support
+
+  private func path(_ text: String) -> LookupPath {
+    LookupPath(text)!
+  }
+
+  /// Sets the watch of a name up on a first helper.
+  private func startName(_ rig: Rig, _ tab: NameTab) -> FakeHelper {
+    tab.watchAgain()
+
+    let helper = rig.greeted(0)
+    helper.finish(rig.sent(helper))
+    rig.pool.settle()
+
+    return helper
+  }
 
   /// Takes each tab through two crashes, so that the third helper sets them up in turns.
   private func turns(_ rig: Rig, _ tabs: [Tab]) -> FakeHelper {
@@ -655,10 +905,10 @@ final class LookupPoolWatchTests: XCTestCase {
 }
 
 /// One tab of the explorer: its watch, and what the watch told it.
-private final class Tab: @unchecked Sendable {
+private class Tab: @unchecked Sendable {
   private let lock = NSLock()
   private var events: [String] = []
-  private let rig: Rig
+  fileprivate let rig: Rig
   private(set) var watch: LookupWatchHandle!
   var path: String
   var listing: Recorder?
@@ -666,7 +916,7 @@ private final class Tab: @unchecked Sendable {
   init(_ rig: Rig, _ path: String) {
     self.rig = rig
     self.path = path
-    watch = rig.pool.makeFolderWatch { [weak self] event in
+    watch = rig.pool.makeWatch { [weak self] event in
       self?.lock.withLock {
         switch event {
         case .changed: self?.events.append("changed")
@@ -686,6 +936,24 @@ private final class Tab: @unchecked Sendable {
   func list() {
     listing = rig.list(path, watch: watch)
   }
+
+  /// Asks for what the tab watches again, as its owner does after a loss.
+  func watchAgain() {
+    list()
+  }
+}
+
+/// A viewer's tab, which watches the name of its file.
+private final class NameTab: Tab, @unchecked Sendable {
+  private var asked: [Recorder] = []
+
+  /// What each request for the watch was answered.
+  var answers: [String] { asked.flatMap(\.all) }
+
+  override func watchAgain() {
+    listing = rig.ask(.watch(LookupPath(path)!, watch: watch))
+    asked.append(listing!)
+  }
 }
 
 /// Tabs whose listings finish as soon as they are sent, over helpers that the bad tab's watch ends
@@ -696,11 +964,18 @@ private final class Run {
   let healthy: [Tab]
   private var armed: Set<UInt64> = []
 
-  /// With `badLast`, the bad tab is made and listed after the healthy ones.
-  init(badAfter delay: Duration, healthy count: Int, badLast: Bool = false) {
-    let early = badLast ? nil : Tab(rig, "/bad")
-    healthy = (0..<count).map { [rig] in Tab(rig, "/ok\($0)") }
-    bad = early ?? Tab(rig, "/bad")
+  /// With `badLast`, the bad tab is made and listed after the healthy ones. With `badIsName`, the
+  /// bad tab watches a name and the healthy ones folders, and the other way around without it.
+  init(
+    badAfter delay: Duration, healthy count: Int, badLast: Bool = false, badIsName: Bool? = nil
+  ) {
+    func tab(_ rig: Rig, _ path: String, isName: Bool) -> Tab {
+      isName ? NameTab(rig, path) : Tab(rig, path)
+    }
+
+    let early = badLast ? nil : tab(rig, "/bad", isName: badIsName == true)
+    healthy = (0..<count).map { [rig] in tab(rig, "/ok\($0)", isName: badIsName == false) }
+    bad = early ?? tab(rig, "/bad", isName: badIsName == true)
 
     let tabs = badLast ? healthy + [bad] : [bad] + healthy
     let tick = Duration.milliseconds(100)
@@ -708,20 +983,22 @@ private final class Run {
     var sinceArmed: Duration?
     var index = 0
 
-    for tab in tabs { tab.list() }
+    for tab in tabs { tab.watchAgain() }
 
     var helper = rig.greeted(0)
 
     // Far past what eight crashes and their turns take.
     for _ in 0..<2_000 {
       for message in rig.sent(helper) {
-        guard case .list(let request, let watch, _) = message else {
+        let watch = message.watch
+
+        guard watch != 0 else {
           if case .stop(let watch) = message { armed.remove(watch) }
 
           continue
         }
 
-        helper.finish(message, "/synthetic/\(request)")
+        helper.finish(message, "/synthetic/\(message.request)")
         armed.insert(watch)
 
         if watch == bad.number { sinceArmed = .zero }
@@ -745,7 +1022,7 @@ private final class Run {
           heard[place] = events.count
 
           if events.last == "lost crashed" {
-            tab.list()
+            tab.watchAgain()
             relisted = true
           }
         }
@@ -772,18 +1049,27 @@ private final class Run {
 }
 
 extension FakeHelper {
-  /// Answers a listing whole, with its watch set up.
+  /// Answers a listing whole, with its watch set up, or a watch of a name.
   fileprivate func finish(_ message: LookupAppMessage, _ path: String) {
-    folder(message.request, at: path, isWatched: true)
-    reply(.listed(request: message.request))
+    if case .watch = message {
+      reply(.watching(request: message.request))
+    } else {
+      folder(message.request, at: path, isWatched: true)
+      reply(.listed(request: message.request))
+    }
+  }
+
+  fileprivate func finish(_ messages: [LookupAppMessage]) {
+    for message in messages where message.watch != 0 { finish(message, "/a") }
   }
 }
 
 extension LookupAppMessage {
-  /// The watch a listing names, or 0.
+  /// The watch a listing or a watch request names, or 0.
   fileprivate var watch: UInt64 {
-    if case .list(_, let watch, _) = self { return watch }
-
-    return 0
+    switch self {
+    case .list(_, let watch, _, _), .watch(_, let watch, _): return watch
+    default: return 0
+    }
   }
 }

@@ -11,13 +11,18 @@ public enum LookupAppMessage: Equatable, Sendable {
   ///
   /// With a `watch` other than 0, the open folder is watched under that number before a name is
   /// read. A later listing that names the number keeps the stream, unless the folder has moved.
-  case list(request: UInt64, watch: UInt64, path: LookupPath)
+  ///
+  /// With `of`, the folder at the path has to be that one, or no name is read and the answer is that
+  /// another folder is there.
+  case list(request: UInt64, watch: UInt64, path: LookupPath, of: LookupFolderID? = nil)
 
-  /// Watches until `stop` names the same request. `watching` or `failed` answers the setup.
-  case watch(request: UInt64, target: LookupWatchTarget, path: LookupPath)
+  /// Watches one name in its folder, under the number `watch`, until `stop` names it. The name may
+  /// be missing. `watching` or `failed` answers the setup. A number that watches already is set up
+  /// anew.
+  case watch(request: UInt64, watch: UInt64, path: LookupPath)
 
-  /// Ends the watch a `watch` request set up, or the folder watch of the number a listing gave.
-  case stop(request: UInt64)
+  /// Ends the watch of a number that a listing or a `watch` request gave.
+  case stop(watch: UInt64)
   case makeBookmark(request: UInt64, path: LookupPath)
   case resolveBookmark(request: UInt64, bookmark: Data)
 
@@ -27,6 +32,10 @@ public enum LookupAppMessage: Equatable, Sendable {
   /// Opens a regular file or a folder for reading. The reply passes the open file or folder, for a
   /// caller that reads a folder only through what the helper opened.
   case openHeld(request: UInt64, path: LookupPath)
+
+  /// Opens a regular file for reading by its name in the folder `of`, which has to be the one at the
+  /// path's parent. The file is opened through that open folder, so no other folder's file can be.
+  case openMember(request: UInt64, path: LookupPath, of: LookupFolderID)
 
   /// Nobody wants the request's answer any more. A request not yet answered is then answered
   /// `withdrawn`, once its call has returned, and one already answered is left alone.
@@ -50,6 +59,7 @@ public enum LookupAppMessage: Equatable, Sendable {
     case .withdraw: return 9
     case .reach: return 10
     case .openHeld: return 11
+    case .openMember: return 12
     }
   }
 
@@ -60,23 +70,29 @@ public enum LookupAppMessage: Equatable, Sendable {
     case .hello(let version):
       body.put(version)
 
-    case .list(let request, let watch, let path):
+    case .list(let request, let watch, let path, let folder):
       body.put(request)
       body.put(watch)
       body.put(path: path)
+      body.put(folder: folder)
+
+    case .openMember(let request, let path, let folder):
+      body.put(request)
+      body.put(path: path)
+      body.put(folder: folder)
 
     case .info(let request, let path), .makeBookmark(let request, let path),
       .open(let request, let path), .openHeld(let request, let path):
       body.put(request)
       body.put(path: path)
 
-    case .watch(let request, let target, let path):
+    case .watch(let request, let watch, let path):
       body.put(request)
-      body.put(target.rawValue)
+      body.put(watch)
       body.put(path: path)
 
-    case .stop(let request), .withdraw(let request):
-      body.put(request)
+    case .stop(let number), .withdraw(let number):
+      body.put(number)
 
     case .resolveBookmark(let request, let bookmark):
       body.put(request)
@@ -119,19 +135,21 @@ public enum LookupAppMessage: Equatable, Sendable {
       message = .info(request: try reader.u64(), path: try reader.path())
 
     case 3:
-      message = .list(request: try reader.u64(), watch: try reader.u64(), path: try reader.path())
+      message = .list(
+        request: try reader.u64(), watch: try reader.u64(), path: try reader.path(),
+        of: try reader.folder())
 
     case 4:
       let request = try reader.u64()
+      let watch = try reader.u64()
 
-      guard let target = LookupWatchTarget(rawValue: try reader.u8()) else {
-        throw WireError.badValue("an unknown watch target")
-      }
+      // 0 stands for no watch in a listing.
+      guard watch != 0 else { throw WireError.badValue("a watch with no number") }
 
-      message = .watch(request: request, target: target, path: try reader.path())
+      message = .watch(request: request, watch: watch, path: try reader.path())
 
     case 5:
-      message = .stop(request: try reader.u64())
+      message = .stop(watch: try reader.u64())
 
     case 6:
       message = .makeBookmark(request: try reader.u64(), path: try reader.path())
@@ -166,6 +184,16 @@ public enum LookupAppMessage: Equatable, Sendable {
 
     case 11:
       message = .openHeld(request: try reader.u64(), path: try reader.path())
+
+    case 12:
+      let request = try reader.u64()
+      let path = try reader.path()
+
+      guard let folder = try reader.folder() else {
+        throw WireError.badValue("a member of no folder")
+      }
+
+      message = .openMember(request: request, path: path, of: folder)
 
     default:
       throw WireError.unknownType(type)

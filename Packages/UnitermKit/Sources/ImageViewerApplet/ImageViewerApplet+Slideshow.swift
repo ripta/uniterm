@@ -78,7 +78,10 @@ extension ImageTab {
 
   /// Selects the next image. It wraps only once the folder has been listed to its end.
   func slideshowTick() {
-    guard isPlaying, !closed, !isOffScreen, let target = listing.slideshowTarget else { return }
+    // An image still being opened is waited for, so a drive that stopped answering is not stepped
+    // past image by image.
+    guard isPlaying, !closed, !isOffScreen, !isOpeningStep, let target = listing.slideshowTarget
+    else { return }
 
     travelsForward = true
     listing.select(target)

@@ -4,15 +4,11 @@ import XCTest
 
 @testable import FileWatching
 
-/// These tests use the real file system and short windows. Each one waits only for the event it
-/// expects, and the one that expects silence waits a third of a second.
+/// These tests use the real file system, watched by the helper's own code, and short windows. Each
+/// one waits only for the event it expects.
 @MainActor
 final class FileWatcherTests: XCTestCase {
-  private static let policy = WatchPolicy(
-    settle: 0.05, ceiling: 0.5, watchesFolder: true, retryLimit: nil, retryInterval: 0.05)
-
-  private static let fileAlone = WatchPolicy(
-    settle: 0, ceiling: 0, watchesFolder: false, retryLimit: 0, retryInterval: 0.05)
+  private static let policy = WatchPolicy(settle: 0.05, ceiling: 0.5, retryInterval: 0.05)
 
   private final class Log {
     var signatures: [FileSignature] = []
@@ -48,7 +44,9 @@ final class FileWatcherTests: XCTestCase {
     FileWatcher, Log
   ) {
     let log = Log()
-    let watcher = FileWatcher(url: file, policy: policy) { log.record($0) }
+    let watcher = FileWatcher(url: file, looking: DiskFileLooking(), policy: policy) {
+      log.record($0)
+    }
     addTeardownBlock { @MainActor in watcher.stop() }
     await watcher.whenArmed()
 
@@ -93,48 +91,6 @@ final class FileWatcherTests: XCTestCase {
     let before = log.signatures.count
 
     try await next(log, count: before + 1) { try Data("three three".utf8).write(to: file) }
-  }
-
-  /// Catches a folder watch that notes every neighbor's change. The neighbors churn first, and the
-  /// watcher's own queue is drained before the file itself changes, so a note from the churn lands
-  /// before the write. Then the write must be noted.
-  ///
-  /// The file's write may be noted more than once, since an in-place write can raise two events and
-  /// a neighbor's folder event can be handled after it. The coalescer merges those into one
-  /// delivery, so only the churn's notes count. A neighbor's event that the kernel delivers after
-  /// the drain counts as the write's, so this can miss a watcher that notes neighbors late. It never
-  /// fails a watcher that ignores them.
-  func testChangesToOtherFilesInTheFolderDeliverNothing() async throws {
-    let folder = try scratch()
-    let file = folder.appendingPathComponent("a.txt")
-    try Data("one".utf8).write(to: file)
-
-    let scheduler = ManualScheduler()
-    let noted = expectation(description: "the file's own write is noted")
-    noted.assertForOverFulfill = false
-    scheduler.onSchedule = { noted.fulfill() }
-
-    let watcher = FileWatcher(url: file, policy: Self.policy, scheduler: scheduler) { _ in }
-    addTeardownBlock { @MainActor in watcher.stop() }
-    await watcher.whenArmed()
-
-    let neighbor = folder.appendingPathComponent("b.txt")
-    try Data("x".utf8).write(to: neighbor)
-    try Data("xy".utf8).write(to: neighbor)
-    try FileManager.default.moveItem(at: neighbor, to: folder.appendingPathComponent("c.txt"))
-    try FileManager.default.removeItem(at: folder.appendingPathComponent("c.txt"))
-
-    // The worker sends each note to the main queue before this barrier resumes on it, so every
-    // note the churn made has reached the scheduler once this returns.
-    await watcher.whenArmed()
-
-    XCTAssertEqual(scheduler.scheduled, 0, "a neighbor's change was noted")
-
-    try Data("two two".utf8).write(to: file)
-
-    await fulfillment(of: [noted], timeout: 5)
-
-    XCTAssertGreaterThanOrEqual(scheduler.scheduled, 1)
   }
 
   /// Catches a delete that the watch loses, and a file that comes back unseen. The delivery after
@@ -185,6 +141,7 @@ final class FileWatcherTests: XCTestCase {
     try Data("one".utf8).write(to: file)
     var policy = WatchPolicy.map
     policy.retryInterval = 3600
+    policy.longestRetryInterval = 3600
     let (_, log) = await watch(file, policy: policy)
 
     try await report(log, exists: false) { try FileManager.default.removeItem(at: file) }
@@ -203,26 +160,19 @@ final class FileWatcherTests: XCTestCase {
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
     var policy = Self.policy
     policy.retryInterval = 3600
+    policy.longestRetryInterval = 3600
     let (_, log) = await watch(link, policy: policy)
 
     try await report(log, exists: false) { try FileManager.default.removeItem(at: target) }
     try await report(log, exists: true) { try Data("back".utf8).write(to: target) }
   }
 
-  /// Points `link`, whose target is missing, at `target`, and returns once `watcher` has handled the
-  /// change. Neither target is there, so nothing is delivered. A second watch on a neighbor file
-  /// says the change has reached this process.
-  private func repoint(_ link: URL, to target: URL, seenBy watcher: FileWatcher) async throws {
-    let folder = link.deletingLastPathComponent()
-    let neighbor = folder.appendingPathComponent("neighbor.txt")
-    let next = folder.appendingPathComponent("next.txt")
-    try Data("one".utf8).write(to: neighbor)
-    let (_, log) = await watch(neighbor, policy: Self.fileAlone)
+  /// Points `link`, whose target is missing, at `target`. Neither target is there.
+  private func repoint(_ link: URL, to target: URL) throws {
+    let next = link.deletingLastPathComponent().appendingPathComponent("next.txt")
 
     try FileManager.default.createSymbolicLink(at: next, withDestinationURL: target)
     XCTAssertEqual(rename(next.path, link.path), 0)
-    try await self.next(log, count: 1) { try Data("two, longer".utf8).write(to: neighbor) }
-    await watcher.whenArmed()
   }
 
   /// A link in `root` to a missing file in a folder that is there.
@@ -237,7 +187,7 @@ final class FileWatcherTests: XCTestCase {
   }
 
   /// Catches a watch that stays on the old target's folder when a link with a missing target is
-  /// pointed at a missing file in another folder. The looks are set an hour apart.
+  /// pointed at a missing file in another folder.
   func testADanglingLinkPointedAtAnotherFolderReportsTheNewTarget() async throws {
     let root = try scratch()
     let link = try danglingLink(in: root)
@@ -245,9 +195,10 @@ final class FileWatcherTests: XCTestCase {
     try FileManager.default.createDirectory(at: second, withIntermediateDirectories: false)
     var policy = Self.policy
     policy.retryInterval = 3600
-    let (watcher, log) = await watch(link, policy: policy)
+    policy.longestRetryInterval = 3600
+    let (_, log) = await watch(link, policy: policy)
 
-    try await repoint(link, to: second.appendingPathComponent("a.txt"), seenBy: watcher)
+    try repoint(link, to: second.appendingPathComponent("a.txt"))
 
     try await report(log, exists: true) {
       try Data("there".utf8).write(to: second.appendingPathComponent("a.txt"))
@@ -260,14 +211,26 @@ final class FileWatcherTests: XCTestCase {
     let root = try scratch()
     let link = try danglingLink(in: root)
     let later = root.appendingPathComponent("later")
-    let (watcher, log) = await watch(link, policy: .document)
+    let (_, log) = await watch(link, policy: .document)
 
-    try await repoint(link, to: later.appendingPathComponent("a.txt"), seenBy: watcher)
+    try repoint(link, to: later.appendingPathComponent("a.txt"))
 
     try await report(log, exists: true) {
       try FileManager.default.createDirectory(at: later, withIntermediateDirectories: false)
       try Data("there".utf8).write(to: later.appendingPathComponent("a.txt"))
     }
+  }
+
+  /// Catches a change of who may read a file that the watch does not tell, so a viewer goes on
+  /// showing a file that can no longer be read, or a failure for one that can.
+  func testAChangeOfModeAloneDelivers() async throws {
+    let file = try scratch().appendingPathComponent("a.txt")
+    try Data("one".utf8).write(to: file)
+    let (_, log) = await watch(file)
+
+    try await next(log, count: 1) { XCTAssertEqual(chmod(file.path, 0o400), 0) }
+
+    XCTAssertEqual(log.signatures.last.map { $0.mode & 0o777 }, 0o400)
   }
 
   /// Catches a stopped watch that still calls back. A second watcher on the same file is the

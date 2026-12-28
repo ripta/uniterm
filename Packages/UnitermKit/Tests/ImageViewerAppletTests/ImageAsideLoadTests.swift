@@ -241,21 +241,12 @@ final class ImageAsideLoadTests: XCTestCase {
   ///
   /// Cost: only a real scan held between batches shows the commit before the scan ends.
   func testAFolderCommitsAtItsFirstImageWhileTheScanContinues() async throws {
-    let gate = OpenGate()
+    let gate = ScanHold()
     let (applet, _) = panes.make(
       scanPace: ScanPace(
         batchSize: 1,
         beforeBatch: { batch in
-          if batch == 1 {
-            let done = DispatchSemaphore(value: 0)
-
-            Task {
-              await gate.wait()
-              done.signal()
-            }
-
-            done.wait()
-          }
+          if batch == 1 { gate.hold() }
         }))
     let pictures = folder.appendingPathComponent("pictures", isDirectory: true)
 
@@ -273,7 +264,7 @@ final class ImageAsideLoadTests: XCTestCase {
     XCTAssertFalse(applet.listing.isComplete, "the pane waited for the whole scan")
     XCTAssertEqual(try ImageViewerDescription.decode(applet.describe()).path, pictures.path)
 
-    await gate.release()
+    gate.release()
     await swap.value
   }
 

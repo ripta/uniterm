@@ -12,6 +12,17 @@ public enum LookupKind: UInt8, Sendable, Equatable {
   case unknown = 8
 }
 
+/// Which folder a request means, so another one that has taken its path is not mistaken for it.
+public struct LookupFolderID: Equatable, Sendable {
+  public var device: UInt64
+  public var inode: UInt64
+
+  public init(device: UInt64, inode: UInt64) {
+    self.device = device
+    self.inode = inode
+  }
+}
+
 /// What the helper found at a path.
 public struct LookupInfo: Equatable, Sendable {
   /// What the name is. A link is `link`, whatever it leads to, since nothing follows it.
@@ -30,9 +41,15 @@ public struct LookupInfo: Equatable, Sendable {
   /// path that is not valid text, which is never asked about by a repaired name.
   public var contentType: String?
 
+  /// The mode bits, and who owns the name, which say whether it may be read and written.
+  public var mode: UInt32
+  public var ownerID: UInt32
+  public var groupID: UInt32
+
   public init(
     kind: LookupKind, linkTarget: Data?, size: UInt64, device: UInt64, inode: UInt64,
-    modifiedSeconds: Int64, modifiedNanoseconds: UInt32, contentType: String?
+    modifiedSeconds: Int64, modifiedNanoseconds: UInt32, contentType: String?, mode: UInt32 = 0,
+    ownerID: UInt32 = 0, groupID: UInt32 = 0
   ) {
     self.kind = kind
     self.linkTarget = linkTarget
@@ -42,6 +59,9 @@ public struct LookupInfo: Equatable, Sendable {
     self.modifiedSeconds = modifiedSeconds
     self.modifiedNanoseconds = modifiedNanoseconds
     self.contentType = contentType
+    self.mode = mode
+    self.ownerID = ownerID
+    self.groupID = groupID
   }
 }
 
@@ -133,6 +153,9 @@ public enum LookupFailure: Error, Equatable, Sendable {
   /// An open was asked of something that holds no data to read, such as a folder or a FIFO.
   case notRegularFile(LookupKind)
 
+  /// The folder the request named is not the one at the path, or nothing is there.
+  case otherFolder
+
   /// True for what a file system says of a path it really looked at. Anything else, such as a
   /// server that did not answer, says nothing about the path.
   public var isAnswer: Bool {
@@ -156,10 +179,4 @@ public struct LookupReachFailure: Error, Equatable, Sendable {
     self.row = row
     self.failure = failure
   }
-}
-
-/// What a `watch` request follows. A folder is watched by the listing of it instead.
-public enum LookupWatchTarget: UInt8, Sendable, Equatable {
-  /// One file, through its descriptor.
-  case file = 2
 }

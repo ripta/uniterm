@@ -5,6 +5,7 @@ import DirectoryTestSupport
 import ImageTestSupport
 import ImageViewerModel
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import ImageViewerApplet
@@ -87,7 +88,7 @@ final class ImageViewerCaptureTests: XCTestCase {
       startDirectory: folder.path, settings: Harness.settings(),
       helperBudget: ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
     let applet = pane.selected
 
     applet.view.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
@@ -185,7 +186,7 @@ final class ImageViewerCaptureTests: XCTestCase {
       startDirectory: folder.path, settings: Harness.settings(),
       helperBudget: ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
     let applet = pane.selected
 
     applet.view.frame = NSRect(x: 0, y: 0, width: 300, height: 300)

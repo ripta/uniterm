@@ -1,7 +1,6 @@
-import Darwin
 import Foundation
 
-/// How a watcher treats events and a path that is gone.
+/// How a watcher treats events, and a name that could not be watched.
 public struct WatchPolicy: Sendable, Equatable {
   /// Seconds of quiet before a change is delivered. Zero delivers every event at once.
   public var settle: Double
@@ -9,357 +8,663 @@ public struct WatchPolicy: Sendable, Equatable {
   /// The longest a continuous burst delays a delivery.
   public var ceiling: Double
 
-  /// Watches the file's folder too. An editor's write-new-then-rename save, and a file or folder
-  /// that is deleted and made again, show up there.
-  public var watchesFolder: Bool
-
-  /// How many times a path that cannot be watched is looked at again, or nil to look until the
-  /// watcher stops.
-  public var retryLimit: Int?
-
-  /// Seconds between the first looks at a path that cannot be watched.
+  /// Seconds before the second try at a name that could not be watched. Each further wait doubles.
   public var retryInterval: Double
 
-  /// The map viewer's watch: the file and its folder, and every event at once. A file that is
-  /// removed is seen when it comes back, however long that takes.
-  public static let map = WatchPolicy(
-    settle: 0, ceiling: 0, watchesFolder: true, retryLimit: nil, retryInterval: 0.5)
+  /// The longest of those waits. A user is waiting for the file, so it stays a few seconds.
+  public var longestRetryInterval: Double
 
-  /// The document viewer's watch: the file and its folder, bursts merged, and a look at a missing
-  /// path for as long as the pane lives.
-  public static let document = WatchPolicy(
-    settle: 0.15, ceiling: 1, watchesFolder: true, retryLimit: nil, retryInterval: 0.5)
+  /// The map viewer's watch: every event at once.
+  public static let map = WatchPolicy(settle: 0, ceiling: 0, retryInterval: 0.5)
+
+  /// The document viewer's watch: bursts merged.
+  public static let document = WatchPolicy(settle: 0.15, ceiling: 1, retryInterval: 0.5)
 
   public init(
-    settle: Double, ceiling: Double, watchesFolder: Bool, retryLimit: Int?, retryInterval: Double
+    settle: Double, ceiling: Double, retryInterval: Double, longestRetryInterval: Double = 5
   ) {
     self.settle = settle
     self.ceiling = ceiling
-    self.watchesFolder = watchesFolder
-    self.retryLimit = retryLimit
     self.retryInterval = retryInterval
+    self.longestRetryInterval = longestRetryInterval
   }
 }
 
-/// Calls back when a file is written, renamed, deleted, or put back.
+/// Calls back when a file is written, renamed, deleted, put back, or given another mode or owner.
 ///
-/// An editor that saves by writing a new file and renaming it over the old one replaces the
-/// watched file, so the watch moves to whatever file is at the path after each change. With
-/// `watchesFolder`, the folder is watched too, and so is the folder of the file a link names when
-/// that is another one. A change in a folder counts only when it changes what the path holds, so a
-/// neighbor's change delivers nothing. When the path or a watched folder is gone, the watcher looks
-/// again on a timer and delivers when the path is back.
+/// Every name that leads to the file is watched apart: each link on the path, and the file. A name
+/// is watched in its folder, so it may be missing, and one an editor renames over is still seen. A
+/// name is watched before it is looked at, so no change between the two is lost.
 ///
-/// The callback gets the path's signature at delivery, which says whether a file is there.
+/// The callback gets the path's signature at delivery, which says whether a file is there. A look
+/// that could not be checked delivers nothing, so it never reads as a removal.
 ///
-/// Every call that touches the path runs on a queue of the watcher's own, never on the main
-/// thread. A path on a stalled network mount or an automount can block a `stat` or an `open`
-/// indefinitely, and only that queue waits. Results come back to the main actor.
+/// Nothing here touches a file system. `FileLooking` answers, so a drive that stopped answering
+/// holds no thread in this process, and `stop` waits for nothing.
 ///
-/// A watcher does not see a rename of a folder above the watched folder. The folder's descriptor
-/// follows the moved folder, so the watch quietly watches the file at its new location. A manual
-/// reload covers that case.
+/// A folder that is not there, or a name that could not be watched, is tried again after a wait that
+/// doubles from `retryInterval` up to `longestRetryInterval`. The waits go on for as long as the
+/// watcher does, since a try is cheap and nothing else says that the folder came back. They start
+/// over once every name has been watched for `steadyRun` seconds.
+///
+/// A watch lost to a crash is set up again at once. One lost because uniterm ended its helper waits
+/// for the keyboard to arrive, or recovers by itself while the pane has it, at most once in
+/// `RecoveryPace.interval` seconds. One that is given up is not set up again, and `onGiveUp` says
+/// why.
+///
+/// A rename of a folder above a watched one is not seen. A manual reload covers that case.
 @MainActor
 public final class FileWatcher {
+  /// How long every name is watched before the waits between tries start over.
+  static let steadyRun = 10.0
+
+  /// The most links one path is followed through.
+  static let links = 32
+
   public let url: URL
 
-  private let worker: WatchWorker
+  /// Says why the watch was given up. It is not called after `stop`.
+  public var onGiveUp: (@MainActor (String) -> Void)?
+
+  /// Whether the pane that shows the file has the keyboard.
+  public var hasKeyboard: @MainActor () -> Bool = { false }
+
+  /// Why the watch was given up, or nil while it goes on.
+  public private(set) var givenUp: String?
+
+  private let looking: any FileLooking
+  private let policy: WatchPolicy
+  private let scheduler: any WatchScheduler
   private let onChange: @MainActor (FileSignature) -> Void
+  private let holds = WatchHolds()
+  private let pace: RecoveryPace
   private var coalescer: ChangeCoalescer?
+
+  private var names: [String: Name] = [:]
+  private var seen: FileSignature?
+  private var ask: FileAsk
   private var stopped = false
 
+  /// The pass that runs, and its number. A pass that was replaced changes nothing.
+  private var pass: Task<Void, Never>?
+  private var passNumber = 0
+  private var running: Reason?
+
+  /// Set when a change arrived, or a watch was lost, while a pass ran.
+  private var changedMeanwhile = false
+  private var lostMeanwhile = false
+
+  private var isFirstPassOver = false
+  private var armed: [CheckedContinuation<Void, Never>] = []
+
+  private var tries = 0
+  private var retry: (any ScheduledWork)?
+  private var steady: (any ScheduledWork)?
+
+  /// Set while a watch that was ended waits for the user, or for its turn to recover.
+  public private(set) var isEnded = false
+
+  private enum Reason {
+    /// The first walk, which a caller reads the file after.
+    case first
+
+    /// A watch reported a change, which is delivered whatever the look shows.
+    case change
+
+    /// Looking again, which delivers only a difference.
+    case again
+
+    /// As `again`, after an end, by itself.
+    case recovery
+  }
+
+  private final class Name {
+    let handle: any FileWatchHandle
+    var isWatched = false
+
+    /// The pass that set the watch up.
+    var watchedIn = 0
+
+    init(handle: any FileWatchHandle) {
+      self.handle = handle
+    }
+  }
+
+  private struct Walk {
+    /// What the path holds, or nil when that could not be checked.
+    var signature: FileSignature?
+
+    /// False when a name on the way is not watched, so only another try can tell of it.
+    var isComplete = true
+
+    var givenUp: String?
+
+    /// A path through more links than are followed leads to no file.
+    static var looping: Walk { Walk(signature: .missing, isComplete: false) }
+  }
+
   public init(
-    url: URL, policy: WatchPolicy = .map, scheduler: (any WatchScheduler)? = nil,
+    url: URL, looking: any FileLooking, policy: WatchPolicy = .map, ask: FileAsk = FileAsk(),
+    scheduler: (any WatchScheduler)? = nil,
     onChange: @escaping @MainActor (FileSignature) -> Void
   ) {
-    self.url = url
-    self.onChange = onChange
+    let scheduler = scheduler ?? DispatchWatchScheduler()
 
-    let worker = WatchWorker(url: url, policy: policy)
-    self.worker = worker
+    self.url = url
+    self.looking = looking
+    self.policy = policy
+    self.ask = ask
+    self.scheduler = scheduler
+    self.onChange = onChange
+    pace = RecoveryPace(scheduler: scheduler)
 
     coalescer = ChangeCoalescer(
-      settle: policy.settle, ceiling: policy.ceiling,
-      scheduler: scheduler ?? DispatchWatchScheduler()
-    ) { [weak self] in self?.deliver() }
+      settle: policy.settle, ceiling: policy.ceiling, scheduler: scheduler
+    ) { [weak self] in self?.run(.change) }
 
-    worker.signal = { [weak self] in
-      DispatchQueue.main.async {
-        MainActor.assumeIsolated { self?.noted() }
-      }
-    }
-
-    worker.start()
+    run(.first)
   }
 
   deinit {
-    worker.stop()
+    holds.end()
   }
 
-  /// Returns once the watch is in place, so a caller that reads the file next sees every change
-  /// after that read.
+  /// Returns once the file and the links to it are watched, or could not be, so a caller that reads
+  /// the file next sees every change after that read. It returns at once after `stop`.
   public func whenArmed() async {
-    await worker.whenArmed()
+    guard !isFirstPassOver, !stopped else { return }
+
+    await withCheckedContinuation { armed.append($0) }
   }
 
-  /// What the path holds now, looked at on the watcher's queue. A viewer that read a file it was
-  /// handed open compares the two, since the path may have held another before the watch was armed.
-  public func signature() async -> FileSignature {
-    await worker.signature()
+  /// What the path held at the last look after it was watched, or nil when no look could check it. A
+  /// viewer that read a file it was handed open compares the two, since the path may have held
+  /// another before the watch was armed.
+  public func signature() async -> FileSignature? {
+    await whenArmed()
+
+    return seen
+  }
+
+  /// Returns once no pass runs and every event reported so far has been taken in. Tests use it.
+  /// The app never waits.
+  public func settle() async {
+    while true {
+      await withCheckedContinuation { continuation in
+        DispatchQueue.main.async { continuation.resume() }
+      }
+
+      guard let pass else { return }
+
+      await pass.value
+    }
   }
 
   public func stop() {
     stopped = true
     coalescer?.cancel()
-    worker.stop()
+    retry?.cancel()
+    steady?.cancel()
+    pace.reset()
+    pass?.cancel()
+    pass = nil
+    running = nil
+    names = [:]
+    holds.end()
+    releaseCallers()
   }
 
-  private func noted() {
-    guard !stopped else { return }
+  /// Somebody looks at the file now, so what is still asked for goes ahead.
+  public func hurry() {
+    guard ask.isBackground else { return }
 
-    coalescer?.note()
+    ask.isBackground = false
+
+    guard let running else { return }
+
+    // The new pass is the same asking as the one it replaces.
+    let skips = ask.skipsRestartWait
+
+    abandonPass()
+    ask.skipsRestartWait = skips
+    start(running)
   }
 
-  private func deliver() {
-    guard !stopped else { return }
+  /// The file was put on screen by something other than the user choosing it, so a watch that was
+  /// ended comes back, with the pace of its recoveries and its count of crashes as they were.
+  public func shown() {
+    guard isEnded else { return }
 
-    worker.sample { [weak self] signature in
-      DispatchQueue.main.async {
-        MainActor.assumeIsolated {
-          guard let self, !self.stopped else { return }
+    isEnded = false
+    run(.again)
+  }
 
-          self.onChange(signature)
+  /// The user arrived at the file, as its pane gained the keyboard or its tab was selected, so a
+  /// watch that was ended comes back.
+  public func keyboardArrived() {
+    guard isEnded else { return }
+
+    isEnded = false
+    pace.reset()
+    holds.renew()
+    run(.again)
+  }
+
+  /// The pane lost the keyboard. A recovery that nobody asked for is withdrawn, so the pane lets go
+  /// of its drive, and waits for the user as one that never had the keyboard does.
+  public func keyboardLeft() {
+    guard running == .recovery else { return }
+
+    abandonPass()
+    isEnded = true
+  }
+
+  /// The file was asked for, so a watch that waits is set up now.
+  ///
+  /// `atOnce` says that the user asked. Only then does the watch skip the wait before a new helper,
+  /// and start its count of crashes and the pace of its recoveries over. A program's asking could
+  /// otherwise keep a watch that crashes its helper from ever being given up.
+  public func asked(atOnce: Bool) {
+    guard !stopped, givenUp == nil, isEnded || retry != nil || running != nil else { return }
+
+    isEnded = false
+
+    if atOnce {
+      pace.reset()
+      holds.renew()
+    }
+
+    ask.isBackground = false
+    abandonPass()
+    ask.skipsRestartWait = atOnce
+    start(.again)
+  }
+
+  // MARK: Passes
+
+  private func run(_ reason: Reason) {
+    guard !stopped, givenUp == nil, !isEnded else { return }
+
+    if running != nil {
+      if reason == .change { changedMeanwhile = true } else { lostMeanwhile = true }
+
+      return
+    }
+
+    start(reason)
+  }
+
+  /// Starts a pass in place of the one that runs.
+  private func start(_ reason: Reason) {
+    abandonPass()
+    retry?.cancel()
+    retry = nil
+
+    let reason = isFirstPassOver ? reason : .first
+    let number = passNumber
+
+    running = reason
+    pass = Task { [weak self] in
+      guard let walk = await self?.walk(number) else { return }
+
+      self?.finish(walk, reason)
+    }
+    holds.set(pass)
+  }
+
+  private func abandonPass() {
+    // What the user asked for ends with its pass, so no later one skips the restart wait.
+    if running != nil { ask.skipsRestartWait = false }
+
+    pass?.cancel()
+    pass = nil
+    running = nil
+    passNumber += 1
+  }
+
+  private func finish(_ walk: Walk, _ reason: Reason) {
+    pass = nil
+    running = nil
+    ask.skipsRestartWait = false
+
+    if let why = walk.givenUp {
+      giveUp(why)
+      return
+    }
+
+    let isFirst = !isFirstPassOver
+    let before = seen
+
+    if let signature = walk.signature { seen = signature }
+
+    isFirstPassOver = true
+
+    if walk.isComplete {
+      if steady == nil {
+        steady = scheduler.schedule(after: Self.steadyRun) { [weak self] in
+          self?.steady = nil
+          self?.tries = 0
         }
       }
+    } else {
+      endSteadyRun()
+      scheduleRetry()
     }
-  }
-}
 
-/// The watcher's file-system side. All of its state belongs to `queue`.
-private final class WatchWorker: @unchecked Sendable {
-  /// How many looks at a missing path come at `retryInterval` before the slower rate.
-  private static let quickLooks = 10
+    releaseCallers()
 
-  /// Seconds between looks after the quick ones, for a watcher that looks without a limit.
-  private static let slowInterval = 5.0
+    // A look that could not be checked says nothing, so nothing is delivered for it.
+    if let signature = walk.signature, !isFirst, reason == .change || signature != before {
+      onChange(signature)
+    }
 
-  /// Called on `queue` when an event is worth noting. Set before `start`.
-  var signal: @Sendable () -> Void = {}
+    guard !stopped, !isEnded else { return }
 
-  private let queue = DispatchQueue(label: "uniterm.file-watcher", qos: .utility)
-  private let path: String
-  private let folder: String
-  private let policy: WatchPolicy
-  private var fileSource: (any DispatchSourceFileSystemObject)?
-  private var folderSource: (any DispatchSourceFileSystemObject)?
-  private var targetFolder: String?
-  private var targetSource: (any DispatchSourceFileSystemObject)?
-  private var observed = FileSignature.missing
-  private var retries = 0
-  private var retryItem: DispatchWorkItem?
-  private var stopped = false
+    if lostMeanwhile {
+      lostMeanwhile = false
+      run(.again)
+    }
 
-  init(url: URL, policy: WatchPolicy) {
-    path = url.path
-    folder = url.deletingLastPathComponent().path
-    self.policy = policy
-  }
-
-  func start() {
-    queue.async {
-      self.observed = FileSignature.of(path: self.path)
-      self.arm()
+    if changedMeanwhile {
+      changedMeanwhile = false
+      coalescer?.note()
     }
   }
 
-  func stop() {
-    queue.async {
-      self.stopped = true
-      self.retryItem?.cancel()
-      self.retryItem = nil
-      self.fileSource?.cancel()
-      self.fileSource = nil
-      self.folderSource?.cancel()
-      self.folderSource = nil
-      self.targetSource?.cancel()
-      self.targetSource = nil
-    }
-  }
+  /// Walks the path a name at a time: watches the name, looks at it, and follows it when it is a
+  /// link. Nil when the pass was replaced.
+  private func walk(_ number: Int) async -> Walk? {
+    var step = WatchedChain.step(from: [], WatchedChain.components(url.path))
+    var walked: Set<String> = []
+    var followed = 0
 
-  func sample(_ done: @escaping @Sendable (FileSignature) -> Void) {
-    queue.async {
-      guard !self.stopped else { return }
+    while true {
+      let path = WatchedChain.path(step.next)
+      let name = name(at: path)
+      walked.insert(path)
 
-      done(FileSignature.of(path: self.path))
-    }
-  }
+      if !name.isWatched {
+        let answer = await looking.watch(path, on: name.handle, ask: ask)
 
-  func signature() async -> FileSignature {
-    await withCheckedContinuation { continuation in
-      queue.async { continuation.resume(returning: FileSignature.of(path: self.path)) }
-    }
-  }
+        guard number == passNumber, !stopped else { return nil }
 
-  func whenArmed() async {
-    await withCheckedContinuation { continuation in
-      queue.async { continuation.resume() }
-    }
-  }
+        switch answer {
+        case .watching:
+          name.isWatched = true
+          name.watchedIn = number
 
-  // MARK: Arming
+        case .link(let at, let target):
+          // The link is watched as a name of its own, and looked at once it is.
+          followed += 1
 
-  /// Whether the watch has what it needs. The folders are the anchor when they are watched, since
-  /// they see the file come back. Otherwise the file is.
-  private var isArmed: Bool {
-    guard policy.watchesFolder else { return fileSource != nil }
+          guard followed <= Self.links else { return .looping }
 
-    return folderSource != nil && (targetFolder == nil || targetSource != nil)
-  }
+          guard let next = before(at: at, in: step, target: target) else {
+            return Walk(signature: nil, isComplete: false)
+          }
 
-  private func arm() {
-    guard !stopped else { return }
+          step = next
+          continue
 
-    armFile()
+        case .refused(let code) where code == ENOENT || code == ENOTDIR:
+          return Walk(signature: .missing, isComplete: false)
 
-    if policy.watchesFolder { armFolder() }
+        case .refused(let code) where code == EINVAL || code == ENAMETOOLONG:
+          return Walk(
+            signature: nil,
+            givenUp: "The file\u{2019}s path cannot be watched: \(String(cString: strerror(code)))."
+          )
 
-    if !isArmed { scheduleLook() }
-  }
+        // What may not be watched stays so however often it is asked, so it is said at once.
+        case .refused(let code) where code == EACCES || code == EPERM:
+          return Walk(
+            signature: nil,
+            givenUp: "The file cannot be watched: \(String(cString: strerror(code)))."
+          )
 
-  private func armFile() {
-    fileSource?.cancel()
-    fileSource = makeSource(path: path) { [weak self] flags in self?.fileEvent(flags) }
-  }
+        case .refused, .unchecked:
+          return Walk(signature: nil, isComplete: false)
 
-  private func armFolder() {
-    folderSource?.cancel()
-    folderSource = makeSource(path: folder) { [weak self] flags in self?.folderEvent(flags) }
-
-    targetSource?.cancel()
-    targetFolder = linkedFolder()
-    targetSource = targetFolder.flatMap {
-      makeSource(path: $0) { [weak self] flags in self?.folderEvent(flags) }
-    }
-  }
-
-  /// The folder of the file the path links to, when the path is a link into another folder. The
-  /// link's own folder sees nothing of a file that is removed there and made again. The target
-  /// need not exist.
-  private func linkedFolder() -> String? {
-    var current = path
-
-    // The bound ends a loop of links.
-    for _ in 0..<32 {
-      guard let next = try? FileManager.default.destinationOfSymbolicLink(atPath: current) else {
-        break
+        case .givenUp(let why):
+          return Walk(signature: nil, givenUp: why)
+        }
       }
 
-      current =
-        next.hasPrefix("/")
-        ? next : (current as NSString).deletingLastPathComponent + "/" + next
+      let looked = await looking.look(path, ask: ask)
+
+      guard number == passNumber, !stopped else { return nil }
+
+      switch looked {
+      case .found(let signature):
+        guard !step.rest.isEmpty else {
+          forget(allBut: walked)
+
+          return Walk(signature: signature)
+        }
+
+        step = WatchedChain.step(from: step.next, step.rest)
+
+      case .link(let target):
+        followed += 1
+
+        guard followed <= Self.links else { return .looping }
+
+        step = WatchedChain.follow(target, in: step.next.dropLast(), then: step.rest)
+
+      case .linkOnTheWay(let at, let target):
+        // A name before this one is a link now, so it is watched in its place.
+        name.isWatched = false
+        followed += 1
+
+        guard followed <= Self.links else { return .looping }
+
+        guard let next = before(at: at, in: step, target: target) else {
+          return Walk(signature: nil, isComplete: false)
+        }
+
+        step = next
+
+      case .missing:
+        forget(allBut: walked)
+
+        return Walk(signature: .missing)
+
+      case .unchecked:
+        return Walk(signature: nil, isComplete: false)
+
+      case .givenUp(let why):
+        return Walk(signature: nil, givenUp: why)
+      }
     }
-
-    let parent = (current as NSString).deletingLastPathComponent
-
-    return current == path || parent == folder ? nil : parent
   }
 
-  private func makeSource(
-    path: String, handler: @escaping @Sendable (DispatchSource.FileSystemEvent) -> Void
-  ) -> (any DispatchSourceFileSystemObject)? {
-    // O_NONBLOCK keeps the open from waiting on a named pipe that has no writer. A path can name a
-    // pipe, since a viewer watches whatever the user opened.
-    let descriptor = open(path, O_EVTONLY | O_NONBLOCK)
+  /// The step that watches a link found on the way to `step`, with the rest behind it. Nil when the
+  /// link named is not on the way.
+  private func before(
+    at: String, in step: WatchedChain.Step, target: String
+  ) -> WatchedChain.Step? {
+    let link = WatchedChain.components(at)
 
-    guard descriptor >= 0 else { return nil }
-
-    let source = DispatchSource.makeFileSystemObjectSource(
-      fileDescriptor: descriptor, eventMask: [.write, .extend, .delete, .rename], queue: queue)
-
-    source.setEventHandler { [weak source] in
-      guard let source else { return }
-
-      handler(source.data)
+    guard link.count < step.next.count, Array(step.next.prefix(link.count)) == link else {
+      return nil
     }
 
-    source.setCancelHandler { close(descriptor) }
-    source.resume()
+    return WatchedChain.Step(next: link, rest: Array(step.next.dropFirst(link.count)) + step.rest)
+  }
 
-    return source
+  private func name(at path: String) -> Name {
+    if let name = names[path] { return name }
+
+    let handle = looking.makeWatch { [weak self] event in
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated { self?.reported(event, at: path) }
+      }
+    }
+    let name = Name(handle: handle)
+
+    names[path] = name
+    holds.hold(handle, at: path)
+
+    return name
+  }
+
+  /// Ends the watches of names that no longer lead to the file.
+  private func forget(allBut walked: Set<String>) {
+    for path in names.keys where !walked.contains(path) {
+      names[path] = nil
+      holds.release(path)
+    }
   }
 
   // MARK: Events
 
-  private func fileEvent(_ flags: DispatchSource.FileSystemEvent) {
-    guard !stopped else { return }
+  private func reported(_ event: FileNameEvent, at path: String) {
+    guard !stopped, givenUp == nil, let name = names[path] else { return }
 
-    if !flags.isDisjoint(with: [.delete, .rename]) { rearmFile() }
+    switch event {
+    case .changed:
+      if running != nil {
+        changedMeanwhile = true
+      } else if !isEnded {
+        coalescer?.note()
+      }
 
-    observed = FileSignature.of(path: path)
-    signal()
+    case .lost(.crashed):
+      name.isWatched = false
+      endSteadyRun()
+      run(.again)
+
+    case .lost(.unwatched):
+      name.isWatched = false
+      endSteadyRun()
+
+      // The first try is at once, so a folder that went is said to have taken the file.
+      if tries == 0 {
+        tries = 1
+        run(.again)
+      } else if running == nil {
+        scheduleRetry()
+      } else {
+        lostMeanwhile = true
+      }
+
+    case .lost(.ended):
+      name.isWatched = false
+      endSteadyRun()
+
+      // One end takes every watch of a drive, and each says so on its own. A recovery that started
+      // on the first of them goes on past the others.
+      if running == .recovery, name.watchedIn < passNumber {
+        lostMeanwhile = true
+        return
+      }
+
+      let wasFirst = !isFirstPassOver
+
+      abandonPass()
+      retry?.cancel()
+      retry = nil
+      isEnded = true
+
+      if wasFirst {
+        isFirstPassOver = true
+        releaseCallers()
+      }
+
+      recoverIfDue()
+
+    case .lost(.givenUp(let why)):
+      giveUp(why)
+    }
   }
 
-  private func folderEvent(_ flags: DispatchSource.FileSystemEvent) {
-    guard !stopped else { return }
+  private func recoverIfDue() {
+    guard !stopped, isEnded, hasKeyboard(),
+      pace.begin(elapsed: { [weak self] in self?.recoverIfDue() })
+    else { return }
 
-    if !flags.isDisjoint(with: [.delete, .rename]) {
-      arm()
-      observed = FileSignature.of(path: path)
-      signal()
-      return
+    isEnded = false
+    start(.recovery)
+  }
+
+  private func scheduleRetry() {
+    guard !stopped, givenUp == nil, !isEnded, retry == nil else { return }
+
+    let wait = min(
+      policy.retryInterval * Double(1 << min(tries, 16)), policy.longestRetryInterval)
+
+    tries += 1
+    retry = scheduler.schedule(after: wait) { [weak self] in
+      self?.retry = nil
+      self?.run(.again)
+    }
+  }
+
+  private func endSteadyRun() {
+    steady?.cancel()
+    steady = nil
+  }
+
+  private func giveUp(_ why: String) {
+    guard !stopped, givenUp == nil else { return }
+
+    givenUp = why
+    isFirstPassOver = true
+    abandonPass()
+    coalescer?.cancel()
+    retry?.cancel()
+    retry = nil
+    steady?.cancel()
+    pace.reset()
+    names = [:]
+    holds.end()
+    releaseCallers()
+    onGiveUp?(why)
+  }
+
+  private func releaseCallers() {
+    let waiting = armed
+
+    armed = []
+
+    for caller in waiting { caller.resume() }
+  }
+}
+
+/// The handles and the pass of one watcher, which its end lets go of from any thread.
+private final class WatchHolds: @unchecked Sendable {
+  private let lock = NSLock()
+  private var handles: [String: any FileWatchHandle] = [:]
+  private var pass: Task<Void, Never>?
+
+  func hold(_ handle: any FileWatchHandle, at path: String) {
+    lock.withLock { handles[path] = handle }
+  }
+
+  func release(_ path: String) {
+    lock.withLock { handles.removeValue(forKey: path) }?.stop()
+  }
+
+  func renew() {
+    for handle in lock.withLock({ Array(handles.values) }) { handle.renew() }
+  }
+
+  func set(_ task: Task<Void, Never>?) {
+    lock.withLock { pass = task }
+  }
+
+  func end() {
+    let (ending, task) = lock.withLock {
+      defer {
+        handles = [:]
+        pass = nil
+      }
+
+      return (Array(handles.values), pass)
     }
 
-    // A link pointed from one missing file to another keeps the same signature, so the folder it
-    // names is compared on its own.
-    if linkedFolder() != targetFolder { arm() }
+    task?.cancel()
 
-    let current = FileSignature.of(path: path)
-
-    guard current != observed else { return }
-
-    // A link may name another folder now, so every source is made again.
-    if !current.isSameFile(as: observed) { arm() }
-
-    observed = current
-    signal()
-  }
-
-  private func rearmFile() {
-    armFile()
-
-    if !isArmed { scheduleLook() }
-  }
-
-  // MARK: Looking for a path that is gone
-
-  private func scheduleLook() {
-    guard !stopped, retryItem == nil else { return }
-
-    if let limit = policy.retryLimit, retries >= limit { return }
-
-    let interval =
-      retries < Self.quickLooks
-      ? policy.retryInterval : max(policy.retryInterval, Self.slowInterval)
-
-    retries += 1
-
-    let item = DispatchWorkItem { [weak self] in self?.look() }
-
-    retryItem = item
-    queue.asyncAfter(deadline: .now() + interval, execute: item)
-  }
-
-  private func look() {
-    retryItem = nil
-
-    guard !stopped else { return }
-
-    arm()
-
-    guard isArmed else { return }
-
-    retries = 0
-    observed = FileSignature.of(path: path)
-    signal()
+    for handle in ending { handle.stop() }
   }
 }

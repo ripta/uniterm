@@ -74,7 +74,7 @@ final class LookupHelperProcessTests: XCTestCase {
     let helper = try RunningHelper(self, connects: false)
 
     _ = try helper.channel.receive()
-    try helper.channel.send(.stop(request: 1))
+    try helper.channel.send(.stop(watch: 1))
 
     assertExits(helper, status: 3)
   }

@@ -45,6 +45,9 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
 
   public let directoryResolver: DirectoryResolver
 
+  /// Finds a tab's file again, through the lookup helpers in the app.
+  let sources: SourceResolver
+
   /// Required by the source-replacing contract. The pane never starts a swap, since every open
   /// adds a tab.
   public let sourceSwap = SourceSwap()
@@ -112,14 +115,16 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   public convenience init(
     startDirectory: String?, budget: TableBudget = .shared,
     pageTarget: Int = TableLoader.defaultPageTarget,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick,
     pasteboard: NSPasteboard = .general
   ) {
     self.init(
       first: DataTab(
         record: DataViewerDescription(startDirectory: startDirectory),
         session: TableSession(budget: budget, pageTarget: pageTarget)),
-      budget: budget, pageTarget: pageTarget, directories: directories, picker: picker,
+      budget: budget, pageTarget: pageTarget, directories: directories, sources: sources,
+      picker: picker,
       pasteboard: pasteboard)
   }
 
@@ -128,19 +133,21 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   public convenience init(
     restoring description: AppletDescription, budget: TableBudget = .shared,
     pageTarget: Int = TableLoader.defaultPageTarget,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick,
     pasteboard: NSPasteboard = .general
   ) throws {
     self.init(
       restored: try DataViewerPane(description), budget: budget, pageTarget: pageTarget,
-      directories: directories, picker: picker, pasteboard: pasteboard)
+      directories: directories, sources: sources, picker: picker, pasteboard: pasteboard)
   }
 
   /// Restores a pane of one tab from its record.
   public convenience init(
     restored record: DataViewerDescription, budget: TableBudget = .shared,
     pageTarget: Int = TableLoader.defaultPageTarget,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick,
     pasteboard: NSPasteboard = .general
   ) {
     self.init(
@@ -150,7 +157,8 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
             record: record, tree: (try? JSONValue(encoding: record)) ?? .object([:]))
         ],
         selected: 0),
-      budget: budget, pageTarget: pageTarget, directories: directories, picker: picker,
+      budget: budget, pageTarget: pageTarget, directories: directories, sources: sources,
+      picker: picker,
       pasteboard: pasteboard)
   }
 
@@ -159,7 +167,8 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   convenience init(
     restored pane: DataViewerPane, budget: TableBudget = .shared,
     pageTarget: Int = TableLoader.defaultPageTarget,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick,
     pasteboard: NSPasteboard = .general
   ) {
     self.init(
@@ -168,25 +177,28 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
           restoring: $0, session: TableSession(budget: budget, pageTarget: pageTarget))
       },
       selected: pane.selected, closed: pane.closed, budget: budget, pageTarget: pageTarget,
-      directories: directories, picker: picker, pasteboard: pasteboard)
+      directories: directories, sources: sources, picker: picker, pasteboard: pasteboard)
   }
 
   private convenience init(
     first: DataTab, budget: TableBudget, pageTarget: Int, directories: DirectoryResolver,
+    sources: SourceResolver,
     picker: @escaping OpenPicker, pasteboard: NSPasteboard
   ) {
     self.init(
       tabs: [first], selected: 0, closed: [], budget: budget, pageTarget: pageTarget,
-      directories: directories, picker: picker, pasteboard: pasteboard)
+      directories: directories, sources: sources, picker: picker, pasteboard: pasteboard)
   }
 
   private init(
     tabs: [DataTab], selected: Int, closed: [DataViewerPane.ClosedTab], budget: TableBudget,
-    pageTarget: Int, directories: DirectoryResolver, picker: @escaping OpenPicker,
+    pageTarget: Int, directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker,
     pasteboard: NSPasteboard
   ) {
     openPicker = picker
     directoryResolver = directories
+    self.sources = sources
     self.pasteboard = pasteboard
     self.budget = budget
     self.pageTarget = pageTarget
@@ -217,23 +229,27 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
 
   /// The restore pair the app registers.
   public static func restoration(
-    directories: DirectoryResolver, picker: @escaping OpenPicker
+    directories: DirectoryResolver, sources: SourceResolver, picker: @escaping OpenPicker
   ) -> AppletRestoration {
     AppletRestoration(
       typeID: DataViewerDescription.typeID,
       step: { try DataViewerPane($0) },
-      build: { DataViewerApplet(restored: $0, directories: directories, picker: picker) })
+      build: {
+        DataViewerApplet(restored: $0, directories: directories, sources: sources, picker: picker)
+      })
   }
 
   /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
   /// opens `file` as its first tab, with no empty tab beside it.
   public static func opening(
     _ source: SourceFile, startDirectory: String, budget: TableBudget = .shared,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick,
     pasteboard: NSPasteboard = .general
   ) throws -> DataViewerApplet {
     let applet = DataViewerApplet(
-      startDirectory: startDirectory, budget: budget, directories: directories, picker: picker,
+      startDirectory: startDirectory, budget: budget, directories: directories, sources: sources,
+      picker: picker,
       pasteboard: pasteboard)
     applet.replaceSource(reading: source, startDirectory: startDirectory)
 
@@ -243,11 +259,13 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   /// As above, for a file read by its path.
   public static func opening(
     _ file: URL, startDirectory: String, budget: TableBudget = .shared,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
+    directories: DirectoryResolver, sources: SourceResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick,
     pasteboard: NSPasteboard = .general
   ) throws -> DataViewerApplet {
     try opening(
       SourceFile(file), startDirectory: startDirectory, budget: budget, directories: directories,
+      sources: sources,
       picker: picker, pasteboard: pasteboard)
   }
 
@@ -518,10 +536,11 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
 
   func open(
     _ tab: DataTab, path: String, bookmark: Data?, restoring query: TableQuery?, sheet: String?,
-    origin: LoadOrigin, source: SourceFile? = nil
+    origin: LoadOrigin, source: SourceFile? = nil, ask: SourceAsk = SourceAsk()
   ) {
     supersedeAside(tab)
     tab.opening?.cancel()
+    tab.bookmarkRenewal.cancel()
     tab.openGeneration += 1
     tab.loadOrigin = origin
     tab.sortOrigin = origin
@@ -532,11 +551,14 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     let generation = tab.openGeneration
 
     tab.show(tab.primary, reading: source)
+    tab.lookupUnanswered = false
     tab.primary.close()
     refresh(tab)
 
     tab.opening = Task { [weak self, weak tab] in
-      let result = await SourceResolver.resolve(path: path, bookmark: bookmark)
+      guard let sources = self?.sources else { return }
+
+      let result = await sources.resolve(path: path, bookmark: bookmark, ask: ask)
 
       guard let self, let tab, generation == tab.openGeneration, !closed, !tab.closed else {
         return
@@ -554,6 +576,15 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
           tab.resolvedNotice = "Moved. Found at \(movedFrom)."
         }
 
+        tab.bookmarkRenewal.start(resolved, using: sources) { [weak self, weak tab] renewed in
+          guard let self, let tab, !tab.closed, tab.record.bookmark == resolved.bookmark else {
+            return
+          }
+
+          tab.record.bookmark = renewed
+          refresh(tab)
+        }
+
         tab.primary.load(
           source.flatMap { $0.isChecked ? .opened($0, resolved.file, sheet: sheet) : nil }
             ?? .file(resolved.file, sheet: sheet), restoring: query)
@@ -561,12 +592,15 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
       // The file was handed over open, so a path that has lost it since still has it to show.
       case .failure(let error):
         guard let source, source.isChecked else {
+          if case .unchecked = error { tab.lookupUnanswered = true }
+
           tab.primary.fail(TableLoadError(error), restoring: query)
           return
         }
 
         tab.primary.load(
-          .opened(source, URL(fileURLWithPath: path), sheet: sheet), restoring: query)
+          .opened(source, URL(fileURLWithPath: path, isDirectory: false), sheet: sheet),
+          restoring: query)
       }
     }
   }
@@ -579,13 +613,14 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   var canTryAgain: Bool { !closed && selected.canTryAgain }
 
   private func tryAgain(_ tab: DataTab) {
-    guard !closed, tab.canTryAgain, let path = tab.record.path,
-      let source = tab.source?.retried(atOnce: true)
-    else { return }
+    guard !closed, tab.canTryAgain, let path = tab.record.path else { return }
+
+    // A load that could not check the path has its saved view yet to restore.
+    let query = tab.lookupUnanswered ? tab.record.query : nil
 
     open(
-      tab, path: path, bookmark: tab.record.bookmark, restoring: nil, sheet: tab.record.sheet,
-      origin: .user, source: source)
+      tab, path: path, bookmark: tab.record.bookmark, restoring: query, sheet: tab.record.sheet,
+      origin: .user, source: tab.source?.retried(atOnce: true), ask: SourceAsk(again: true))
   }
 
   // MARK: Applet
@@ -635,6 +670,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     tab.closePopovers()
     tab.opening?.cancel()
     tab.opening = nil
+    tab.bookmarkRenewal.cancel()
     supersedeAside(tab)
     tab.primary.onChange = nil
     tab.primary.close()

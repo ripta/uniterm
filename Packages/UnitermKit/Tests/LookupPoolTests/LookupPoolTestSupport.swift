@@ -160,9 +160,6 @@ final class Recorder: @unchecked Sendable {
       return
         "entries \(entries.map { String(decoding: $0.name, as: UTF8.self) }.joined(separator: ","))"
     case .restarted: return "restarted"
-    case .watching: return "watching"
-    case .changed: return "changed"
-    case .watchLost(let loss): return "watchLost \(loss)"
     case .finished(let answer): return describe(answer)
     }
   }
@@ -171,6 +168,7 @@ final class Recorder: @unchecked Sendable {
     switch answer {
     case .yes(.info(let info, let at)): return "yes \(info.kind) \(at.text ?? "?")"
     case .yes(.listed(let at)): return "yes listed \(at.text ?? "?")"
+    case .yes(.watching(let at)): return "yes watching \(at.text ?? "?")"
     case .yes(.bookmark): return "yes bookmark"
     case .yes(.resolved): return "yes resolved"
     case .yes(.opened): return "yes opened"
@@ -181,6 +179,7 @@ final class Recorder: @unchecked Sendable {
     case .yes(.unreached(let row, let code)): return "yes unreached \(row) \(code)"
     case .no(.posix(let code)): return "no \(code)"
     case .no(.notRegularFile(let kind)): return "no \(kind)"
+    case .no(.otherFolder): return "no other folder"
     case .unchecked(let reason): return "unchecked \(reason)"
     }
   }
@@ -198,11 +197,14 @@ extension LookupAppMessage {
   var request: UInt64 {
     switch self {
     case .hello: return 0
-    case .info(let request, _), .list(let request, _, _), .watch(let request, _, _),
-      .stop(let request), .makeBookmark(let request, _), .resolveBookmark(let request, _),
+    case .info(let request, _), .list(let request, _, _, _), .watch(let request, _, _),
+      .openMember(let request, _, _),
+      .makeBookmark(let request, _), .resolveBookmark(let request, _),
       .open(let request, _), .openHeld(let request, _), .withdraw(let request),
       .reach(let request, _, _):
       return request
+
+    case .stop(let watch): return watch
     }
   }
 
@@ -213,7 +215,8 @@ extension LookupAppMessage {
     switch self {
     case .hello: return "hello"
     case .info(_, let path): return "info \(text(path))"
-    case .list(_, _, let path): return "list \(text(path))"
+    case .list(_, _, let path, _): return "list \(text(path))"
+    case .openMember(_, let path, _): return "open member \(text(path))"
     case .watch(_, _, let path): return "watch \(text(path))"
     case .stop: return "stop"
     case .makeBookmark(_, let path): return "makeBookmark \(text(path))"
@@ -233,10 +236,13 @@ final class Rig {
   let mounts = FakeMounts([.root, .data, .share, .other])
   let pool: LookupPool
 
-  init(limits: LookupPoolLimits = LookupPoolLimits()) {
+  init(
+    limits: LookupPoolLimits = LookupPoolLimits(),
+    bookmarkVolume: @escaping @Sendable (Data) -> LookupPath? = LookupPool.systemBookmarkVolume
+  ) {
     pool = LookupPool(
       starter: starter, mounts: { [mounts] in mounts.table }, limits: limits,
-      schedule: clock.schedule)
+      schedule: clock.schedule, bookmarkVolume: bookmarkVolume)
   }
 
   func ask(

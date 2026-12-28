@@ -1398,6 +1398,183 @@ expect_handover "a VM guest never asks" "" 0 "host:test-app-select-here" FAKE_IN
 expect_handover "an unknown choice stops" laptop 2 "must be vm or host"
 echo "PASS: a UI run goes where the machine's choice says, and stops when there is none"
 
+# Which VM a UI run takes. A stand-in for tart keeps each VM's state in files, so no VM starts. A run
+# that picks a busy VM would fail to start, and one that ignores a free VM would wait for nothing.
+pool="$scratch/vm-pool"
+mkdir -p "$pool/bin" "$pool/state" "$pool/locks" "$pool/checkout/scripts"
+cp "$root/scripts/run-ui-tests-in-vm.sh" "$root/scripts/ui-test-vm-pool.sh" "$root/scripts/ui-test-vm-guest.sh" \
+  "$root/scripts/ui-test-setup.sh" "$root/ghostty.pin" "$pool/checkout/scripts/"
+mv "$pool/checkout/scripts/ghostty.pin" "$pool/checkout/"
+printf '.build/\n' >"$pool/checkout/.gitignore"
+git init --quiet "$pool/checkout"
+
+cat >"$pool/bin/tart" <<'FAKE'
+#!/usr/bin/env bash
+state="$FAKE_TART_STATE"
+command="$1"
+shift
+case "$command" in
+  get) [[ -e "$state/$1.vm" ]] ;;
+  set) echo "$*" >>"$state/set" ;;
+  list)
+    echo "Source Name Disk Size Accessed State"
+    for file in "$state"/*.vm; do
+      name="$(basename "$file" .vm)"
+      power=stopped
+      if [[ -e "$state/$name.on" ]]; then power=running; fi
+      echo "local  $name  120 GB 62 GB 5 minutes ago $power"
+    done
+    ;;
+  run)
+    vm="$1"
+    for arg in "$@"; do
+      case "$arg" in --dir=out:*) echo "${arg#--dir=out:}" >"$state/$vm.out" ;; esac
+    done
+    touch "$state/$vm.on"
+    while [[ -e "$state/$vm.on" ]]; do sleep 0.05; done
+    ;;
+  exec)
+    vm="$1"
+    shift
+    case "$1" in
+      test) [[ -e "$state/$vm.on" ]] ;;
+      sudo) rm -f "$state/$vm.on" ;;
+      /bin/bash)
+        echo "$vm" >>"$state/runs"
+        while [[ -e "$state/$vm.hold" ]]; do sleep 0.05; done
+        out="$(cat "$state/$vm.out")"
+        mkdir -p "$out/derived-data"
+        echo "$vm" >"$out/derived-data/ui-test-kept-log.txt.gz"
+        touch "$out/finished"
+        ;;
+    esac
+    ;;
+esac
+FAKE
+chmod +x "$pool/bin/tart"
+touch "$pool/state/uniterm-ui.vm" "$pool/state/uniterm-ui2.vm"
+printf 'uniterm-ui\nuniterm-ui2\n' >"$pool/list"
+
+pool_env=(env -u UNITERM_UI_VM -u UNITERM_UI_VM_LOCK_HELD -u TART_HOME PATH="$pool/bin:$PATH" HOME="$pool/home"
+  FAKE_TART_STATE="$pool/state" UNITERM_UI_VM_LIST="$pool/list" UNITERM_UI_VM_LOCK_DIR="$pool/locks"
+  UNITERM_UI_VM_POLL=0.1 UNITERM_UI_RUNNER_FILE="$pool/choice")
+
+pool_run() {
+  "${pool_env[@]}" "$@" /bin/bash "$pool/checkout/scripts/run-ui-tests-in-vm.sh" test-app-here
+}
+
+pool_fail() {
+  echo "FAIL: $1:" >&2
+  cat "$pool"/out* "$pool/state/runs" >&2 2>/dev/null || true
+  rm -f "$pool/state"/*.hold "$pool/state"/*.on
+  exit 1
+}
+
+# Waits up to 20 seconds for a command to succeed.
+pool_wait() {
+  local name="$1" tries=0
+  shift
+  until "$@"; do
+    tries=$((tries + 1))
+    [[ "$tries" -lt 200 ]] || pool_fail "$name"
+    sleep 0.1
+  done
+}
+
+pool_runs_are() {
+  [[ "$(cat "$pool/state/runs" 2>/dev/null)" == "$1" ]]
+}
+
+touch "$pool/state/uniterm-ui.hold" "$pool/state/uniterm-ui2.hold"
+pool_run >"$pool/out1" 2>&1 &
+pool_first=$!
+pool_wait "the first run takes the first VM" pool_runs_are uniterm-ui
+pool_run >"$pool/out2" 2>&1 &
+pool_second=$!
+pool_wait "a second run takes the free VM" pool_runs_are $'uniterm-ui\nuniterm-ui2'
+pool_run >"$pool/out3" 2>&1 &
+pool_third=$!
+pool_wait "a third run says it waits" grep -qF "Waiting for one to finish" "$pool/out3"
+pool_runs_are $'uniterm-ui\nuniterm-ui2' || pool_fail "a third run started while both VMs were busy"
+rm "$pool/state/uniterm-ui2.hold"
+wait "$pool_second" || pool_fail "the second run failed"
+pool_wait "the waiting run takes the VM that frees up" pool_runs_are $'uniterm-ui\nuniterm-ui2\nuniterm-ui2'
+rm "$pool/state/uniterm-ui.hold"
+wait "$pool_first" || pool_fail "the first run failed"
+wait "$pool_third" || pool_fail "the third run failed"
+echo "PASS: UI runs share the listed VMs, and wait only when all are busy"
+
+for name in uniterm-ui uniterm-ui2; do
+  [[ "$(cat "$pool/checkout/.build/ui-test-vm/$name/derived-data/ui-test-kept-log.txt.gz")" == "$name" ]] ||
+    pool_fail "overlapping runs of one checkout did not keep separate results"
+done
+echo "PASS: overlapping UI runs of one checkout keep separate results"
+
+expect_pool_vm() {
+  local name="$1" expected="$2"
+  shift 2
+  rm -f "$pool/state/runs"
+  pool_run "$@" >"$pool/out" 2>&1 || pool_fail "$name"
+  pool_runs_are "$expected" || pool_fail "$name"
+}
+
+echo uniterm-ui2 >"$pool/checkout/.build/ui-test-vm-last"
+expect_pool_vm "a checkout goes back to the VM it used last" uniterm-ui2
+expect_pool_vm "UNITERM_UI_VM names the VM" uniterm-ui UNITERM_UI_VM=uniterm-ui
+touch "$pool/state/uniterm-ui.on"
+expect_pool_vm "a VM running outside a test run is passed over" uniterm-ui2
+if pool_run UNITERM_UI_VM=uniterm-ui >"$pool/out" 2>&1 || ! grep -qF "outside a test run" "$pool/out"; then
+  pool_fail "a run whose only VM is already running did not stop"
+fi
+rm "$pool/state/uniterm-ui.on"
+
+# An older copy of the script holds this lock, by this name, while it uses the first VM.
+lock_ready="$pool/lock-ready"
+lockf -k "$pool/locks/uniterm-ui-vm-$(id -u).lock" \
+  /bin/bash -c 'touch "$1"; while [[ -e "$1" ]]; do sleep 0.05; done' _ "$lock_ready" &
+pool_wait "the older run's lock is held" test -e "$lock_ready"
+echo uniterm-ui >"$pool/checkout/.build/ui-test-vm-last"
+expect_pool_vm "a run takes turns with an older copy of the script" uniterm-ui2
+expect_pool_vm "a caller that holds the lock runs at once" uniterm-ui UNITERM_UI_VM_LOCK_HELD=1
+rm "$lock_ready"
+wait
+
+mv "$pool/state/uniterm-ui2.vm" "$pool/state/gone"
+echo uniterm-ui2 >"$pool/checkout/.build/ui-test-vm-last"
+expect_pool_vm "a listed VM that is gone is skipped" uniterm-ui
+grep -qF "which does not exist" "$pool/out" || pool_fail "a listed VM that is gone was not named"
+mv "$pool/list" "$pool/list-aside"
+expect_pool_vm "a machine with no list uses one VM" uniterm-ui
+echo "PASS: a UI run picks its VM by the list, the last one used, and what is free"
+
+# Setup copies the first VM's files, so the stand-in needs them.
+mkdir -p "$pool/home/.tart/vms/uniterm-ui"
+for name in config.json disk.img nvram.bin; do
+  echo "$name" >"$pool/home/.tart/vms/uniterm-ui/$name"
+done
+
+pool_setup() {
+  "${pool_env[@]}" "$@" /bin/bash "$pool/checkout/scripts/ui-test-setup.sh" vm >"$pool/out" 2>&1 </dev/null
+}
+
+pool_setup || pool_fail "setup with no VM count failed"
+[[ ! -e "$pool/list" ]] || pool_fail "setup with no VM count wrote a list"
+if pool_setup UI_TEST_VMS=3; then
+  pool_fail "setup took three VMs"
+fi
+touch "$pool/state/uniterm-ui.on"
+if pool_setup UI_TEST_VMS=2 || [[ -e "$pool/list" ]]; then
+  pool_fail "setup cloned a running VM"
+fi
+rm "$pool/state/uniterm-ui.on"
+pool_setup UI_TEST_VMS=2 || pool_fail "setup did not make the second VM"
+[[ -e "$pool/home/.tart/vms/uniterm-ui2/disk.img" ]] || pool_fail "setup did not copy the first VM"
+grep -qxF "uniterm-ui2 --random-mac" "$pool/state/set" || pool_fail "the second VM kept the first one's MAC address"
+cmp -s "$pool/list" "$pool/list-aside" || pool_fail "setup did not list both VMs"
+pool_setup UI_TEST_VMS=1 || pool_fail "setup did not go back to one VM"
+[[ "$(cat "$pool/list")" == uniterm-ui ]] || pool_fail "setup for one VM left another listed"
+echo "PASS: setup adds a second VM, and refuses to clone a running one"
+
 status=0
 run_watch 30 failing || status=$?
 expect_watch_status "a failing run passes its status through" 3 "$status"

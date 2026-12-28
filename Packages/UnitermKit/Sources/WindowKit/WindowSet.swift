@@ -794,6 +794,10 @@ public final class WindowSet {
     .failure(.unavailable)
   }
 
+  /// What finds the images of a run's input folder. The app sets it to the one that asks the lookup
+  /// helpers, and until then no image is found.
+  public var imageFolderLookup: ImageFolderLookup = { _ in nil }
+
   /// Where a folder leads, for the read scopes and launch folders of drivers and their packages.
   /// Every window gets it as it opens. The app sets it to the one that asks the lookup helpers, and
   /// until then no folder is checked, so nothing is granted by one.

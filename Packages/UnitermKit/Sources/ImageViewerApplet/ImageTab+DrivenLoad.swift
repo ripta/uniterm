@@ -90,7 +90,7 @@ extension ImageTab {
       prefetch = nil
     }
 
-    let file = record.path.map { URL(fileURLWithPath: $0) }
+    let file = record.path.map { URL(fileURLWithPath: $0, isDirectory: record.kind == .folder) }
 
     guard imagePending else {
       notify(
@@ -124,7 +124,9 @@ extension ImageTab {
 
     showGrantEnded(
       name.flatMap { name in
-        file.map { $0.lastPathComponent == name ? $0 : $0.appendingPathComponent(name) }
+        file.map {
+          $0.lastPathComponent == name ? $0 : $0.appendingPathComponent(name, isDirectory: false)
+        }
       } ?? file)
   }
 

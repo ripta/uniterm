@@ -127,7 +127,7 @@ extension DataViewerApplet {
   // MARK: Loading
 
   private func runAside(_ job: DataAside, in tab: DataTab) async throws {
-    let found = await SourceResolver.resolve(path: job.file.path, bookmark: nil)
+    let found = await sources.resolve(path: job.file.path, bookmark: nil)
 
     try requireCurrent(job, in: tab)
 
@@ -239,6 +239,8 @@ extension DataViewerApplet {
     old.onChange = nil
     old.close()
 
+    tab.bookmarkRenewal.cancel()
+    tab.lookupUnanswered = false
     tab.show(session, reading: nil)
     wire(tab)
 

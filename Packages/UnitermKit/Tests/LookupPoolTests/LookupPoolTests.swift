@@ -87,7 +87,7 @@ final class LookupPoolTests: XCTestCase {
 
     let share = rig.greeted(0)
 
-    guard case .list(_, _, let path) = rig.sent(share)[0] else { return XCTFail() }
+    guard case .list(_, _, let path, _) = rig.sent(share)[0] else { return XCTFail() }
 
     XCTAssertEqual(path.bytes, bytes)
   }
@@ -967,59 +967,6 @@ final class LookupPoolTests: XCTestCase {
 
     XCTAssertEqual(rig.sent(fresh).map(\.summary), ["info /a"])
     XCTAssertEqual(found.all, [])
-  }
-
-  // MARK: File watches
-
-  private func watch(_ rig: Rig, _ path: String) -> Recorder {
-    rig.ask(.watch(LookupPath(path)!, target: .file))
-  }
-
-  /// Catches a watch that runs keeping a stuck helper alive, a lost watch that says nothing or the
-  /// wrong thing, and a withdrawn watch left running.
-  func testAWatchSaysWhyItIsLostAndDoesNotHoldItsHelper() {
-    let rig = Rig()
-    let watched = watch(rig, "/Volumes/share/w")
-    let share = rig.greeted(0)
-    let request = rig.sent(share)[0].request
-
-    share.reply(.watching(request: request))
-    share.reply(.changed(request: request))
-
-    let stuck = rig.info("/Volumes/share/stuck")
-
-    rig.withdraw(stuck)
-    rig.advance(wait)
-
-    XCTAssertTrue(share.isKilled)
-    XCTAssertEqual(watched.all, ["watching", "changed", "watchLost ended"])
-
-    let local = watch(rig, "/w")
-    let helper = rig.greeted(1)
-
-    helper.reply(.watching(request: rig.sent(helper)[0].request))
-    helper.exit()
-    rig.pool.settle()
-
-    XCTAssertEqual(local.all, ["watching", "watchLost crashed"])
-
-    let third = watch(rig, "/w")
-    let fresh = rig.greeted(2)
-    let number = rig.sent(fresh)[0].request
-
-    fresh.reply(.watching(request: number))
-    rig.withdraw(third)
-
-    XCTAssertEqual(rig.sent(fresh), [.stop(request: number)])
-
-    let early = watch(rig, "/x")
-    let starting = rig.sent(fresh)[0].request
-
-    rig.withdraw(early)
-    XCTAssertEqual(rig.sent(fresh), [.withdraw(request: starting)])
-    fresh.reply(.watching(request: starting))
-    XCTAssertEqual(rig.sent(fresh), [.stop(request: starting)])
-    XCTAssertEqual(early.all, [])
   }
 
   // MARK: One answer

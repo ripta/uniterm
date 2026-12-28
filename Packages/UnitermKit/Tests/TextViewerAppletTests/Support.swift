@@ -7,6 +7,7 @@ import DirectoryTestSupport
 import DocumentTestSupport
 import FileWatching
 import HelperHost
+import SourceTestSupport
 import XCTest
 
 @testable import TextViewerApplet
@@ -71,18 +72,19 @@ enum Harness {
   /// test leaves open cannot reload or poll after its folder is deleted. A test that needs the
   /// watch asks for `fastWatch`.
   static let silentWatch = WatchPolicy(
-    settle: 600, ceiling: 600, watchesFolder: true, retryLimit: nil, retryInterval: 600)
+    settle: 600, ceiling: 600, retryInterval: 600, longestRetryInterval: 600)
 
   /// A watch whose windows are a fraction of a second.
   static let fastWatch = WatchPolicy(
-    settle: 0.05, ceiling: 0.4, watchesFolder: true, retryLimit: nil, retryInterval: 0.05)
+    settle: 0.05, ceiling: 0.4, retryInterval: 0.05)
 
   static func applet(
     startDirectory: String? = nil, settings: DocumentHelperSettings = settings(),
     host: RecordingHost? = nil, watching: WatchPolicy = silentWatch
   ) -> TextViewerApplet {
     let applet = TextViewerApplet(
-      startDirectory: startDirectory, settings: settings, directories: DirectoryResolver.testing())
+      startDirectory: startDirectory, settings: settings, directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     applet.watchPolicy = watching
     applet.host = host
@@ -96,7 +98,7 @@ enum Harness {
   ) throws -> TextViewerApplet {
     let applet = try TextViewerApplet(
       restoring: description.appletDescription(), settings: settings,
-      directories: DirectoryResolver.testing())
+      directories: DirectoryResolver.testing(), sources: .testing())
 
     applet.watchPolicy = watching
     applet.host = host
@@ -110,7 +112,8 @@ enum Harness {
     host: RecordingHost? = nil, watching: WatchPolicy = silentWatch
   ) throws -> TextViewerApplet {
     let applet = try TextViewerApplet(
-      restoring: description, settings: settings, directories: DirectoryResolver.testing())
+      restoring: description, settings: settings, directories: DirectoryResolver.testing(),
+      sources: .testing())
 
     applet.watchPolicy = watching
     applet.host = host

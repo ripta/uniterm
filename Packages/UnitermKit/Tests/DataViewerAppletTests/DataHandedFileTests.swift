@@ -3,6 +3,7 @@ import AppletTestSupport
 import DirectoryTestSupport
 import LookupWire
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import DataViewerApplet
@@ -39,7 +40,8 @@ final class DataHandedFileTests: XCTestCase {
         defer { returning.yield() }
 
         return try Self.checked(first)
-      }, startDirectory: directory.path, directories: DirectoryResolver.testing())
+      }, startDirectory: directory.path, directories: DirectoryResolver.testing(),
+      sources: .testing())
     applet.host = RecordingHost()
     addTeardownBlock { @MainActor in applet.close() }
 

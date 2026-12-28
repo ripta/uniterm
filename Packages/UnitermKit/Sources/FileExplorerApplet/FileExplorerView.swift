@@ -56,7 +56,7 @@ final class FileExplorerView: NSView {
   /// the view left it. The keyboard may only have moved inside the pane.
   var onLoseFocus: (() -> Void)?
 
-  private var responderWatch: NSKeyValueObservation?
+  private lazy var keyboard = KeyboardSignal(view: self)
 
   /// The ways out the path bar, the waiting view, and the message offer.
   var onBack: (() -> Void)?
@@ -97,35 +97,9 @@ final class FileExplorerView: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
 
-    let center = NotificationCenter.default
-    center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
-    center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
-    responderWatch = nil
-
-    if let window {
-      center.addObserver(
-        self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification,
-        object: window)
-      center.addObserver(
-        self, selector: #selector(windowResignedKey), name: NSWindow.didResignKeyNotification,
-        object: window)
-      responderWatch = window.observe(\.firstResponder) { [weak self] _, _ in
-        MainActor.assumeIsolated { self?.onLoseFocus?() }
-      }
-    } else {
-      onLoseFocus?()
-    }
-  }
-
-  @objc private func windowResignedKey() {
-    onLoseFocus?()
-  }
-
-  @objc private func windowBecameKey() {
-    guard let responder = window?.firstResponder as? NSView, responder.isDescendant(of: self)
-    else { return }
-
-    onTakeFocus?()
+    keyboard.onWindowKey = { [weak self] in self?.onTakeFocus?() }
+    keyboard.onMayHaveLeft = { [weak self] in self?.onLoseFocus?() }
+    keyboard.viewDidMoveToWindow()
   }
 
   init(times: ExplorerTimes, subscribe: TimeChangeObserver.Subscribe) {

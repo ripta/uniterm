@@ -113,7 +113,7 @@ Each machine saves one choice, `vm` or `host`, in `~/.local/state/uniterm/ui-tes
 with no choice asks for one. Without a terminal to ask in, it stops and says how to choose.
 
 - `vm` runs the tests in a Tart VM named `uniterm-ui`, so the machine's screen, mouse, and keyboard stay free. Each run
-  starts the VM, sends it the checkout with its uncommitted changes, and shuts it down. Every run reuses the one VM. A
+  starts the VM, sends it the checkout with its uncommitted changes, and shuts it down. Every run reuses the same VM. A
   VM that cannot start fails the run, and the tests never fall back to the screen. The machine needs no Xcode or newer
   bash for this.
 - `host` runs them directly on the machine, which needs the prerequisites above.
@@ -125,8 +125,17 @@ Setup for `vm` installs Tart with Homebrew when it is missing. It then clones a 
 machine, which takes almost no disk space. When there is none it builds a VM from a plain macOS image, a 27 GB download,
 and an Xcode archive you download from Apple with your Apple ID. It asks before that download.
 
-The result bundle and any crash reports from a VM run land in `.build/ui-test-vm`, which the next run replaces. macOS
-runs two macOS VMs at most, so a run fails to start while two others are running.
+A second run waits while the VM is busy. To let two runs go at once, add a second VM with
+`make ui-test-setup UI_TEST_RUNNER=vm UI_TEST_VMS=2`. It clones `uniterm-ui` as `uniterm-ui2`, or uses the
+`uniterm-ui2` that is already there. The clone shares its disk blocks at first, and grows as the two builds drift apart.
+Each VM takes 8 GB of memory while it runs. `UI_TEST_VMS=1` goes back to one VM.
+
+`~/.local/state/uniterm/ui-test-vms` lists the VMs a run may use. A run takes a free one, and prefers the one its
+checkout used last, whose build is warm. It waits when all are busy. `UNITERM_UI_VM=uniterm-ui2` names one VM for a run.
+macOS runs two macOS VMs at most, so a third would not help, and a run fails to start while two others are running.
+
+The result bundle, the logs, and any crash reports from a VM run land in `.build/ui-test-vm/<VM>`, which the next run
+in that VM replaces. The run prints the folder when it ends.
 
 ### Hand checks
 
