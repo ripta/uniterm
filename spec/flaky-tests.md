@@ -798,6 +798,15 @@ fixed ones.
 - Cause: "End a UI test run at its deadline, or when its runner is stopped" ends the tests at 35 minutes, where the step
   had allowed 38. A shard had already passed in 36.7 minutes on 2026-12-25, in `app (2)`, job 160099356170.
 - Fix: "Give a slow UI shard 42 minutes before its run is ended". The step's limit is 45 minutes and the job's is 77.
+- Seen again: 2026-12-28, once in CI, in `app (1)` attempt 2 of #333, run 52225863240, on a GitHub runner. All 199
+  tests passed. The run ended 0.1 s after the last one, at the 42-minute deadline. The app build and the class list took
+  6.4 minutes of it.
+- Measurement: the shards of recent passing runs took 29 to 39 minutes on GitHub's runners, and `app (1)` was most often the
+  slowest. `FileExplorerUITests`, `CommandMarksUITests`, and `PaneCommandUITests` had no recorded time, so the split
+  weighed them by their test counts. The suite needs about 91 minutes of tests, so an even split leaves about 36
+  minutes a shard with the build.
+- Fix: "Give a slow UI shard 50 minutes, and split the shards by fresh times". The step's limit is 53 minutes and the
+  job's is 85. A split by the fresh times takes 2 to 3 minutes off `app (1)`.
 - No N: a step timeout names no test, so it has no Count line. A UI shard stopped by its deadline or its test step's
   limit after the fix moves this entry back into question.
 - Status: fixed. Stays under Potential until CI runs are clean.
@@ -3717,7 +3726,11 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   and about 25 lookups. A lookup took 2 s or more in this run, and about 1 s on the test VM. The whole test took 27 and
   36 s in two runs on the VM.
 - Fix: "Split the test that drags every row of a long listing". One test drags 501 files and expects the refusal. The
-  other drags 500 and expects the tabs. Every check stays, and the limit stays at 1 minute.
+  other drags 500 and expects the tabs. Every check stays.
+- Measured after the split, in `app (1)` attempt 2 of run 52225863240, on a slower runner: the accepted drag took 52 s
+  and passed. The wait for the new tabs alone took 18 s of it.
+- Second fix: "Let a drag of 500 rows take two minutes". Both tests get 120 s, as the `MessageHistoryUITests` floods
+  do for the same cost of a lookup over 500 rows.
 - Also changed: the two `testARefusedDragShowsAPopover...` tests took 48 and 41 s in the same job. They now set the
   theme at launch, with no lookup in Settings beside the long listing.
 - N is not counted yet.
