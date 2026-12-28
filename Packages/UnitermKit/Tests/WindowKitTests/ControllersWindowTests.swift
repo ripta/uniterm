@@ -924,6 +924,47 @@ final class ControllersWindowTests: XCTestCase {
     }
   }
 
+  /// Catches an input folder's row that does not say the folder was approved through a link.
+  func testAnInputFolderThatIsALinkShowsWhereItLeadsNow() async throws {
+    let store = ControllerTrustStore(directory: folder.appendingPathComponent("trust"))
+    let pointer = try XCTUnwrap(realpath(folder.path, nil))
+    let base = String(cString: pointer)
+
+    free(pointer)
+
+    let link = base + "/shown"
+
+    try FileManager.default.createDirectory(
+      atPath: base + "/one", withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: base + "/one")
+    try store.update { _ in
+      [
+        ControllerPolicy(
+          selector: .fileVersion(version: String(repeating: "7", count: 64)), name: "Presenter",
+          scopes: [.inputFolder(link, recorded: [])], approved: "2026-12-01T10:00:00Z")
+      ]
+    }
+    host.folderResolver = diskFolders
+    host.linkResolver = host.folderResolver
+
+    let controller = ControllersWindowController(scriptHost: host)
+    let content = try XCTUnwrap(controller.window?.contentView)
+
+    addTeardownBlock { @MainActor in controller.close() }
+
+    try await bounded("the window reads the policies") { await controller.settle() }
+
+    guard let table = content.firstDescendant(identifier: "controllers-table") as? NSTableView,
+      let detail = content.firstDescendant(identifier: "controllers-detail") as? NSTextField
+    else { return XCTFail("the window lacks its table or detail") }
+
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    try await waitOrFail("the row says where the link leads") {
+      detail.stringValue.contains("\(link) is a link to \(base)/one")
+    }
+  }
+
   /// Catches a row that names a protected place which only another row's folder leads into. The
   /// window looks every row's folders up into one table.
   func testAScopeNamesOnlyThePlacesItsOwnFoldersLeadInto() throws {

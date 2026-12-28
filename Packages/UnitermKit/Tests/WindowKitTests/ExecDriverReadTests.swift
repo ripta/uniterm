@@ -88,6 +88,11 @@ final class ExecDriverReadTests: XCTestCase {
     #"command:{"name":"read-file","arguments":{"path":"\#(path)"}}"#
   }
 
+  /// The same command, with the driver waiting for its answer before it goes on.
+  private func settled(_ command: String) -> String {
+    "settle:" + command.dropFirst("command:".count)
+  }
+
   /// A driver attached to a paths fixture pane, started in the scope folder, so a relative path
   /// means a place in it.
   @MainActor
@@ -109,7 +114,10 @@ final class ExecDriverReadTests: XCTestCase {
   ) async throws -> Anchor {
     let fixture = try makeFixture()
 
-    if let folders { fixture.windows.folderResolver = folders.resolving }
+    if let folders {
+      fixture.windows.folderResolver = folders.resolving
+      fixture.windows.linkResolver = folders.resolving
+    }
 
     fixture.nextApplet = applet
 
@@ -196,6 +204,25 @@ final class ExecDriverReadTests: XCTestCase {
 
     XCTAssertTrue(escaped.contains("\\u{202E}"), escaped)
     XCTAssertFalse(escaped.contains("\u{202E}"), "a bidi override reached the panel")
+  }
+
+  /// Catches a row whose first lines explain the grant while the folders it asks for lie below
+  /// what the panel shows, that hides that there are more, or that does not say a listed link is
+  /// followed when it moves.
+  func testTheRowNamesTheFoldersBeforeItExplainsTheGrant() throws {
+    let one = try ReadScope(directories: ["/Volumes/a"])
+    let single = DriverReadText.detail(
+      driver: "d", scope: one, resolved: ["/Volumes/a": "/Volumes/b"]
+    ).components(separatedBy: "\n")
+
+    XCTAssertEqual(Array(single[1...2]), ["  /Volumes/a", "    which leads to /Volumes/b"])
+
+    let many = try ReadScope(directories: (0..<10).map { "/Volumes/d\($0)" })
+    let text = DriverReadText.detail(driver: "d", scope: many, resolved: [:])
+    let lines = text.components(separatedBy: "\n")
+
+    XCTAssertEqual(Array(lines[1...2]), ["10 directories:", "  /Volumes/d0"])
+    XCTAssertTrue(text.contains("If a link here moves during this run, uniterm follows it."), text)
   }
 
   /// Catches a reply written after the grant, a grant that never lets a path read, a scope check
@@ -1303,6 +1330,35 @@ final class ExecDriverReadTests: XCTestCase {
     ask()
 
     await waitUntil("the request reaches the panel") { !anchor.permissions.rows.isEmpty }
+  }
+
+  /// Catches a read grant that goes on reading through a folder that was real when the user allowed
+  /// it and has since become a link.
+  func testARealFolderThatBecomesALinkDuringTheRunIsNoLongerRead() async throws {
+    let real = try XCTUnwrap(RealPath.of(scopePath).value)
+    let folder = real + "/trip"
+    let other = base.path + "/outside"
+    let gate = base.path + "/gate"
+    let anchor = try await startAnchor([
+      request([folder]), settled(read(folder + "/b.txt")), "wait:" + gate, read(folder + "/s.txt"),
+    ])
+
+    try await allow(anchor)
+    await waitUntil("the first read lands", detail: "\(anchor.log)") {
+      anchor.log.contains("clipboard text: in the trip")
+    }
+
+    try FileManager.default.moveItem(atPath: folder, toPath: real + "/moved")
+    try FileManager.default.createSymbolicLink(atPath: folder, withDestinationPath: other)
+    FileManager.default.createFile(atPath: gate, contents: Data())
+
+    await waitUntil("the second read is answered", detail: "\(anchor.log)") {
+      !messages(anchor).isEmpty || anchor.log.filter { $0.hasPrefix("clipboard text:") }.count > 1
+    }
+
+    XCTAssertEqual(
+      messages(anchor), ["error message: uniterm cannot read that path for you"],
+      "the run read through a folder that became a link: \(anchor.log)")
   }
 
   /// Catches a row that names only the folder as the driver wrote it, when the approval covers the

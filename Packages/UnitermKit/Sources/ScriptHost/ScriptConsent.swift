@@ -256,7 +256,7 @@ extension ScriptHost {
       requester: .controllerVersion(
         controllerID: identity.controllerID, version: identity.version),
       power: inputFolder.map {
-        "startup\u{0}" + InputFolder.comparisonKey($0.folder, using: $0.comparison)
+        "startup\u{0}" + InputFolder.comparisonKey($0.realFolder, using: $0.comparison)
       } ?? "startup")
   }
 
@@ -334,6 +334,10 @@ extension ScriptHost {
         if trust.folderUnchecked == nil { controllerReviews[index].requested = requested }
       }
 
+      controllerReviews[index].folders.merge(trust.folders.filter { !$0.value.isUnchecked }) {
+        old, _ in old
+      }
+
       if !controllerReviews[index].uncheckedFolders.isEmpty
         || controllerReviews[index].homeUnchecked
       {
@@ -385,14 +389,19 @@ extension ScriptHost {
   /// Looks up where a review's folders lead, then lets the panel name the protected places a link
   /// leads into, and the folders that could not be checked.
   private func resolveReads(ofReview id: UInt64, requested: [ControllerPermission]) {
-    let directories = requested.flatMap(\.linkedFolders)
     let hasFolder = requested.contains { $0.isInputFolder }
+    let review = controllerReviews.first { $0.id == id }
+    // The run has just looked at its input folder. One that could not be checked is named by the
+    // review already, so it is not looked at and named twice.
+    let directories = requested.filter {
+      !$0.isInputFolder || review?.inputFolderUnchecked == nil
+    }.flatMap(\.linkedFolders)
 
     guard !directories.isEmpty || hasFolder else { return }
 
     let resolve = folderResolver
     let trace = linkResolver
-    let shown = controllerReviews.first { $0.id == id }?.folders ?? [:]
+    let shown = review?.folders ?? [:]
     let unseen = directories.filter { shown[$0] == nil }
 
     reviewLooks[id]?.cancel()
@@ -438,8 +447,12 @@ extension ScriptHost {
       guard let first = review.waiting.first else { return nil }
 
       // A run kept for this run alone is held to what the sheet's lookups found, so they land
-      // first.
-      if choice == .allowForSession, review.isLooking { await reviewLooks[id]?.value }
+      // first. So does a run with an input folder, whose grant either choice gives.
+      if review.isLooking,
+        choice == .allowForSession || Self.inputFolderScope(in: review.requested) != nil
+      {
+        await reviewLooks[id]?.value
+      }
 
       guard let shown = controllerReviews.first(where: { $0.id == id }),
         shown.waiting.contains(where: { $0.connection == first.connection })
@@ -631,7 +644,7 @@ extension ScriptHost {
         subject: review.isDirect
           ? "\(review.name) (direct client)" : "\(review.name) (\(review.identity.controllerID))",
         title: review.isDirect ? "Act as this program" : "Start this version",
-        folder: folder?.folder)
+        folder: folder?.realFolder)
 
       for connection in connections {
         guard let waiting = waitingAdmissions.removeValue(forKey: connection) else { continue }
@@ -756,7 +769,7 @@ extension ScriptHost {
   ) throws(ControllerTrustStoreError) {
     func folders(_ policies: [ControllerPolicy]) -> Int {
       policies.filter { $0.selector == policy.selector }
-        .reduce(into: Set<InputFolderScope>()) { $0.formUnion($1.inputFolders) }.count
+        .reduce(into: Set<String>()) { $0.formUnion($1.inputFolders.map(\.folder)) }.count
     }
 
     let held = folders(after)
@@ -939,7 +952,7 @@ extension ScriptHost {
   public func inputFolderGrant(connection id: UInt64) -> String? {
     guard let run = liveRun(id) else { return nil }
 
-    return Self.inputFolder(in: run.standing)
+    return Self.inputFolderScope(in: run.standing)?.realFolder
   }
 
   /// The input file's folder of a live run, with its volume's rule, or nil when the run holds none.

@@ -38,8 +38,9 @@ final class InputDescriptor: Equatable, @unchecked Sendable {
 /// listed here for its images. Every other regular file is text, read whole.
 ///
 /// The text stays in the command and reaches the script through the `uniterm` module. Only the
-/// canonical folder goes to the app, so the app never reads a path a program chose. Every refusal
-/// comes before the declaration is sent, so nothing waits on the file and no sheet names it.
+/// folder goes to the app, canonical and as it was written, so the app never reads a file a
+/// program chose. Every refusal comes before the declaration is sent, so nothing waits on the file
+/// and no sheet names it.
 struct InputFile: Equatable {
   /// What the input is, which the command decides from the open descriptor and the canonical name.
   enum Kind: Equatable {
@@ -69,6 +70,10 @@ struct InputFile: Equatable {
   /// input.
   let folder: String
 
+  /// The same folder as the user named it, absolute and with its links unresolved. An approval
+  /// names it, so it follows a link that later leads elsewhere.
+  var written: String
+
   /// The canonical base name, the last component of `path`.
   let name: String
 
@@ -95,6 +100,7 @@ struct InputFile: Equatable {
     self.text = text
     self.path = path
     self.folder = folder
+    written = folder
     self.name = name ?? InputFile.lastComponent(of: path)
     self.images = images
     self.descriptor = descriptor
@@ -215,8 +221,12 @@ struct InputFile: Equatable {
     let name = lastComponent(of: path)
 
     if isFolder {
-      return try folderInput(
+      var input = try folderInput(
         descriptor: descriptor, path: path, name: name, argument: argument, nextEntry: nextEntry)
+
+      input.written = writtenFolder(of: argument, canonical: input.folder, isFolder: true)
+
+      return input
     }
 
     if isPDFName(name) {
@@ -224,9 +234,13 @@ struct InputFile: Equatable {
 
       keep = true
 
-      return InputFile(
+      var input = InputFile(
         text: Data(), path: path, folder: folder, kind: .pdf, name: name,
         descriptor: InputDescriptor(descriptor))
+
+      input.written = writtenFolder(of: argument, canonical: folder, isFolder: false)
+
+      return input
     }
 
     guard info.st_size <= limit else {
@@ -241,9 +255,128 @@ struct InputFile: Equatable {
         status: ScriptHelperMain.Exit.dataError)
     }
 
-    return InputFile(
+    var input = InputFile(
       text: text, path: path, folder: try grantedFolder(parent(of: path), argument: argument),
       kind: .text, name: name)
+
+    input.written = writtenFolder(of: argument, canonical: input.folder, isFolder: false)
+
+    return input
+  }
+
+  /// The folder `argument` names, as it is written. It stands for `canonical` only while it leads
+  /// there, and otherwise `canonical` is named.
+  static func writtenFolder(
+    of argument: String, canonical: String, isFolder: Bool,
+    heldName: (String) -> String? = InputFile.heldName
+  ) -> String {
+    guard let path = absolutePath(of: argument) else { return canonical }
+
+    // A file that is itself a link names a file elsewhere, so the folder it was written in says
+    // nothing of the folder granted. An approval then names where the file is, and uniterm asks
+    // again once the link leads to another folder.
+    if !isFolder, isLink(path) { return canonical }
+
+    let written = isFolder ? path : parent(of: path)
+
+    guard written != "/", (try? InputFolder.validate(written)) != nil,
+      case .path(let real) = RealPath.of(written),
+      InputFolder.comparisonKey(real, using: .alwaysFolding)
+        == InputFolder.comparisonKey(canonical, using: .alwaysFolding)
+    else { return canonical }
+
+    // A respelled path that does not lead where the typed one does would name another folder, or
+    // none, so the typed one stays.
+    let spelled = spelledAsHeld(written, heldName: heldName)
+
+    guard case .path(let other) = RealPath.of(spelled), other == real else { return written }
+
+    return spelled
+  }
+
+  /// `path` with each name as its volume holds it. An approval records the links of a path by
+  /// their spelling, so a volume that ignores case must not leave one folder with two of them. A
+  /// link's own name is read, and it is not followed.
+  private static func spelledAsHeld(_ path: String, heldName: (String) -> String?) -> String {
+    var spelled = ""
+
+    for name in path.split(separator: "/") {
+      let typed = spelled + "/" + name
+
+      // Only a name that the folding of case and composition takes for the typed one is used.
+      if let held = heldName(typed),
+        InputFolder.comparisonKey("/" + held, using: .alwaysFolding)
+          == InputFolder.comparisonKey("/" + name, using: .alwaysFolding)
+      {
+        spelled += "/" + held
+      } else {
+        spelled = typed
+      }
+    }
+
+    return spelled
+  }
+
+  static func heldName(at path: String) -> String? {
+    var wanted = attrlist()
+    wanted.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+    wanted.commonattr = attrgroup_t(ATTR_CMN_NAME)
+
+    var answer = [UInt8](repeating: 0, count: 1024)
+    let options = UInt32(FSOPT_NOFOLLOW)
+
+    guard getattrlist(path, &wanted, &answer, answer.count, options) == 0 else { return nil }
+
+    // The answer is its length, then where the name starts from the reference that says so, then
+    // the name's length with its terminator.
+    return answer.withUnsafeBytes { bytes in
+      let reference = MemoryLayout<UInt32>.size
+      let offset = Int(bytes.loadUnaligned(fromByteOffset: reference, as: Int32.self))
+      let length = Int(bytes.loadUnaligned(fromByteOffset: reference + 4, as: UInt32.self))
+      let start = reference + offset
+
+      guard length > 1, offset > 0, start + length <= bytes.count else { return nil }
+
+      return String(bytes: bytes[start..<(start + length - 1)], encoding: .utf8)
+    }
+  }
+
+  /// `argument` made absolute, with no empty, `.`, or `..` component. A `..` goes up from where
+  /// the path before it leads, as the kernel reads it, and never by its spelling.
+  private static func absolutePath(of argument: String) -> String? {
+    var names: [Substring] = []
+
+    if !argument.hasPrefix("/") {
+      guard let current = getcwd(nil, 0) else { return nil }
+
+      defer { free(current) }
+
+      guard let text = String(validatingCString: current) else { return nil }
+
+      names = text.split(separator: "/")
+    }
+
+    for name in argument.split(separator: "/") where name != "." {
+      guard name == ".." else {
+        names.append(name)
+
+        continue
+      }
+
+      guard case .path(let real) = RealPath.of("/" + names.joined(separator: "/")) else {
+        return nil
+      }
+
+      names = real.split(separator: "/").dropLast()
+    }
+
+    return "/" + names.joined(separator: "/")
+  }
+
+  private static func isLink(_ path: String) -> Bool {
+    var info = stat()
+
+    return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFLNK
   }
 
   /// True when the name ends in `.pdf` in any letter case.

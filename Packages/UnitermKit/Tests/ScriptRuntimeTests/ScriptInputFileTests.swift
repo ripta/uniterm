@@ -42,6 +42,111 @@ final class ScriptInputFileTests: XCTestCase {
     return file
   }
 
+  /// Catches a link on the named folder lost before the app sees it, a `..` taken by its spelling,
+  /// and a folder named for a file that is itself a link to another one.
+  func testTheWrittenFolderKeepsTheNamedLinks() throws {
+    let manager = FileManager.default
+    let talks = root.appendingPathComponent("disk/talks")
+    let other = root.appendingPathComponent("other")
+
+    for folder in [talks, other] {
+      try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    let shown = root.path + "/shown"
+
+    try manager.createSymbolicLink(atPath: shown, withDestinationPath: talks.path)
+
+    let file = try write(Data("# Deck\n".utf8), named: "deck.md", in: talks)
+
+    let through = try InputFile.read(shown + "/deck.md")
+
+    XCTAssertEqual(through.written, shown)
+    XCTAssertEqual(through.folder, talks.path)
+
+    let folder = try InputFile.read(shown + "/")
+
+    XCTAssertEqual(folder.written, shown)
+    XCTAssertEqual(folder.folder, talks.path)
+
+    // The kernel reads `shown/..` as the folder above where `shown` leads, which is `disk`.
+    let above = try InputFile.read(shown + "/../talks/./deck.md")
+
+    XCTAssertEqual(above.written, talks.path)
+
+    let pointer = other.path + "/pointer.md"
+
+    try manager.createSymbolicLink(atPath: pointer, withDestinationPath: file.path)
+
+    let linked = try InputFile.read(pointer)
+
+    XCTAssertEqual(linked.written, talks.path)
+    XCTAssertEqual(linked.folder, talks.path)
+  }
+
+  /// Catches a written folder spelled as the argument typed it on a volume that ignores case. An
+  /// approval records its links by their spelling, so another spelling would ask again.
+  func testTheWrittenFolderIsSpelledAsTheVolumeHoldsIt() throws {
+    try XCTSkipIf(
+      PathComparison.ofVolume(at: root.path).isCaseSensitive, "this volume tells case apart")
+
+    let manager = FileManager.default
+    let talks = root.appendingPathComponent("disk/Talks")
+    let deck = talks.appendingPathComponent("Deck")
+
+    try manager.createDirectory(at: deck, withIntermediateDirectories: true)
+    try manager.createSymbolicLink(
+      atPath: root.path + "/Shown", withDestinationPath: talks.path)
+    _ = try write(Data("# Deck\n".utf8), named: "deck.md", in: deck)
+
+    let input = try InputFile.read(root.path + "/shown/deck/deck.md")
+
+    XCTAssertEqual(input.written, root.path + "/Shown/Deck")
+
+    let folder = try InputFile.read(root.path + "/SHOWN/DECK")
+
+    XCTAssertEqual(folder.written, root.path + "/Shown/Deck")
+  }
+
+  /// Catches a written folder respelled into a path that no longer exists, as when a mount point's
+  /// name is answered with its volume's on a parent that tells case apart. The volume is a small
+  /// disk image, and the test skips where `hdiutil` cannot attach one. The answer is given by the
+  /// test, since a mount point here answers with its own name.
+  func testARespellingThatLeadsElsewhereKeepsTheTypedName() throws {
+    func hdiutil(_ arguments: [String]) throws {
+      let process = Process()
+
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+      process.arguments = arguments
+      process.standardOutput = FileHandle.nullDevice
+      process.standardError = FileHandle.nullDevice
+      try process.run()
+      process.waitUntilExit()
+
+      guard process.terminationStatus == 0 else {
+        throw XCTSkip("hdiutil \(arguments[0]) failed with \(process.terminationStatus)")
+      }
+    }
+
+    let image = root.appendingPathComponent("case.dmg").path
+    let mount = root.path + "/parent"
+
+    try hdiutil(["create", "-size", "8m", "-fs", "Case-sensitive APFS", "-volname", "ucase", image])
+    try FileManager.default.createDirectory(atPath: mount, withIntermediateDirectories: false)
+    try hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image])
+    addTeardownBlock { try? hdiutil(["detach", "-force", mount]) }
+
+    let folder = mount + "/src"
+
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: false)
+
+    let written = InputFile.writtenFolder(of: folder, canonical: folder, isFolder: true) { path in
+      path.hasSuffix("/src") ? "Src" : nil
+    }
+
+    XCTAssertEqual(written, folder)
+  }
+
   private func refusal(
     _ argument: String, limit: Int = InputFile.maxBytes, line: UInt = #line
   ) -> InputFile.Refusal? {

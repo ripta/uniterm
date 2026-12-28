@@ -116,6 +116,49 @@ final class ControlDispatcherImageFolderTests: XCTestCase {
     XCTAssertEqual(spy.reads.first?.limit, 100)
   }
 
+  /// Catches a base folder named as the input folder was written being refused, a read that does
+  /// not go by that writing, and a protected place reached under the other name.
+  func testABaseFolderNamedAsTheInputFolderWasWrittenIsAccepted() async {
+    let spy = Spy()
+    let applet = PathsFixture()
+    let folder = AppletInputFolder(
+      folder: "/g/home", written: "/shown", hold: FolderHold(links: ["/shown"]),
+      protected: ProtectedLocations(home: "/g/home"),
+      lookup: diskImageFolderLookup, reader: { await spy.read($0) })
+
+    for path in ["/shown/deck", "/g/home/deck"] {
+      let result = submit(base(path), to: applet) {
+        CommandCaller(identity: nil, inputFolder: folder)
+      }
+
+      XCTAssertEqual(result, .success(.object([:])), path)
+
+      _ = await applet.imageFolder?.readImage(named: "a.png", limit: 100)
+
+      XCTAssertEqual(spy.reads.last?.folder, "/shown", path)
+      XCTAssertEqual(spy.reads.last?.relative, ["deck"], path)
+    }
+
+    let under = AppletInputFolder(
+      folder: "/g", written: "/shown", hold: FolderHold(links: ["/shown"]),
+      protected: ProtectedLocations(home: "/g"),
+      lookup: diskImageFolderLookup, reader: { await spy.read($0) })
+    let refused = submit(base("/shown/Documents"), to: applet) {
+      CommandCaller(identity: nil, inputFolder: under)
+    }
+
+    XCTAssertNotEqual(refused, .success(.object([:])))
+  }
+
+  /// Catches a folder that follows no link being read under another spelling of its name, which
+  /// its lookup would refuse.
+  func testAFolderThatFollowsNoLinkIsReadWhereItWasFound() {
+    let folder = AppletInputFolder(
+      folder: "/g/pics", written: "/g/Pics", lookup: diskImageFolderLookup)
+
+    XCTAssertEqual(folder.written, "/g/pics")
+  }
+
   /// Catches a read of a granted folder outside its drive's turns, and one that serves what it
   /// read after the grant was revoked.
   func testAGrantRevokedWhileItsReadWaitsServesNothing() async throws {

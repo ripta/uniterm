@@ -854,6 +854,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     windows.scopedOpener = WindowScripting.scopedOpener(over: lookupPool)
     windows.imageFolderLookup = WindowScripting.imageFolderLookup(over: lookupPool)
     windows.folderResolver = LookupFolderResolver.resolving(over: lookupPool)
+    windows.linkResolver = LookupFolderResolver.tracing(over: lookupPool)
 
     // UI tests set `UNITERM_PRESENTER_DISPLAYS` to `one`. The presenter then sees one display, so a
     // test run never moves a window onto a second screen or into full screen on the host.

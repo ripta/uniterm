@@ -472,12 +472,12 @@ public final class ControlDispatcher {
         entry.reply(.failure(error))
         return
 
-      case .success(let (input, relative)):
+      case .success(let (input, relative, base)):
         let authority = entry.authority
         let current = entry.caller
 
         imageFolder = ImageFolderGrant(
-          input: input, relative: relative,
+          input: input, relative: relative, base: base,
           isLive: { authority() == nil && current().inputFolder == input })
       }
     }
@@ -584,8 +584,11 @@ public final class ControlDispatcher {
   /// check is lexical and reads no disk, so the answer says nothing about what exists. A base
   /// folder in a protected place the grant leaves out is outside the grant, as it is for the
   /// approval that made it.
+  ///
+  /// Where nothing confirmed the folder's real path, a path outside the written one may still lie
+  /// inside where it leads. It is passed on as `base`, and each read decides on the disk.
   static func relativePart(of baseFolder: String, for caller: CommandCaller) -> Result<
-    (input: AppletInputFolder, relative: [String]), AppletCommandError
+    (input: AppletInputFolder, relative: [String], base: String?), AppletCommandError
   > {
     guard let input = caller.inputFolder else {
       return .failure(AppletCommandError(.refused, "this run holds no input folder"))
@@ -598,15 +601,31 @@ public final class ControlDispatcher {
           "the base folder must be an absolute path with no '.', '..', or empty component"))
     }
 
-    guard let holder = PathComparison.plainComponents(of: input.folder),
-      let relative = input.comparison.relativePart(of: baseFolder, inside: input.folder),
-      input.protected.place(holding: names, strictlyInside: holder) == nil
-    else {
+    // A program may name the base folder by where the input folder leads or as it was written.
+    let holders = [input.folder, input.written]
+    let found = holders.lazy.compactMap {
+      input.comparison.relativePart(of: baseFolder, inside: $0)
+    }.first
+
+    // The same place under either name must be outside every protected place.
+    let isOpen = holders.allSatisfy { folder in
+      guard let relative = found, let holder = PathComparison.plainComponents(of: folder) else {
+        return false
+      }
+
+      let below = names.suffix(relative.count)
+
+      return input.protected.place(holding: holder + below, strictlyInside: holder) == nil
+    }
+
+    if found == nil, input.leadsUnconfirmed { return .success((input, [], baseFolder)) }
+
+    guard let relative = found, isOpen else {
       return .failure(
         AppletCommandError(.refused, "the base folder must lie inside this run's input folder"))
     }
 
-    return .success((input, relative))
+    return .success((input, relative, nil))
   }
 
   /// The one answer for a path the caller may not read, whatever the reason. It never says whether

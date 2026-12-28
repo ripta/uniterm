@@ -97,11 +97,11 @@ public struct ControllerPolicyDocument: Equatable, Sendable {
 /// Each scope is spelled as a descriptor spells the permission, with its kind and scope, and adds
 /// the edition the approval was made at.
 ///
-/// A `path-read` or `host-launch` scope also has `links`, which lists for each directory the written
-/// paths, down to the directory, that were links when it was approved. An empty list says that every
-/// part was real. A directory approved before that was recorded has no list, and a scope with no
-/// list is written without the member. An entry that has it is one a build that does not know it
-/// keeps and grants nothing from.
+/// A `path-read`, `host-launch`, or `input-folder` scope also has `links`, which lists for each
+/// directory the written paths, down to the directory, that were links when it was approved. An
+/// empty list says that every part was real. A directory approved before that was recorded has no
+/// list, and a scope with no list is written without the member. An entry that has it is one a
+/// build that does not know it keeps and grants nothing from.
 ///
 /// An approval made on the sheet of a run started outside a tab also lists `external`, the scopes
 /// that cover such runs. An approval with none is written without the member, so a build that
@@ -422,7 +422,8 @@ public enum ControllerPolicyFile {
 
     case "input-folder":
       fields = try value.members(
-        of: "an input-folder scope", required: ["kind", "edition", "folder", "recorded"])
+        of: "an input-folder scope", required: ["kind", "edition", "folder", "recorded"],
+        optional: ["links"])
 
     case "controller-commands":
       fields = try value.members(
@@ -529,7 +530,10 @@ public enum ControllerPolicyFile {
             + "lowercase names")
       }
 
-      permission = .inputFolder(InputFolderScope(folder: folder, recorded: names))
+      permission = .inputFolder(
+        InputFolderScope(
+          folder: folder, recorded: names,
+          approvedLinks: try readLinks(fields["links"], of: [folder])[folder]))
 
     case "controller-commands":
       if let refusal = ControllerPermissionPlacement.refusal(of: kind, in: .store) {
@@ -830,6 +834,10 @@ public enum ControllerPolicyFile {
         ("folder", .string(scope.folder)),
         ("recorded", .array(scope.recorded.map(JSONText.string))),
       ]
+
+      if let links = scope.approvedLinks {
+        members.append(("links", .object([(scope.folder, linkList(links))])))
+      }
 
     case .controllerCommands(let set):
       members.append(("keys", .array(set.keys.map(\.spelling).sorted().map(JSONText.string))))

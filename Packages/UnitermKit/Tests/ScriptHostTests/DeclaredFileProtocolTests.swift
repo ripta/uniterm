@@ -491,7 +491,10 @@ final class DeclaredFileProtocolTests: XCTestCase {
       defer { peer.shutdownAndClose() }
 
       try ScriptFixtures.sendFile(peer, bytes: script)
-      try peer.send(ScriptHelperMessage.fileDeclaration(json, inputFolder: folder).frame())
+      try peer.send(
+        ScriptHelperMessage.fileDeclaration(
+          json, inputFolder: folder.map { SentInputFolder(written: $0, canonical: $0) }
+        ).frame())
 
       guard case .controllerRefused(let text) = try await read(peer) else {
         return XCTFail("\(json) with \(folder ?? "no folder") was not refused")
@@ -861,7 +864,7 @@ final class DeclaredFileProtocolTests: XCTestCase {
           case .fileDeclaration(let json, let folder):
             sighting.update {
               $0.declaration = json
-              $0.inputFolder = folder
+              $0.inputFolder = folder?.canonical
             }
             afterDeclaring?()
 

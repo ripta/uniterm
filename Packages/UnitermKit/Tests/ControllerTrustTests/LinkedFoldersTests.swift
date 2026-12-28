@@ -92,6 +92,30 @@ final class LinkedFoldersTests: XCTestCase {
     }
   }
 
+  private func input(
+    _ folder: String, _ links: Set<String>?, canonical: String? = nil
+  ) -> ControllerPermission {
+    var scope = InputFolderScope(folder: folder, recorded: [])
+
+    if let canonical {
+      scope = InputFolderScope(folder: folder, protected: places, canonical: canonical)
+    }
+
+    scope.approvedLinks = links
+
+    return ControllerPermission(.inputFolder(scope))
+  }
+
+  /// Catches an input folder's record that is lost in a save.
+  func testWhatWasRecordedOfAnInputFolderReadsBack() throws {
+    let saved = ControllerPolicy(
+      selector: .fileVersion(version: Self.digest), name: "Fixture",
+      scopes: [input("/a/b", ["/a"]), input("/c", [])], approved: "2026-12-27T10:00:00Z")
+
+    XCTAssertEqual(
+      try ControllerPolicyFile.decode(ControllerPolicyFile.encode([saved])), [saved])
+  }
+
   // MARK: Merging
 
   private func merged(
@@ -132,6 +156,15 @@ final class LinkedFoldersTests: XCTestCase {
       merged([launch("/a", [])], with: [launch("/a/b", ["/a/b"])]),
       [launch("/a", []), launch("/a/b", ["/a/b"])])
     XCTAssertEqual(merged([launch("/a", [])], with: [launch("/a/b", [])]), [launch("/a", [])])
+  }
+
+  /// Catches a new answer that records no links of an input folder, because an older entry
+  /// already covered it, and an approved link dropped for a folder above it.
+  func testAnInputFolderKeepsItsRecordThroughAMerge() {
+    XCTAssertEqual(merged([input("/a", nil)], with: [input("/a", [])]), [input("/a", [])])
+    XCTAssertEqual(
+      merged([input("/a/b", ["/a/b"])], with: [input("/a", [])]),
+      [input("/a", []), input("/a/b", ["/a/b"])])
   }
 
   // MARK: Coverage
@@ -179,6 +212,32 @@ final class LinkedFoldersTests: XCTestCase {
         this.followingAsShown(away, recorded: [above]),
         this.following([folder: FolderHold(links: ["/r/x"])]))
     }
+  }
+
+  /// Catches a run that reaches an approved folder under its real name asking again, one that
+  /// follows a link nobody approved, and one in a protected place covered that way.
+  func testAnInputFolderInsideWhereAnApprovedLinkLeadsIsCovered() {
+    let approved = input("/w/shown", ["/w/shown"])
+    let found = [
+      "/w/shown": real("/Users/pat", links: ["/w/shown": "/Users/pat"]),
+      "/Users/pat/talks": real("/Users/pat/talks"),
+      "/Users/pat/Documents": real("/Users/pat/Documents"),
+    ]
+
+    let inside = input("/Users/pat/talks", nil)
+    let covered = coverage(inside, by: approved, found: found, home: places)
+
+    XCTAssertEqual(covered.reachedByRealPath, [inside])
+    XCTAssertEqual(covered.uncovered, [])
+
+    let documents = input("/Users/pat/Documents", nil)
+    let held = coverage(documents, by: approved, found: found, home: places)
+
+    XCTAssertEqual(held.reachedByRealPath, [])
+
+    let unrecorded = coverage(inside, by: input("/w/shown", nil), found: found, home: places)
+
+    XCTAssertEqual(unrecorded.reachedByRealPath, [])
   }
 
   /// Catches a link that was not there when the folder was approved covering the run, at any part

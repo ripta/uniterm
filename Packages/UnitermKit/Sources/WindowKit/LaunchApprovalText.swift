@@ -39,8 +39,17 @@ enum LaunchApprovalText {
   /// A verified driver package's launch and its declared powers, in one prompt. The first lines say
   /// who uniterm verified and what it verified. The rest are the launch's inputs, each shown whole.
   static func package(_ launch: ExecLaunch, pane: String, review: DriverPackageReview) -> String {
-    var lines = [
-      "Run the driver package \(escaped(review.name)) (\(escaped(review.id))):",
+    var lines = ["Run the driver package \(escaped(review.name)) (\(escaped(review.id))):"]
+
+    // The sheet's buttons work without scrolling, so why it asks again and what trusting means
+    // for links stay right under the name, above who the package is and whatever its powers put
+    // below.
+    let notes = review.folderNotes
+    let brief = notes?.brief ?? []
+
+    lines += brief
+    lines += notes?.trustLines ?? []
+    lines += [
       "Version: \(review.version)",
       review.keyFingerprint.map { "Signed by the key \($0)" }
         ?? "Unsigned: nothing but its own files vouches for it",
@@ -99,6 +108,13 @@ enum LaunchApprovalText {
           + "[remembered], so a use of one asks nothing. Revoke it in Controllers & Permissions.")
     }
 
+    lines += notes?.linkedPartLines ?? []
+
+    if let reasons = notes?.reasons, reasons != brief {
+      lines.append("Why uniterm asks again, in full:")
+      lines += reasons
+    }
+
     if let notice = review.trustNotice { lines.append("Trust: \(escaped(notice))") }
 
     if review.offers.contains(.version) {
@@ -117,6 +133,10 @@ enum LaunchApprovalText {
       lines.append(
         "Read scope: \(escaped(folder)) and every folder inside it, if the driver asks. This "
           + "launch does not grant it, and the driver starts in this same folder")
+
+      if let target = review.startFolderTarget {
+        lines.append("  which leads to \(escaped(target))")
+      }
     }
 
     lines.append("Pane: \(escaped(pane))")

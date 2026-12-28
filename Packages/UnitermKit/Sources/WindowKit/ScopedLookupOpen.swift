@@ -34,9 +34,12 @@ struct ScopedLookupOpen {
     /// The folder that must still hold the name asked for, or nil for any.
     var folder: FileIdentity?
 
-    /// Set for folders a run already holds, with the comparison its approval used. Each must still
-    /// be exactly its own real path, so one that a link replaced since covers nothing.
-    var approval: PathComparison?
+    /// The comparison an approval of these folders used, when it is not the volume's own.
+    var comparison: PathComparison?
+
+    /// True for a pane's folder that could not be checked when the user allowed it. Like a read
+    /// scope's folder with no hold, it is followed wherever it leads.
+    var unheld = false
   }
 
   static func open(
@@ -131,8 +134,12 @@ struct ScopedLookupOpen {
 
     switch found {
     case .real(let real, let comparison, isFolder: true, _):
+      // A pane's folder that follows no link must still be its own real path. A look for links
+      // alone would miss one that leads to a name differing only in case.
       guard let resolved = PathComparison.plainComponents(of: real),
-        waiting.approval == nil || PathComparison.exact.isSamePath(resolved, written)
+        waiting.comparison == nil || waiting.unheld
+          || scope.followed[directory]?.links.isEmpty == false
+          || PathComparison.exact.isSamePath(resolved, written)
       else { return .gone }
 
       if let refusal = await unheld(directory, found: found) { return refusal }
@@ -140,7 +147,7 @@ struct ScopedLookupOpen {
       return .root(
         ScopedOpen.Root(
           written: written, resolved: resolved, resolvedPath: real,
-          comparison: waiting.approval ?? comparison))
+          comparison: waiting.comparison ?? comparison))
 
     case .unchecked(let reason), .unfollowed(let reason, _):
       return .unchecked(reason)

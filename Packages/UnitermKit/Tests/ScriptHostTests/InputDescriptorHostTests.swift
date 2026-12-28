@@ -169,7 +169,11 @@ final class InputDescriptorHostTests: XCTestCase {
     let peer = try await ScriptFixtures.openPeer(host: host)
 
     try ScriptFixtures.sendFile(peer, bytes: script)
-    try peer.send(ScriptHelperMessage.fileDeclaration(marked, inputFolder: folder).frame())
+    try peer.send(
+      ScriptHelperMessage.fileDeclaration(
+        marked, inputFolder: SentInputFolder(written: folder, canonical: folder)
+      )
+      .frame())
 
     try await answerReview()
 
@@ -452,7 +456,11 @@ final class InputDescriptorHostTests: XCTestCase {
       let early = try await ScriptFixtures.openPeer(host: host)
 
       try ScriptFixtures.sendFile(early, bytes: script)
-      try early.send(ScriptHelperMessage.fileDeclaration(marked, inputFolder: folder).frame())
+      try early.send(
+        ScriptHelperMessage.fileDeclaration(
+          marked, inputFolder: SentInputFolder(written: folder, canonical: folder)
+        )
+        .frame())
       expect(await waitUntil { !self.host.controllerReviews.isEmpty }, "no review was queued")
       try early.send(ScriptHelperMessage.inputDescriptor.frame(), descriptor: file)
 

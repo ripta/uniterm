@@ -261,17 +261,20 @@ extension ScriptHost {
   /// what the run is a version of, and only finds the older versions to offer to replace.
   ///
   /// A policy covers a folder when it covers it as written, and the links on its path are still
-  /// ones the policy's approval recorded. See `FolderCoverage`.
+  /// ones the policy's approval recorded. An input folder is also covered when it is inside where an
+  /// approved folder leads now. See `FolderCoverage`. `known` holds what the caller has already
+  /// looked up, which is not looked up again.
   nonisolated static func lookUp(
     _ requested: Set<ControllerPermission>, for identity: ControllerIdentity,
     versionOf: String? = nil, external: Bool = false, in store: ControllerTrustStore?,
-    protected: ProtectedLocations?, resolve: @escaping FolderResolving,
-    trace: @escaping FolderResolving
+    protected: ProtectedLocations?, known: [String: FolderResolution] = [:],
+    resolve: @escaping FolderResolving, trace: @escaping FolderResolving
   ) async -> TrustLookup {
     guard let store, !requested.isEmpty else {
       var none = TrustLookup.none
 
       none.external = external
+      none.folders = known
 
       return none
     }
@@ -301,14 +304,17 @@ extension ScriptHost {
     let wanted = matching.reduce(into: Set<String>()) {
       $0.formUnion(FolderCoverage.folders(of: requested, approvedBy: scopes($1)))
     }
-    let found = await FolderResolution.of(wanted, using: trace)
+    let found = await FolderResolution.of(wanted.subtracting(known.keys), using: trace)
+      .merging(known) { _, answer in answer }
     let places =
       wanted.isEmpty ? .current : await ProtectedLocations.current.looked(using: resolve)
 
     let judged = matching.map { policy in
-      let written = uncovered(policy)
       let folders = FolderCoverage.of(
         requested, approvedBy: scopes(policy), found: found, places: places)
+      let written = uncovered(policy).filter {
+        protected == nil || !folders.reachedByRealPath.contains($0)
+      }
 
       return (
         policy: policy, written: written, folders: folders,

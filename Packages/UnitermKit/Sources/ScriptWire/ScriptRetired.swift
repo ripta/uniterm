@@ -62,10 +62,13 @@ public struct ScriptRetiredNames: Equatable, Sendable {
   /// identity it was given, which it finds with a query. A file's declaration now carries the
   /// folder of its input file, so the message that carried none took a new tag. A script file's
   /// begin now announces the bytes the command sends, so the begin that named only a path took a new
-  /// tag, and the app's answer that named a copy of the file is gone. A controller's begin does the
-  /// same for a package, and the app's admission names a snapshot only for a native entry.
+  /// tag, and the app's answer that named a copy of the file is gone. That declaration now carries
+  /// the folder as the user named it beside where it leads, so it took a new tag again. A
+  /// controller's begin does the same for a package, and the app's admission names a snapshot only
+  /// for a native entry.
   public static let current = ScriptRetiredNames(
     messages: [
+      Message(sender: .helper, tag: 18, name: "file declaration with no written input folder"),
       Message(sender: .helper, tag: 12, name: "file declaration with no input folder field"),
       Message(sender: .helper, tag: 11, name: "file begin that names a path for the app to read"),
       Message(sender: .app, tag: 10, name: "file admitted with a copy of the file"),

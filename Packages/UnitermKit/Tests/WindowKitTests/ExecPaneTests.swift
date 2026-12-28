@@ -114,6 +114,7 @@ final class ExecPaneFixture {
 
     scripting = WindowScripting(windows: windows, directories: .testing())
     windows.folderResolver = diskFolders
+    windows.linkResolver = windows.folderResolver
 
     // A hosted choice, as a layout makes, gets its own fixture. Any other gets a slides fixture.
     factory = { [unowned self] choice, directory in
@@ -1198,6 +1199,7 @@ final class ExecPaneTests: XCTestCase {
     let directory = fixture.scratch.path
 
     fixture.windows.folderResolver = folders.resolving
+    fixture.windows.linkResolver = fixture.windows.folderResolver
     folders.lose(directory)
 
     let controller = try fixture.openWindow()
@@ -1233,6 +1235,7 @@ final class ExecPaneTests: XCTestCase {
     let directory = fixture.scratch.path
 
     fixture.windows.folderResolver = folders.resolving
+    fixture.windows.linkResolver = fixture.windows.folderResolver
 
     let controller = try fixture.openWindow()
     let pane = controller.focusedPane

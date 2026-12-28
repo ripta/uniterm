@@ -269,6 +269,12 @@ public enum PermissionContainment {
         continue
       }
 
+      if case .inputFolder(let scope) = permission.kind {
+        mergeInputFolder(scope, edition: permission.edition, into: &result, protected: protected)
+
+        continue
+      }
+
       if result.contains(where: { permission.isCovered(by: $0, protected: protected) }) { continue }
 
       // Two approvals of keys add up to one, as two read scopes do, so the list never holds the
@@ -296,22 +302,6 @@ public enum PermissionContainment {
           ControllerPermission(
             .controllerCommands(ControllerCommandSet(approvedKeys: keys)),
             edition: permission.edition))
-
-        continue
-      }
-
-      if case .inputFolder(let scope) = permission.kind {
-        for held in result {
-          guard case .inputFolder(let heldScope) = held.kind, held.edition == permission.edition,
-            heldScope.isKnown(by: protected),
-            InputFolder.isCovered(
-              heldScope, by: scope, protected: protected, comparison: scope.comparison)
-          else { continue }
-
-          result.remove(held)
-        }
-
-        result.insert(permission)
 
         continue
       }
@@ -365,6 +355,48 @@ public enum PermissionContainment {
         .pathRead(heldScope.union(adding.approved(links: scope.approvedLinks))), edition: edition))
   }
 
+  /// A folder approved again takes the newer record. A folder that covers folders already held
+  /// replaces them, except one that records a link, since only its own record follows it, and one
+  /// that records a name this build does not know.
+  private static func mergeInputFolder(
+    _ scope: InputFolderScope, edition: Int, into result: inout Set<ControllerPermission>,
+    protected: ProtectedLocations
+  ) {
+    let permission = ControllerPermission(.inputFolder(scope), edition: edition)
+
+    for held in result {
+      guard case .inputFolder(let other) = held.kind, held.edition == edition,
+        other.isKnown(by: protected)
+      else { continue }
+
+      let isSame = other.folder == scope.folder
+      let isNarrower =
+        other.approvedLinks?.isEmpty != false
+        && InputFolder.isCovered(
+          other, by: scope, protected: protected, comparison: scope.comparison)
+
+      // A newer approval that recorded nothing takes no record away.
+      if isSame, other.approvedLinks != nil, scope.approvedLinks == nil { return }
+
+      if isSame || isNarrower, scope.approvedLinks != nil || other.approvedLinks == nil {
+        result.remove(held)
+      }
+    }
+
+    // A folder with no link needs no line of its own under one that recorded its links.
+    let isHeld =
+      scope.approvedLinks?.isEmpty != false
+      && result.contains { held in
+        guard case .inputFolder(let other) = held.kind,
+          scope.approvedLinks == nil || other.approvedLinks != nil
+        else { return false }
+
+        return permission.isCovered(by: held, protected: protected)
+      }
+
+    if !isHeld { result.insert(permission) }
+  }
+
   private static func mergeLaunch(
     _ scope: HostLaunchScope, edition: Int, into result: inout Set<ControllerPermission>,
     protected: ProtectedLocations
@@ -403,6 +435,14 @@ extension ControllerPermission {
   /// kind.
   public var approvedForm: ControllerPermission {
     switch kind {
+    case .inputFolder(let scope):
+      // Where the folder led, and what a run holds it to, belong to the run.
+      return ControllerPermission(
+        .inputFolder(
+          InputFolderScope(
+            folder: scope.folder, recorded: scope.recorded, approvedLinks: scope.approvedLinks)),
+        edition: edition)
+
     case .controllerCommands(let set):
       return ControllerPermission(.controllerCommands(set.approvedForm), edition: edition)
 

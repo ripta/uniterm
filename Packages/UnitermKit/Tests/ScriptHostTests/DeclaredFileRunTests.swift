@@ -63,9 +63,9 @@ final class DeclaredFileRunTests: XCTestCase {
     try? FileManager.default.removeItem(at: work)
   }
 
-  private func startHost() throws {
+  private func startHost(helper: (any ControllerHelperIdentity)? = nil) throws {
     host = try ScriptFixtures.makeFileHost(
-      directory: directory, work: work, helper: nil, settings: settings.store,
+      directory: directory, work: work, helper: helper, settings: settings.store,
       center: center,
       pageIndexer: { [weak self] descriptor in
         guard let indexer = self?.indexer else {
@@ -80,7 +80,9 @@ final class DeclaredFileRunTests: XCTestCase {
     reviewWatch = host.changes.add { [weak self] in
       guard let self else { return }
 
-      for review in host.controllerReviews where !seenReviews.contains(review) {
+      // A review changes while its lookups land, so each is counted once by its identity.
+      for review in host.controllerReviews
+      where !seenReviews.contains(where: { $0.id == review.id }) {
         seenReviews.append(review)
 
         if let answer = reviewAnswer {
@@ -1142,11 +1144,12 @@ final class DeclaredFileRunTests: XCTestCase {
 
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-    let file = folder.appendingPathComponent("deck.md")
+    try Data(text.utf8).write(to: folder.appendingPathComponent("deck.md"))
 
-    try Data(text.utf8).write(to: file)
+    // The file is named by its real path, so that the folder as written is the canonical one.
+    let real = canonical(folder)
 
-    return (file, canonical(folder))
+    return (URL(fileURLWithPath: real).appendingPathComponent("deck.md"), real)
   }
 
   /// A file that declares only an input file, prints what it was given, and then waits.
@@ -1196,7 +1199,12 @@ final class DeclaredFileRunTests: XCTestCase {
 
       let run = try XCTUnwrap(host.allControllerRuns().first)
 
-      XCTAssertEqual(run.scopes, [.inputFolder(talk.folder)])
+      var held = InputFolderScope(folder: talk.folder)
+
+      // The run is held to the folder as it was looked up, which passed through no link.
+      held.followed = FolderHold(links: [])
+
+      XCTAssertEqual(run.scopes, [ControllerPermission(.inputFolder(held))])
       XCTAssertTrue(run.scopes.allSatisfy { $0.kindName != "input-file" })
       XCTAssertEqual(host.inputFolderGrant(connection: run.connection), talk.folder, "\(choice)")
       XCTAssertNil(host.readAccess(for: run.connection).scope, "the folder granted a path read")
@@ -1494,11 +1502,11 @@ final class DeclaredFileRunTests: XCTestCase {
 
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-    let file = folder.appendingPathComponent("deck.md")
+    try Data("# Deck\n".utf8).write(to: folder.appendingPathComponent("deck.md"))
 
-    try Data("# Deck\n".utf8).write(to: file)
+    let real = canonical(folder)
 
-    return (file, canonical(folder))
+    return (URL(fileURLWithPath: real).appendingPathComponent("deck.md"), real)
   }
 
   /// Waits for the oldest review and returns it.
@@ -1553,6 +1561,201 @@ final class DeclaredFileRunTests: XCTestCase {
 
       await host.decideReview(review.id, .deny)
     }
+  }
+
+  private func link(_ path: String, to target: String) throws {
+    try? FileManager.default.removeItem(atPath: path)
+    try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: target)
+  }
+
+  /// Catches an input folder approved through a link that asks again once the link moves.
+  func testAnInputFolderApprovedThroughALinkFollowsItWhereItMoves() async throws {
+    let file = try presenter()
+    let one = try deck(folder: "one")
+    let two = try deck(folder: "two")
+    let shown = canonical(work) + "/shown"
+    let through = URL(fileURLWithPath: shown).appendingPathComponent("deck.md")
+
+    reviewAnswer = .trustVersion
+    try link(shown, to: one.folder)
+
+    let first = try await liveGrant(file, (through, one.folder))
+
+    XCTAssertEqual(seenReviews.count, 1)
+    XCTAssertEqual(first, one.folder)
+
+    reviewAnswer = .deny
+    try link(shown, to: two.folder)
+
+    let moved = try await liveGrant(file, (through, two.folder))
+
+    XCTAssertEqual(seenReviews.count, 1, "a moved link was asked about again")
+    XCTAssertEqual(moved, two.folder)
+  }
+
+  /// Catches a denial that a new link to the denied folder gets around.
+  func testADenialHoldsThroughANewLinkToTheFolder() async throws {
+    reviewAnswer = nil
+
+    let file = try presenter("")
+    let talk = try deck()
+    let shown = canonical(work) + "/shown"
+    let started = try start(file, arguments: [talk.file.path])
+
+    defer { started.process.signal(SIGTERM) }
+
+    await host.decideReview(try await nextReview().id, .deny)
+    try link(shown, to: talk.folder)
+
+    let again = try await run(file, arguments: [shown + "/deck.md"])
+
+    XCTAssertNotEqual(again.status, 0)
+    XCTAssertTrue(again.standardError.contains("You denied this version"), again.standardError)
+    XCTAssertTrue(host.controllerReviews.isEmpty, "a denied folder was asked about again")
+  }
+
+  /// Catches an approval of an input folder that was saved before links were recorded and is
+  /// trusted as before, and one that asks on every run after it was answered.
+  func testAnInputFolderApprovalThatRecordedNoLinksAsksOnce() async throws {
+    let file = try presenter()
+    let talk = try deck()
+    let real = URL(fileURLWithPath: talk.folder).appendingPathComponent("deck.md")
+
+    reviewAnswer = .trustVersion
+    _ = try await liveGrant(file, (real, talk.folder))
+
+    try ControllerTrustStore(directory: trust).update { policies in
+      policies.map { policy in
+        let scopes = Set(
+          policy.scopes.map { permission -> ControllerPermission in
+            guard case .inputFolder(let scope) = permission.kind else { return permission }
+
+            return .inputFolder(scope.folder, recorded: scope.recorded)
+          })
+
+        return ControllerPolicy(
+          selector: policy.selector, name: policy.name, scopes: scopes, approved: policy.approved,
+          versionOf: policy.versionOf)
+      }
+    }
+
+    _ = try await liveGrant(file, (real, talk.folder))
+    XCTAssertEqual(seenReviews.count, 2, "an approval that recorded no links covered the run")
+
+    _ = try await liveGrant(file, (real, talk.folder))
+    XCTAssertEqual(seenReviews.count, 2, "it asked again after it was answered")
+  }
+
+  /// Sends a declared file that takes an input file, as a program that plays the command would,
+  /// naming `written` and `canonical` as its folder.
+  private func sendInput(written: String, canonical: String) async throws -> FramedSocket {
+    let peer = try await ScriptFixtures.openPeer(host: host)
+
+    try ScriptFixtures.sendFile(peer, bytes: Data("# synthetic\n".utf8))
+    try peer.send(
+      ScriptHelperMessage.fileDeclaration(
+        #"{"permissions":[{"kind":"input-file"}]}"#,
+        inputFolder: SentInputFolder(written: written, canonical: canonical)
+      ).frame())
+
+    return peer
+  }
+
+  /// Catches a sheet that names one input folder while the run holds another. A program says where
+  /// its written folder leads, and uniterm's own look cannot confirm it, so only the written folder
+  /// may be asked about and granted.
+  func testAnUnconfirmedRealFolderIsNeverGranted() async throws {
+    host.stop()
+    try startHost(helper: AcceptingHelper())
+    reviewAnswer = nil
+
+    let written = try deck(folder: "shown").folder
+    let other = try deck(folder: "private").folder
+    let answers: [(String, FolderResolution)] = [
+      ("unchecked", .unchecked("Its drive did not answer.")),
+      ("unfollowed", .unfollowed("Its drive did not answer.", links: [])),
+      ("not UTF-8", .notUTF8),
+    ]
+
+    for (name, answer) in answers {
+      host.linkResolver = { path in
+        if path == written { return answer }
+
+        return await diskFolders(path)
+      }
+      host.processSessions = [:]
+
+      let peer = try await sendInput(written: written, canonical: other)
+
+      defer { peer.shutdownAndClose() }
+
+      let review = try await nextReview()
+
+      XCTAssertEqual(review.requested.compactMap(\.folderPath), [written], name)
+      XCTAssertEqual(review.requested.compactMap(\.realInputFolder), [written], name)
+
+      _ = await host.decideReview(review.id, .allowOnce)
+      expect(await waitUntil { !self.host.allControllerRuns().isEmpty }, "\(name): no run")
+
+      let run = try XCTUnwrap(host.allControllerRuns().first)
+
+      XCTAssertEqual(host.inputFolderGrant(connection: run.connection), written, name)
+
+      host.revokeControllers([run.connection])
+      peer.shutdownAndClose()
+      expect(await waitUntil { self.host.allControllerRuns().isEmpty }, "\(name): run kept")
+    }
+  }
+
+  /// Catches an approved link to a drive that stopped answering that no longer admits a run, or a
+  /// run that is then read where the command says the link leads and not through the link.
+  func testAnApprovedLinkToASilentDriveStillAdmitsByItsWrittenFolder() async throws {
+    let file = try presenter()
+    let talk = try deck()
+    let shown = canonical(work) + "/shown"
+    let through = URL(fileURLWithPath: shown).appendingPathComponent("deck.md")
+
+    reviewAnswer = .trustVersion
+    try link(shown, to: talk.folder)
+    _ = try await liveGrant(file, (through, talk.folder))
+
+    host.linkResolver = { path in
+      if path == shown {
+        return .unfollowed("Its drive did not answer.", links: [LinkPart(path: shown, target: nil)])
+      }
+
+      return await diskFolders(path)
+    }
+    reviewAnswer = .deny
+
+    let silent = try await liveGrant(file, (through, talk.folder))
+
+    XCTAssertEqual(seenReviews.count, 1, "an approved link asked again")
+    XCTAssertEqual(silent, shown)
+  }
+
+  /// Catches a remembered folder that asks again for another spelling of its name, on a volume
+  /// that ignores case, once a link on its path is recorded.
+  func testAnotherSpellingOfAnApprovedFolderBelowALinkIsCovered() async throws {
+    try XCTSkipIf(
+      PathComparison.ofVolume(at: work.path).isCaseSensitive, "this volume tells case apart")
+
+    let file = try presenter()
+    let talk = try deck(folder: "one")
+    let inner = try deck(inside: talk.folder, named: "Deck")
+    let shown = canonical(work) + "/shown"
+    let through = { (name: String) in
+      URL(fileURLWithPath: shown).appendingPathComponent(name).appendingPathComponent("deck.md")
+    }
+
+    reviewAnswer = .trustVersion
+    try link(shown, to: talk.folder)
+    _ = try await liveGrant(file, (through("Deck"), inner.folder))
+
+    reviewAnswer = .deny
+    _ = try await liveGrant(file, (through("deck"), inner.folder))
+
+    XCTAssertEqual(seenReviews.count, 1, "another spelling asked again")
   }
 
   /// Catches a remembered folder that still covers a run when the home folder, or the folder
@@ -2126,5 +2329,12 @@ extension ControllerPermission {
     guard case .inputFolder(let scope) = kind else { return nil }
 
     return scope.folder
+  }
+
+  /// Where the input folder a permission names is read.
+  fileprivate var realInputFolder: String? {
+    guard case .inputFolder(let scope) = kind else { return nil }
+
+    return scope.realFolder
   }
 }

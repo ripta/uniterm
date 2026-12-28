@@ -1,8 +1,8 @@
 # A driver's read grant follows a link that is retargeted during its run
 
-**Status:** open
+**Status:** fixed
 **Observed:** 2026-12-28
-**Validation:** traced through the code, not run
+**Validation:** confirmed by a failing test
 
 ## Observed
 
@@ -23,10 +23,14 @@ link stands there. The `resolved` paths the grant also keeps only tell the drive
 
 ## Repro
 
-Not run. A test would allow a driver to read a folder that is a link, point the link at another folder, and send a
-command that reads a file there.
+`testARealFolderThatBecomesALinkDuringTheRunIsNoLongerRead` in `ExecDriverReadTests` allows a driver to read a
+folder, moves the folder aside during the run, puts a link to another folder in its place, and reads a file there. On
+the unfixed code the driver read the file behind the link.
 
 ## Fix
 
-It needs a design call, on how drivers treat links. The choices include holding the grant to the real paths it was
-given for, so that a moved link needs a new run, and following the link as a controller's approval through a link does.
+The user decided on 2026-12-28 that a driver's grant follows links as a controller's approval does. A link that the
+panel showed is followed wherever it leads later. A part that was a real folder and becomes a link is no longer read.
+The grant now keeps what each folder's path was when the panel showed it, and every open is held to that. Remembered
+approvals of package drivers and of input folders record the same. See "Remembered Folders and Links" in
+`docs/scripting.md`.

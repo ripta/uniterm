@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import ControllerPackage
+import ControllerTrust
 import ExecDriver
 import PaneModel
 import ScriptHost
@@ -29,8 +30,25 @@ enum DriverReadState: Equatable {
 /// The scope a run holds, with its directories' links resolved off the main thread when the user
 /// answered, as a controller's are.
 struct DriverReadGrant: Equatable {
+  /// The scope as the run holds it, each directory with what it is held to.
   let scope: ReadScope
+
   let resolved: [String: String]
+
+  /// The scope as the driver asked for it, and what was found of its folders, so that a change of
+  /// the remembered approvals is judged against the same request.
+  let asked: ReadScope
+  var found: [String: FolderResolution] = [:]
+  var places: ProtectedLocations? = .current
+
+  /// The scope as `held` has it. A directory held to nothing follows no link.
+  static func holding(_ asked: ReadScope, as held: ReadScope) -> ReadScope {
+    asked.following(
+      Dictionary(
+        uniqueKeysWithValues: asked.directories.map {
+          ($0, held.followed[$0] ?? FolderHold(links: []))
+        }))
+  }
 }
 
 /// How many path walks one driver run has running. Each run has its own, so a walk that never
@@ -120,13 +138,12 @@ enum DriverReadText {
   static func detail(driver: String, scope: ReadScope, resolved: [String: String]) -> String {
     var lines = [
       "The driver \(driver) asks uniterm to open and report on files and folders in these "
-        + "directories for it.",
-      "The grant governs what uniterm opens and reports for the driver. It does not limit what "
-        + "the driver itself can read.",
-      "Allow for This Run lets it, until this run ends or you revoke it. Deny refuses it for the "
-        + "rest of this run.",
-      "",
+        + "directories for it."
     ]
+
+    // The panel shows its first lines without scrolling, so what is asked for stands above what the
+    // grant means, and a list that runs past them says first how long it is.
+    if scope.directories.count > 1 { lines.append("\(scope.directories.count) directories:") }
 
     for directory in scope.directories.prefix(maximumListed) {
       lines.append("  " + LaunchApprovalText.escaped(directory))
@@ -141,6 +158,15 @@ enum DriverReadText {
     if rest > 0 { lines.append("  and \(rest) more \(rest == 1 ? "directory" : "directories")") }
 
     lines += ControllerReviewText.protectedLines(of: scope, resolved: resolved, indent: "  ")
+    lines += [
+      "",
+      "The grant governs what uniterm opens and reports for the driver. It does not limit what "
+        + "the driver itself can read.",
+      "Allow for This Run lets it, until this run ends or you revoke it. Deny refuses it for the "
+        + "rest of this run.",
+      "If a link here moves during this run, uniterm follows it. If a real folder here becomes a "
+        + "link, this run stops reading it.",
+    ]
 
     return lines.joined(separator: "\n")
   }
@@ -171,13 +197,29 @@ extension MainWindowController {
     attachment.readState = .pending
 
     let resolve = folderResolver
+    let trace = linkResolver
+    let identity = attachment.packageRun?.trustIdentity
 
     attachment.walks.hold { @MainActor [weak self, weak attachment] in
-      let found = await ResolvedFolders.of(scope.directories, using: resolve)
-      var refusal = found.unchecked.isEmpty ? nil : Self.readNotChecked
+      // The links are sought once, and both the panel and the grant rest on this answer.
+      var found = await FolderResolution.of(scope.directories, using: trace)
+      var places: ProtectedLocations? = .current
 
-      if refusal == nil, let gate {
-        refusal = await gate.refusal(of: scope, found: found, using: resolve)
+      if let identity, let trust = self?.driverTrust {
+        let wanted: Set<ControllerPermission> = [.pathRead(scope)]
+        let more = trust.foldersToLook(for: wanted, identity).subtracting(found.keys)
+
+        found.merge(await FolderResolution.of(more, using: trace)) { first, _ in first }
+        places = await trust.places(for: wanted, identity, using: resolve)
+      }
+
+      let asked = ResolvedFolders(found.filter { scope.directories.contains($0.key) })
+      var refusal: AppletCommandError?
+
+      if let gate {
+        refusal = await gate.refusal(of: scope, found: asked, using: resolve)
+      } else if !asked.unchecked.isEmpty {
+        refusal = Self.readNotChecked
       }
 
       if let refusal, let attachment, attachment.run == run, attachment.readState == .pending {
@@ -199,33 +241,57 @@ extension MainWindowController {
         return reply(.failure(Self.readRequestEnded))
       }
 
-      let resolved = found.real
+      let resolved = asked.real
+      let coverage = rememberedReadCoverage(
+        of: scope, found: found, places: places, attachment: attachment, run: run)
 
-      // The approval is compared with where the folders lead, as the declared scope is. A folder
-      // that is not there leads nowhere, and is compared as it is written.
-      let real = try? ReadScope(approved: scope.directories.map { resolved[$0] ?? $0 })
+      if let coverage, coverage.uncovered.isEmpty {
+        let held = coverage.grant.lazy.compactMap { permission -> ReadScope? in
+          if case .pathRead(let scope) = permission.kind { scope } else { nil }
+        }.first
 
-      guard let real, rememberedCoversRead(real, attachment: attachment, run: run) else {
-        return askRead(
-          scope, resolved: resolved, attachment: attachment, run: run, pane: pane, drives: drives,
-          reply: reply)
+        // The reply is queued before the grant stands, as an answer's is.
+        reply(
+          .success(.object(["directories": .array(scope.directories.map { .string($0) })])))
+        attachment.readRemembered = true
+        attachment.readState = .granted(
+          DriverReadGrant(
+            scope: DriverReadGrant.holding(scope, as: held ?? scope), resolved: resolved,
+            asked: scope, found: found, places: places))
+
+        return refreshControlMarks()
       }
 
-      // The reply is queued before the grant stands, as an answer's is.
-      reply(
-        .success(.object(["directories": .array(scope.directories.map { .string($0) })])))
-      attachment.readRemembered = true
-      attachment.readState = .granted(DriverReadGrant(scope: scope, resolved: resolved))
+      // A folder that could not be checked is read only under an approval that records the link
+      // before it, so nothing else is asked about it.
+      guard asked.unchecked.isEmpty else {
+        attachment.readState = .none
 
-      refreshControlMarks()
+        return reply(.failure(Self.readNotChecked))
+      }
+
+      askRead(
+        scope, found: found, resolved: resolved, attachment: attachment, run: run, pane: pane,
+        drives: drives, reply: reply)
     }
   }
 
   private func askRead(
-    _ scope: ReadScope, resolved: [String: String], attachment: ExecAttachment, run: UInt64,
-    pane: NodeID, drives: @escaping @MainActor () -> Bool, reply: @escaping ControlDispatcher.Reply
+    _ scope: ReadScope, found: [String: FolderResolution], resolved: [String: String],
+    attachment: ExecAttachment, run: UInt64, pane: NodeID,
+    drives: @escaping @MainActor () -> Bool, reply: @escaping ControlDispatcher.Reply
   ) {
     let name = Self.driverName(of: attachment)
+
+    // The run is held to what the row shows, so nothing is looked up again after the answer.
+    let shown = ControllerPermission.pathRead(scope).followingAsShown(found)
+    var held = scope
+
+    if case .pathRead(let followed) = shown.kind { held = followed }
+
+    let grant = DriverReadGrant(
+      scope: DriverReadGrant.holding(scope, as: held), resolved: resolved, asked: scope,
+      found: found)
     let outcome = permissionRequests.ask(
       PermissionRequests.Key(
         requester: .driver(window: scriptWindowID, pane: pane.rawValue, run: run),
@@ -239,8 +305,7 @@ extension MainWindowController {
       }
 
       driverAnsweredRead(
-        answer, grant: DriverReadGrant(scope: scope, resolved: resolved), attachment: attachment,
-        drives: drives, reply: reply)
+        answer, grant: grant, attachment: attachment, drives: drives, reply: reply)
     }
 
     switch outcome {

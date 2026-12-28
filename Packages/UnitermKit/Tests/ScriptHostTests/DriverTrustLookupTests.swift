@@ -1,6 +1,7 @@
 import ControllerPackage
 import ControllerTrust
 import Foundation
+import SourceAccess
 import XCTest
 
 @testable import ScriptHost
@@ -25,6 +26,13 @@ final class DriverTrustLookupTests: XCTestCase {
 
   override func tearDown() async throws {
     try? FileManager.default.removeItem(at: directory)
+  }
+
+  /// A lookup of a power that names no folder, so it asks about none.
+  private func look(_ trust: DriverTrust) async -> DriverTrustLookup {
+    await trust.lookUp(
+      declared: [power], for: identity, found: [:], trace: { _ in .gone },
+      resolve: { _ in .gone })
   }
 
   private var approval: ControllerPolicy {
@@ -54,7 +62,7 @@ final class DriverTrustLookupTests: XCTestCase {
         return state
       })
 
-    let lookup = Task { await trust.lookUp(declared: [power], for: identity) }
+    let lookup = Task { await self.look(trust) }
 
     await fulfillment(of: [read], timeout: 20)
 
@@ -86,7 +94,7 @@ final class DriverTrustLookupTests: XCTestCase {
         return state
       })
 
-    let lookup = Task { await trust.lookUp(declared: [power], for: identity) }
+    let lookup = Task { await self.look(trust) }
 
     await fulfillment(of: [read], timeout: 20)
 
@@ -129,18 +137,18 @@ final class DriverTrustLookupTests: XCTestCase {
     var told = 0
     let token = trust.changes.add { told += 1 }
 
-    _ = await trust.lookUp(declared: [power], for: identity)
+    _ = await look(trust)
 
     XCTAssertEqual(told, 0, "a first read that only gains an approval is no loss")
 
-    _ = await trust.lookUp(declared: [power], for: identity)
+    _ = await look(trust)
 
     XCTAssertEqual(told, 0, "an unchanged read is no loss")
     XCTAssertEqual(trust.held(among: [power], for: identity), [power])
 
     try store.update { _ in [] }
 
-    let result = await trust.lookUp(declared: [power], for: identity)
+    let result = await look(trust)
 
     XCTAssertEqual(told, 1)
     XCTAssertEqual(result.held, [])

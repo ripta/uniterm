@@ -320,7 +320,8 @@ extension ScriptHost {
   /// SHA-256 the reader took over the bytes it received, and a signature is verified over those
   /// bytes.
   func receiveDeclaration(
-    _ connection: ScriptConnection, json: String, inputFolder: String?, file: ReceivedFile
+    _ connection: ScriptConnection, json: String, inputFolder: SentInputFolder?,
+    file: ReceivedFile
   ) {
     guard let settings = controllerSettings,
       let pending = pendingDeclarations.removeValue(forKey: connection.id)
@@ -341,7 +342,11 @@ extension ScriptHost {
     let permissions: Set<ControllerPermission>
 
     do {
-      permissions = try declaration.requested(inputFolder: inputFolder)
+      // Where the command says the folder leads is checked for its shape alone. It is taken for
+      // nothing until uniterm has looked.
+      if let canonical = inputFolder?.canonical { try InputFolder.validate(canonical) }
+
+      permissions = try declaration.requested(inputFolder: inputFolder?.written)
     } catch {
       controllerAdmissions.remove(connection.id)
 
@@ -394,7 +399,7 @@ extension ScriptHost {
     let request: FileBegin
     let declaration: FileDeclaration
     let permissions: Set<ControllerPermission>
-    let inputFolder: String?
+    let inputFolder: SentInputFolder?
     let version: Data
   }
 
@@ -444,19 +449,30 @@ extension ScriptHost {
 
       if let self, admissionStillWanted(connection) {
         look = await looked(for: .connection(connection.id)) {
-          await InputFolderLook.of(inputFolder, using: resolve)
+          await InputFolderLook.of(
+            written: inputFolder?.written, claimed: inputFolder?.canonical, using: resolve,
+            trace: trace)
         }
+      }
+
+      if let self, look.changed, admissionStillWanted(connection) {
+        controllerAdmissions.remove(connection.id)
+
+        return refuseController(connection, ScriptHost.inputFolderChanged)
       }
 
       let protected = look.protected
       let judged = look.judged
       let rule = look.comparison
+      let known = look.found
+      let canonical = look.canonical
 
       var (requested, trust) = await Task.detached {
         () async -> (Set<ControllerPermission>, TrustLookup) in
         let resolved =
           (try? declaration.requested(
-            inputFolder: inputFolder, protected: protected, comparison: rule))
+            inputFolder: inputFolder?.written, canonical: canonical, protected: protected,
+            comparison: rule))
           ?? permissions
         let requested = Self.requested(resolved, capabilities: capabilities)
 
@@ -464,7 +480,7 @@ extension ScriptHost {
           requested,
           await Self.lookUp(
             requested, for: identity, versionOf: versionOf, external: external, in: store,
-            protected: judged, resolve: resolve, trace: trace)
+            protected: judged, known: known, resolve: resolve, trace: trace)
         )
       }.value
 
@@ -488,6 +504,10 @@ extension ScriptHost {
         requested: requested, claim: ReviewClaim(path: path, arguments: nil, origin: "")),
       trust: trust, trustRevision: trustRevision)
   }
+
+  static let inputFolderChanged =
+    "uniterm refused the script file: the folder of its input file changed while uniterm read it. "
+    + "Run the script again."
 
   /// The longest cleaned file name, in bytes. It is a descriptor name's limit.
   static let maxTitleBytes = ControllerDescriptor.maxNameBytes

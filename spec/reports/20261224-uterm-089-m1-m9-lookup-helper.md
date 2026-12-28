@@ -925,3 +925,38 @@ Checks: 9,211 package tests on a clean build, with 50 skipped, 37 helper sandbox
 to the drive names came after that. For them, 2,557 package tests, with 12 skipped, and 76 UI tests ran. The screenshot
 review class passed before the review fixes, and did not run again. The crash reports all came from faults that tests
 inject into helpers. No UI run reached a process outside the build.
+
+### Driver and input folder approvals
+
+Approvals of driver packages and of input folders now follow links by the rules the user set for controllers on
+2026-12-28. A driver's read grant holds its links while it runs, which fixes the driver bug filed that day. The user
+also settled what happens when the input file itself is a link. The approval is then for the real folder of the file,
+and another folder asks again. At the user's request, `docs/scripting.md` shows the rules in a table with examples and
+reasons.
+
+The command now sends the input folder as it was written, next to its real folder, under message tag 23. Tag 18 is
+refused by name.
+
+The review found one hole before the commit. When uniterm could not check that the written folder leads to the real
+folder a program sent, it took the program's word. The sheet could then name one folder while images came from another.
+uniterm now uses the real folder only after its own lookup confirms it. The first full package run also caught an image
+served from a folder that differs by case alone. Both are fixed, with tests that failed first.
+
+The driver read panel now lists the folders right after its first sentence, with a count when there is more than one.
+The launch prompt shows why it asks again, and that a trust choice follows links, right under the package name. The
+controllers' sheet shows these after its identity lines, so the two differ in order. The sentence that a listed link is
+followed when it moves during a run still needs scrolling in the read panel.
+
+Best guesses: a real path without links is covered while it lies where an approved link leads now, outside the protected
+places. This holds for drivers and input files, and controllers have no such case. A relative path starts at the real
+path of the working directory, so `cd ~/slides` and then `deck.md` records the real folder. An input folder that could
+not be checked is followed wherever it leads for a run the user allows, as a controller's path read is. A driver that
+names another spelling of a folder behind an approved link asks once more.
+
+Not reproduced: a mount folder whose name differs by case from the volume's own name. The VM answered with the folder's
+name on APFS and HFS+. The test supplies the other answer itself, so it pins the guard and not a real mount.
+
+Checks: 9,246 package tests on a clean build, with 50 skipped, and 79 UI tests. After the last two small fixes, 3,374
+package tests, with 5 skipped, and 15 UI tests ran. The 37 fuzz tests passed before the review fixes, which changed only
+a comment in the wire files. The crash reports all came from faults that tests inject into helpers. No UI run reached a
+process outside the build.

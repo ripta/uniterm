@@ -348,10 +348,30 @@ made.
 
 ## Remembered Folders and Links
 
-A remembered approval names a folder by the path the script wrote, for a `path-read` directory and for a
-`host-launch` directory. Any part of that path can be a link, such as `/tmp` on macOS or a projects folder that
-lives on another drive. The approval records which parts were links when the sheet showed the folder, and each part is
-held by itself.
+A remembered approval names a folder by the path as it was written. That holds for a `path-read` directory, a
+`host-launch` directory, the folder of an input file, and the read folders and start folder of a driver package. Any
+part of that path can be a link, such as `/tmp` on macOS or a projects folder that lives on another drive. The approval
+records which parts were links when the sheet showed the folder, and each part is held by itself.
+
+The rules, by example:
+
+| You approved | Later | uniterm |
+|---|---|---|
+| `~/slides`, a link to `~/work/slides` | `~/slides` leads to `~/talks` | Does not ask, and follows the link |
+| `~/slides`, a real folder | `~/slides` is a link | Asks once, then follows the link |
+| `~/slides`, before uniterm recorded links | Nothing changed | Asks once, and records which parts are links |
+| `~/work`, by running a program on `~/deck.md`, a link to the file `~/work/deck.md` | `~/deck.md` leads to the file `~/private/deck.md` | Asks, since you approved `~/work` and not `~/private` |
+
+The same rules hold for controllers, package drivers, and input files. The reasons behind them:
+
+- Approving a link approves the link itself, so it goes on working when you point it elsewhere. uniterm does not assume
+  that a folder you allow is a real one.
+- A real folder that turns into a link may have been swapped by a program or a repository. You approved the folder that
+  was there, so uniterm asks before it follows the link.
+- When the file you run a program on is itself a link, the approval is for the folder of the file it leads to. The sheet
+  names that folder, so another folder needs its own approval. A link to the folder is still followed.
+
+In detail:
 
 - **A part that was a link** is followed wherever it leads later, with no new question, however often it moves. This
   holds also when it comes to lead into a protected place.
@@ -386,14 +406,21 @@ while its folder cannot be checked.
 Any other folder that could not be checked is taken neither for a real folder nor for a link, such as one whose link
 cannot itself be seen. An approval does not cover it, and the next run looks again. When it is a folder the run asks
 for, the sheet offers no trust choice. Allow for This Run still works there, and the run then follows that folder
-wherever it leads for as long as it lives.
+wherever it leads for as long as it lives. A run's input folder is followed the same way after Allow Once too, with the
+protected places inside where it leads still left out. The sheet names the folder as written. A command may name a base
+folder by its real path there, and an image loads only from inside where the written folder leads.
 
 A live run holds its folders the same way. It stops reading a folder once a part of the path that was real is a link,
-including a run allowed with Allow for This Run.
+including a run allowed with Allow for This Run. That holds for a script's path reads, a driver's read grant, and the
+images a text viewer shows from the folder of an input file.
 
-A driver package's remembered read powers and launch name the real paths of its folders, and a remembered input folder
-is a real path too. A later run asks again when a link comes to lead elsewhere. A run already allowed follows it, which
-is a filed bug.
+An input file's folder is the folder as the command was given it. A relative path starts at the command's working
+directory by its real path. When the input file itself is a link, and not only its folder, the folder is that of the
+file the link leads to, by its real path. So when the file's link later leads to a file in a folder you did not approve,
+uniterm asks again.
+
+An input file can also be given by its real path, and a driver can name real paths. An approved folder covers such a
+path while it lies where the approved folder leads and outside the protected places.
 
 ## Adopting a Restored Group
 
@@ -503,13 +530,14 @@ The descriptor of a driver package takes these fields beyond a controller's.
   composed one. The descriptor therefore may not list two names that differ only that way, and the reader, the signer,
   and the copy skip the same folders on every volume.
 - `"read-start-folder": true` declares the folder the driver starts in as its read scope. uniterm resolves that folder
-  once, and uses the resolved path as the working directory, as the folder the prompt shows, and as the scope. A folder
-  that is missing or is not a folder fails before the prompt.
+  once and uses the resolved path as the working directory. The prompt shows the folder as the declaration names it,
+  and where that leads. A trust choice saves it as named, per "Remembered Folders and Links". A folder that is missing
+  or is not a folder fails before the prompt.
 - uniterm looks a driver's launch folder up before it asks about the launch. A driver that needs environment values
   asks for those first. The prompt names where the folder leads, and the driver starts there, so a relative path the
-  driver sends starts there too. A pane's grant and a controller's approval cover that folder, and not another one that
-  a link leads to later. A folder that could not be checked ends the launch with the reason, and Run tries again. That
-  holds for every driver, with or without a package.
+  driver sends starts there too. A pane's grant covers that folder, and not another one that a link leads to later. A
+  controller's approval follows the links it recorded, per "Remembered Folders and Links". A folder that could not be
+  checked ends the launch with the reason, and Run tries again. That holds for every driver, with or without a package.
 - Just before the start, uniterm checks the folder and the approval again. A launch whose folder now leads elsewhere,
   whose approval ended, or whose pane lost the controller that held it does not start. Run judges it afresh.
 - `"permissions"` takes only the powers a driver holds: `clipboard-read`, `clipboard-write`, `path-read` with its
@@ -643,6 +671,8 @@ version is still 0, and the app's hello is the same one it always sent. A driver
   and the panel offers no Ask Again.
 - The grant lasts for the run. The launch approval and a controller's host-launch grant never give it, a saved layout
   holds no scope, and nothing is remembered, so the next run asks again.
+- The grant holds each folder to the links the panel showed. A link that was there is followed wherever it leads
+  later. A part that was a real folder and becomes a link stops being read.
 - A request that names a folder which could not be checked, or that needs a declared folder which could not be, fails
   with `failed`. Nothing is granted or remembered, and the driver may send it again.
 - A command that names a path before the grant stands is refused as having no grant. A path outside the scope is refused
@@ -922,8 +952,9 @@ file: `uniterm run slides.janet deck.md --start 3`. Everything after it is the s
   for a folder input. The approval sheet names it.
   Allowing the run lets the text viewer show images and PDF pages from that folder, in panes the run controls. It
   grants no path read. Allow Once and Allow for This Run grant it for that run only.
-- Trust This Version and Trust This Identity remember the folder. A later run of that file on the same folder, or a
-  folder inside it, starts with no sheet. A run on any other folder asks. A remembered `~` does not cover a deck under
+- Trust This Version and Trust This Identity remember the folder as the command was given it, with its links, per
+  "Remembered Folders and Links". A later run of that file on the same folder, or a folder inside it, starts with no
+  sheet. A run on any other folder asks. A remembered `~` does not cover a deck under
   `~/Documents`, or under any other place macOS guards. Names compare by the folder's own volume rule. On a
   case-insensitive volume, the default, a different case spelling of the same folder is covered. On a case-sensitive
   volume the folder asks again.

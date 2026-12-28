@@ -355,7 +355,7 @@ extension ScriptHost {
       let versionOf = kept.artifact.versionOf
       let store = controllerSettings?.trust
       let revision = trustRemovals
-      let folder = Self.inputFolderScope(in: scopes)?.folder
+      let folder = Self.inputFolderScope(in: scopes)
       let resolve = folderResolver
       let trace = linkResolver
 
@@ -368,13 +368,22 @@ extension ScriptHost {
 
         if let self, admissionStillWanted(connection) {
           look = await looked(for: .connection(id)) {
-            await InputFolderLook.of(folder, using: resolve)
+            await InputFolderLook.of(
+              written: folder?.folder, claimed: folder?.canonical, using: resolve, trace: trace)
           }
+        }
+
+        if let self, look.changed, admissionStillWanted(connection) {
+          controllerAdmissions.remove(id)
+
+          return refuseController(connection, Self.inputFolderChanged)
         }
 
         let protected = look.protected
         let comparison = look.comparison
         let judged = look.judged
+        let known = look.found
+        let canonical = look.canonical
         let requested = Set(
           scopes.map { permission -> ControllerPermission in
             // What the run followed is judged again, so none of it is carried over.
@@ -385,13 +394,14 @@ extension ScriptHost {
             return ControllerPermission(
               .inputFolder(
                 InputFolderScope(
-                  folder: scope.folder, protected: protected, comparison: comparison)),
+                  folder: scope.folder, protected: protected, comparison: comparison,
+                  canonical: canonical)),
               edition: permission.edition)
           })
         var trust = await Task.detached {
           await Self.lookUp(
             requested, for: identity, versionOf: versionOf, external: true, in: store,
-            protected: judged, resolve: resolve, trace: trace)
+            protected: judged, known: known, resolve: resolve, trace: trace)
         }.value
 
         trust.folderUnchecked = look.unchecked

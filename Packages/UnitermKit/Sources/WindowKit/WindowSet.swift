@@ -811,6 +811,14 @@ public final class WindowSet {
     .unchecked(FolderResolution.notConnectedReason)
   }
 
+  /// As `folderResolver`, and it also says which parts of a folder's path are links. What a
+  /// driver's remembered approval covers, and what a driver may read, is judged by this one.
+  public var linkResolver: FolderResolving = WindowSet.noFolderResolver {
+    didSet {
+      for controller in controllers { controller.linkResolver = linkResolver }
+    }
+  }
+
   /// What ends a driver's process if the app dies. Every window gets it as it opens. Without one,
   /// drivers run unguarded.
   public var childRegistrar: (any ChildRegistrar)? {
@@ -883,6 +891,7 @@ public final class WindowSet {
     controller.childRegistrar = childRegistrar
     controller.scopedOpener = scopedOpener
     controller.folderResolver = folderResolver
+    controller.linkResolver = linkResolver
     controller.permissionRequests = permissionRequests
     controller.clipboard = clipboard
     controller.routedOpener = routedOpener
