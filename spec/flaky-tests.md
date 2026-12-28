@@ -93,16 +93,18 @@ fixed ones.
 - Evidence: the kept log `ui-test-kept-log-shard-2.txt.gz`. `testmanagerd` sent the A's key down once, as event 27077.
   uniterm took it twice, both at 22:16:47.913 and 0.4 ms apart, with the same event number and timestamp. The key up
   came once. It was again the only key down taken twice within 20 ms, among 5,399.
-- Both sightings are the Shift-A in `UT_SCRATCH`. In both, macOS's `AutomationModeUI` process ended close by.
-  `testmanagerd` logged its end 7 ms before the second take in one, and 26 ms after it in the other. Whether that
-  matters is not known.
-- Cause: not known. No code in `App` or in `UnitermKit`'s sources posts an event back to the queue.
-- Next sighting: find the doubled letter's `key_taken_twice` line in the kept log, by its `source_userdata`. Debug
-  builds write it since the second sighting. A `key_posted` line with the same number means code in uniterm's process
-  put the event back through `postEvent`, and the `take=post` stack names it. With no `key_posted` line, compare the
-  `take=first` and `take=second` stacks. Two takes from the plain main loop then point outside uniterm's code.
-- Other repeats in the log are harmless. AppKit's menu loop posts back the keys it held when a menu closes, such as an
-  Escape's key up. A forced failure in the test VM logged those posts with their stacks.
+- Cause found: XCTest's keys pass through `AutomationModeUI`, a macOS process. macOS ended it for passing its memory
+  limit, as the `per-process-limit` in two runs' `JetsamEvent` reports says. It starts again at once. Keys it held when
+  it ended reach uniterm a second time. The three kept logs show eight ends. The two that came amid typing are the two
+  sightings.
+- Reproduced in the test VM by freezing that process for 0.2 s and then ending it, while a test typed. All four ends
+  replayed every key it had held, with no post from uniterm's process, and the typed text came out wrong. Ending it
+  without the freeze, five times, replayed nothing.
+- Fix: "Drop the keys macOS replays during a UI test". A debug build that records input drops a key with the number and
+  timestamp of one it already took. A key that AppKit posts back, as a closing menu does, still counts. With the same
+  four ends, it dropped 53 replayed key events, and the text came out right. No test can end the process from the
+  runner's sandbox, so nothing in the suite covers this. The kept log has a `key_replay_dropped` line for each drop.
+- Status: fixed, awaiting clean CI runs.
 
 ### `BrowserInputTests.testAScrollReachesThePageAsATrustedWheelAndMovesThePage`
 
