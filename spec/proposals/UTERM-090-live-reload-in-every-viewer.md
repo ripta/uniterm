@@ -128,14 +128,18 @@ tables behave differently from small ones.
 
 **Decided by:** user, 2026-12-27
 
+### The old table stays when memory cannot hold both
+
+When the old and the new table do not fit in memory together, the old one stays on screen. The tab says that the file
+changed, and offers Reload. Reload lets go of the old table first. Nothing the user sees goes away unasked.
+
+Rejected: letting go of the old table by itself. The table would go blank, and could come back with fewer rows.
+
+**Decided by:** user, 2026-12-27
+
 ## Design Decisions (Open)
 
-### 3. What if memory cannot hold the old and the new table together?
-
-- **3.1 Keep the old table, say that the file changed, and offer Reload (recommended).** Reload lets go of the old table
-  first. Nothing the user sees goes away unasked.
-- **3.2 Let go of the old table and load the new one.** The table goes blank, and may come back with fewer rows. It
-  departs from the rule above that the old content stays until the new content is ready.
+None.
 
 ## Risks
 
@@ -160,6 +164,7 @@ tables behave differently from small ones.
 - After an edit, an insert, or a delete, a highlight stays only on a row that is found for certain
 - Rows added at the end of a CSV file show with every highlight kept, and only the new part is parsed
 - A file that changes without pause reloads no sooner than its last load took, and at least a second apart
+- When memory cannot hold both tables, the old one stays, the tab says that the file changed, and Reload loads the new one
 - A sorted column that is gone from the new file drops the sort, and the tab says so
 - A reload that fails keeps the old rows and says why
 - An off-screen tab reloads once when it is shown
@@ -203,6 +208,7 @@ tables behave differently from small ones.
 - 2026-12-27: The image viewer follows its folder. UTERM-006 took one listing with Reload Folder.
 - 2026-12-27: Highlights stay on the same rows, found by number and then by content. A file that only grew is added to.
 - 2026-12-27: A table waits as long as its last load took before it reloads, and at least a second.
+- 2026-12-27: When memory cannot hold both tables, the old one stays, with a note and Reload.
 - 2026-12-27: Tables and images reload by themselves, and a map never reloads over unsaved edits.
 
 ## References
