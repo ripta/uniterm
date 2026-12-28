@@ -214,9 +214,11 @@ final class DataDriveReadTests: XCTestCase {
 
   /// An applet whose one tab holds a table that low memory stopped. Its resumed load cannot check
   /// the file, until `failing` is put down or the user asks again.
-  private func resumeThatCannotBeChecked(floor: Int) async throws -> (
-    applet: DataViewerApplet, budget: TableBudget, failing: Flag, held: Int
-  ) {
+  private func resumeThatCannotBeChecked(floor: Int, holdingTryAgain gate: LookupGate? = nil)
+    async throws -> (
+      applet: DataViewerApplet, budget: TableBudget, failing: Flag, held: Int
+    )
+  {
     let file = try scratch.write(
       "a.csv", "id,key\n" + (0..<3_000).map { "\($0),\($0 % 7)\n" }.joined())
     let budget = TableBudget(limit: 1 << 30, floor: floor)
@@ -228,6 +230,8 @@ final class DataDriveReadTests: XCTestCase {
       if failing.isUp, !ask.again {
         return .failure(.unchecked(path: path, reason: "The drive is not answering."))
       }
+
+      if ask.again { await gate?.wait() }
 
       return await open(path, ask)
     }
@@ -306,6 +310,28 @@ final class DataDriveReadTests: XCTestCase {
     XCTAssertFalse(applet.canTryAgain)
     XCTAssertNil(view.noticeText)
     XCTAssertEqual(view.tableView.rows(in: view.tableView.visibleRect).location, top)
+  }
+
+  /// Catches a Try Again that keeps the rows and says nothing while its lookup gets no answer. A
+  /// workbook's table reads through the same session.
+  func testATryAgainThatWaitsForItsLookupSaysWhichDrive() async throws {
+    let gate = LookupGate()
+    let stopped = try await resumeThatCannotBeChecked(floor: 3_000, holdingTryAgain: gate)
+    let applet = stopped.applet
+
+    reads.askLookups { _ in .named("share") }
+    applet.selected.readWait.patience = {}
+    applet.tryAgain()
+
+    await settle("the words") {
+      applet.selected.readWait.text == "Waiting for \u{201C}share\u{201D}."
+    }
+    XCTAssertEqual(applet.session.snapshot.rowCount, stopped.held)
+
+    await gate.release()
+
+    await settle("the whole file") { applet.session.phase == .loaded }
+    XCTAssertNil(applet.selected.readWait.text)
   }
 
   /// Catches the same resume of a table with no rows yet, which must show the failure in their

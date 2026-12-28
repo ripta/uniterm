@@ -1,6 +1,6 @@
 # Opening files on a dead mount can park every shared thread
 
-**Status:** open
+**Status:** fixed
 **Observed:** 2026-12-24
 
 ## Observed
@@ -31,34 +31,21 @@ Do the disk work of those two entry points on a queue of their own, with a fixed
 `FileExplorerApplet/FolderLister.swift` does. With every place taken, refuse the open with a message. One change there
 covers every way in.
 
-## Fixed So Far
+## Fixed
 
-Still open. UTERM-089 moves the look that picks a file's applet into a lookup helper for each drive, for every way in:
-the File Explorer, a drop on a window or a viewer's pane, File > Open, Open With, a viewer's Open button, Launch
-Services, `uniterm open`, a path clicked in a terminal, a saved tab file, and a program's `open-file`. A scoped path of
-a program or a driver is walked there too. Opens stuck on a dead drive no longer delay a file of another drive.
-`StuckOpenTests` and `ScopedLookupOpenTests` cover that with more stuck opens than there are shared threads. The router
-reads nothing from disk itself.
+UTERM-089 moves the look that picks a file's applet into a lookup helper for each drive, for every way in: the File
+Explorer, a drop on a window or a viewer's pane, File > Open, Open With, a viewer's Open button, Launch Services,
+`uniterm open`, a path clicked in a terminal, a saved tab file, and a program's `open-file`. A scoped path of a program
+or a driver is walked there too. The router reads nothing from disk itself.
 
-Still open:
+Viewers' reads of file contents then take turns for each drive: 4 places, on the drive's own threads. That covers
+saved tab files and the images of a program's run folder and of a controller's input folder. The looks by path that
+viewers made before and after a read are gone or run in the helper.
 
-- A viewer's first read of a file it was routed or handed in its pane is from the file the helper opened, but the read
-  itself can still block on a dead drive, on the thread it used before. UTERM-089 M9 gives viewers' reads turns for each
-  drive.
-- Two looks at the path still run from uniterm before that read, on Swift's shared threads. Every viewer resolves the
-  path first. The data and image viewers then compare it with the file they were handed, through `FileIdentity.at`, to
-  say that it was replaced. Moving that comparison alone would free no thread, since the resolver runs before it and the
-  read after it on the same one. Both go with the viewers' reads, in M9.
-- A tab file's read runs on a queue of its drive's own, and a call stuck there holds that one thread. M9 gives it a
-  turn with the other reads.
-- A text, data, or map file that was let go is looked at again before its tab waits its turn to read. A file past the
-  limit of 64 held files is looked at once more at its turn, so a drive that stops answering between those two looks
-  holds that turn.
-- A viewer's later reads, its watches, and its restore still go by path from uniterm. So does the look for a new image
-  folder and a saved bookmark. UTERM-089 M8 and M9 cover these.
-- One walk in `ScopedOpen` still runs from uniterm. It opens the members of a folder that a program's open showed in the
-  image viewer. UTERM-089 M9 covers that read.
-- The image viewer opens a file's parent folder with the same walk, to list its images, under a read scope. UTERM-089 M8
-  covers viewers' folder listings.
-- `ImageFolderGrant` reads the images of a controller's input folder with that walk, on Swift's shared threads. UTERM-089
-  M9 is the nearest milestone. Neither its checks nor M8's name this read.
+`StuckOpenTests` and `ScopedLookupOpenTests` cover more stuck opens than there are shared threads. In a test VM with a
+frozen NFS server and a frozen SMB server, a sample showed only the drive's threads in a call on the share. Files of
+the startup disk opened at once. See the M9 part of
+[the report](../reports/20261224-uterm-089-m1-m9-lookup-helper.md).
+
+Not part of this bug, and still open: [reading a driver's package on a dead
+drive](20261227-reading-a-driver-package-on-a-dead-drive-holds-a-shared-thread.md) holds a shared thread.

@@ -69,6 +69,33 @@ final class ReadWaitNoticeTests: XCTestCase {
     XCTAssertFalse(notice.acceptsFirstResponder)
   }
 
+  /// Catches a wait for an answer that claims other reads hold it up, one that hides the words of a
+  /// read in line, and words for a file whose drive has no name.
+  func testAWaitForAnAnswerNamesOnlyTheDrive() async {
+    let patience = Patience()
+    let notice = notice(patience) { _ in }
+
+    let unnamed = notice.waitingForAnswer(from: nil)
+    XCTAssertEqual(patience.asked, 0)
+    unnamed()
+
+    let answer = notice.waitingForAnswer(from: "\u{201C}Share\u{201D}")
+    await settle("the patience runs") { patience.asked == 1 }
+    patience.elapse()
+    await settle("the words") { notice.text != nil }
+    XCTAssertEqual(notice.text, "Waiting for \u{201C}Share\u{201D}.")
+
+    let turn = notice.waiting(for: "\u{201C}Share\u{201D}")
+    XCTAssertEqual(
+      notice.text, "Waiting for \u{201C}Share\u{201D}. Other files on it are still being read.")
+
+    turn()
+    XCTAssertEqual(notice.text, "Waiting for \u{201C}Share\u{201D}.")
+
+    answer()
+    XCTAssertNil(notice.text)
+  }
+
   /// Catches a wait that ended in time and still brings the words up.
   func testAWaitThatEndsInTimeSaysNothing() async {
     let patience = Patience()

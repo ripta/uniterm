@@ -64,6 +64,8 @@ final class TextTab: ViewerTab {
   private(set) var record: TextViewerDescription
   private var opening: Task<Void, Never>?
   private var openGeneration = 0
+  /// Ends the words of a reload that keeps the page, while one is told.
+  private var reloadWaitOver: (@MainActor () -> Void)?
   private let paneRedraw = OpeningRedraw()
   private let asideRedraw = OpeningRedraw()
 
@@ -399,7 +401,15 @@ final class TextTab: ViewerTab {
 
     if !keepsRender { showOpening() }
 
+    // The page stays through a reload, so only these words say that it has not finished.
+    if keepsRender, origin == .user {
+      reloadWaitOver = content.readWait.waitingForAnswer(
+        from: pane?.sources.reads.driveName(of: path))
+    }
+
     opening = Task { [weak self] in
+      defer { self?.endReloadWait(of: generation) }
+
       guard let sources = self?.pane?.sources else { return }
 
       let result = await sources.resolve(
@@ -735,7 +745,15 @@ final class TextTab: ViewerTab {
     fileGone = !watchedExists
   }
 
+  private func endReloadWait(of generation: Int? = nil) {
+    guard generation == nil || generation == openGeneration else { return }
+
+    reloadWaitOver?()
+    reloadWaitOver = nil
+  }
+
   private func cancelLoad() {
+    endReloadWait()
     opening?.cancel()
     opening = nil
     bookmarkRenewal.cancel()
@@ -808,7 +826,12 @@ final class TextTab: ViewerTab {
       let made = try await reads.read(
         source, as: loadOrigin == .reload ? .renewal : .view,
         isSelected: { [weak self] in self?.isSelectedTab ?? false }, waiting: driveWaiting, body,
-        then: then)
+        then: { [weak self] value in
+          // The drive's part of a reload is over. What is left decodes and draws.
+          self?.endReloadWait(of: generation)
+
+          return try await then(value)
+        })
 
       return made
     } catch is CancellationError {

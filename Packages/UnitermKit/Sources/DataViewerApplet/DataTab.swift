@@ -172,6 +172,19 @@ final class DataTab: ViewerTab {
     { [readWait] drive in readWait.waiting(for: drive) }
   }
 
+  private var readAgainOver: (@MainActor () -> Void)?
+
+  /// The rows stay while Try Again reads the file, so only these words say that it has not finished.
+  func saysReadingAgain(from drive: String?) {
+    endReadingAgain()
+    readAgainOver = readWait.waitingForAnswer(from: drive)
+  }
+
+  func endReadingAgain() {
+    readAgainOver?()
+    readAgainOver = nil
+  }
+
   /// Closes the popovers, whichever is open. A tab shows one at a time.
   func closePopovers() {
     nested?.close()

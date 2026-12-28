@@ -38,6 +38,9 @@ from the file that the helper opened. That is the second fix above, for that rea
 `testAClickedPathIsReadFromTheFileThatWasChecked` in `StuckOpenTests` puts a link at the path after the check, and fails
 when the viewer is handed the path alone.
 
+Viewers' reads now take turns for each drive. That changes where a read runs, and not which file an open reads, so
+nothing below changed with it.
+
 What is left:
 
 - The viewer then follows the path, as it does for any file. The text and map viewers compare the path with the file they

@@ -960,3 +960,101 @@ Checks: 9,246 package tests on a clean build, with 50 skipped, and 79 UI tests. 
 package tests, with 5 skipped, and 15 UI tests ran. The 37 fuzz tests passed before the review fixes, which changed only
 a comment in the wire files. The crash reports all came from faults that tests inject into helpers. No UI run reached a
 process outside the build.
+
+### The frozen servers
+
+The app ran in a VM against an NFS export and an SMB share of its own, both on loopback. The SMB server was impacket's.
+The NFS mount used `port=12049,actimeo=600` through a proxy that holds back READ calls. A freeze either dropped every
+packet or held only the reads. Probe tests and rig scripts are not in the repo.
+
+| Item | NFS | SMB |
+| ---- | --- | --- |
+| 4 places filled, by viewer: text, Markdown, PDF, table, workbook, map, image, step, slideshow, saved tab file, program's open | 4 drive threads in `pread`, no shared or main thread | The same. A slideshow filled 3, and a fifth read 4. Some runs had one more thread closing a lookup |
+| Local opens while frozen | 0.1 to 0.3 s. A first Markdown view 1.2 to 1.71 s | 0.1 to 0.29 s. A first Markdown view 1.2 to 1.7 s |
+| 20 tabs opened and closed | 4 threads blocked | 4, or 5 with a lookup's close |
+| Words | Name the drive | Name the drive |
+| `statfs` or `getattrlist` on the share for the names | None, over the text, image, program, tab file, and reload runs | None, over the viewers' runs |
+| Decoder's descriptors of the share, and bytes of a cancelled copy | 0 and 0 | 0 and 0 with reads held. Not measured with packets dropped, where `lsof` hangs |
+| Reload of text, Markdown, PDF, image | Waits and names the drive | The same |
+| Reload of table, workbook, map | Off, so nothing waits | The same |
+| Edited map: save and Revert | Waiting words, edits kept, file unchanged, the save lands after the thaw | The same |
+| After the thaw | New opens in 0.2 s | 0.06 to 0.2 s. After one short drop, 4 reads were still stuck 10 s after it and the first new open failed |
+| Remount while reads are stuck | `umount -f` ends them. A new read took 0.15 to 0.17 s | A new mount, with the second mount of the same server name gone, read in 0.2 s |
+| 200 MB image on a healthy share | 1.18, 1.18, 1.26 s. Before the image part 0.88, 0.88, 0.91 s | 1.77, 1.71, 1.98 s. Before it 1.70, 1.51, 1.55 s |
+| Quit with 4 reads stuck | Ends in under 0.4 s. One stuck lookup helper can stay until the server answers | Does not end. See below |
+
+The Markdown time was the same before M9, 1.69 and 1.22 s for a first view, and 0.03 s with another Markdown view open.
+It is WebKit starting.
+
+With the SMB server, a shell's read of a second mount of the same server name was held too, since both mounts share one
+session. So a remount check there needs the second mount gone.
+
+#### Quit on SMB
+
+With one or four reads stuck, Cmd-Q closed the windows within 2 s, and Finder came to the front. The Dock kept uniterm's
+tile with its dot. uniterm and one lookup helper showed as exiting and stayed until the server answered, about 112 s in
+the runs that waited. `kill -9` had no effect. A click on the Dock tile started nothing, and `open` failed with error
+-600. The layout was written during the quit with every tab, and its locks were free.
+
+macOS showed "Server connections interrupted". Disconnect All ended the old process while the server stayed silent. So
+did `umount -f`. uniterm then started, restored its windows, and said of an unreachable file that it could not be
+checked. A stuck lookup helper with no stuck read did not hold uniterm.
+
+#### Saves and Apple's SMB server
+
+impacket wrote a zero byte in place of the last byte of a 491-byte map. A plain write and rename from the same mount did
+too, so the fault is that server's. Apple's SMB server wrote all 491 bytes, as did NFS.
+
+On Apple's server, a save over another user's file of mode 644 was refused, in a folder the mounted user may write.
+`FileManager.replaceItemAt` refuses a target that the user cannot write, with errno 13, before it renames. A plain rename
+is allowed there. The call predates this work, so it is filed and not changed.
+
+#### Defects found and fixed
+
+A reload of text, Markdown, PDF, or an image, a map's save, Revert, and reload, and the data viewer's Try Again each
+waited with no words. Each has a test that failed first.
+
+#### Not run
+
+A restore while reads were stuck, and anything on real hardware or a real server.
+
+#### Checks
+
+On the first tree of this part: the package tests in a VM ran 9,255 tests, with 50 skipped and no failure. The UI
+classes of the five viewers and of file opens ran 118 tests with no failure, and reached no process outside the build.
+The 12 crash reports of the package run all came from faults that tests inject into helpers.
+
+#### After the review
+
+The review's findings were fixed, each with a test that failed first where a test can show it: the words of a map's
+save that outlived it, words that blamed the drive for a decode or a parse, a Save As that said nothing, and a save
+that said its wait twice. A table's Try Again was traced and left: it reads and parses its file in one pass, so it has
+no point where the drive's part ends before the rows do.
+
+The same change set holds three things beside this part. A local copy now leaves at least 10 GB free on the disk, which
+the user set. A file whose copy would leave less opens without one, and the decoder gets the file itself, so with a full
+disk and a dead drive together a decoder can wait on the drive. This replaces what the parts above say of a full disk
+and of a decoder that never holds a dead drive's file. A launch removes the names an ended uniterm left in the copies'
+folder. A save flushes the new file and checks its size before the swap. Escape cancels a close question.
+
+A second look at these changes found three more, fixed with tests that failed first where a test can show it. A volume
+with no flush saves as it did before. Copies under way count each other's bytes against the reserve. A closed map tab's
+save says nothing of a drive.
+
+On the final tree, `make lint` and `make check` passed. The full package run before the second look ran 9,274 tests,
+with 50 skipped and no failure. After it, the test targets of the changed files ran 1,363 tests, with 11 skipped and no
+failure. The UI classes of the map, image, and text viewers, the browser, the remote browser, and the canvas ran 126
+tests with no failure, and reached no process outside the build. Every crash report came from a fault that a test
+injects.
+
+#### Triage by the coordinator
+
+The first review had 5 findings and the second 4, all low, and all were accepted. The ADR check over the whole milestone
+asked for two ADR-07 deviations, which the proposal now records: reads stay in uniterm, and the places of a drive are
+shared by all panes. Its ADR-14 concern was dismissed, since the user decided the link rule and the approval sheet
+states it.
+
+Limits that stay: on a disk with no room for a copy, one stuck decode can make a healthy image report that it took too
+long. The 10 GB reserve counts one uniterm's own copies, not what other programs write meanwhile.
+
+Test cost: the project has no `test-cost` target.

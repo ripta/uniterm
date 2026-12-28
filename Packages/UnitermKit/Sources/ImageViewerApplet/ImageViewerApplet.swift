@@ -130,10 +130,13 @@ final class ImageTab: ViewerTab {
   var listing = ImageListing(sort: .name)
   var folderNotListed = false
   var notListedNoticePosted = false
+  /// Ends the words of a Reload Folder whose listing is still out.
+  var reloadWaitOver: (@MainActor () -> Void)?
   var scanTask: Task<Void, Never>? {
     didSet {
       guard scanTask == nil else { return }
 
+      endReloadWait()
       settleDrivenLoad()
       resumeSettleWaiters()
     }
@@ -675,8 +678,9 @@ final class ImageTab: ViewerTab {
     refresh()
   }
 
-  /// Hands `file` to the helper as the image it decodes. The descriptor must be one that no dead
-  /// drive can hold.
+  /// Hands `file` to the helper as the image it decodes. A file of another drive than the startup
+  /// disk comes through `readable` first. The helper then holds no file that a dead drive can hold,
+  /// except where the disk had no room for a copy.
   func decode(_ file: OpenedImageFile) {
     shownSourceLost = false
     openFile = file

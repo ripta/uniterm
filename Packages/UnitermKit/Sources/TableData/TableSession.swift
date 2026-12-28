@@ -90,6 +90,9 @@ public final class TableSession {
   /// it stopped with stay on screen the whole time. Only the budget's state guard waits.
   public private(set) var isWaitingForMemory = false
 
+  /// Whether the file is being read again while the rows of the stopped read stay on screen.
+  public var isReadingAgain: Bool { isRestarting }
+
   /// Why `tryAgain()` has a read to make, or nil when it has none, as while that read runs.
   public var uncheckedReason: String? {
     guard !isRestarting, case .unchecked(let reason)? = stopReason else { return nil }

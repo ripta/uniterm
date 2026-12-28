@@ -333,6 +333,8 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     tab.primary.onChange = { [weak self, weak tab] in
       guard let self, let tab else { return }
 
+      if !tab.primary.isReadingAgain { tab.endReadingAgain() }
+
       primaryDidChange(tab)
     }
   }
@@ -621,6 +623,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     // A table that kept its rows reads the file again in place.
     if tab.primary.uncheckedReason != nil {
       tab.primary.tryAgain()
+      tab.saysReadingAgain(from: tab.record.path.flatMap { sources.reads.driveName(of: $0) })
       return
     }
 
@@ -684,6 +687,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     tab.opening = nil
     tab.bookmarkRenewal.cancel()
     supersedeAside(tab)
+    tab.endReadingAgain()
     tab.primary.onChange = nil
     tab.primary.close()
     notices.forget(tab.id)

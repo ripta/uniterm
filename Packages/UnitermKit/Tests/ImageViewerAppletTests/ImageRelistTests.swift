@@ -7,6 +7,7 @@ import ImageViewerModel
 import SourceAccess
 import SourceTestSupport
 import XCTest
+import os
 
 @testable import ImageViewerApplet
 
@@ -44,6 +45,57 @@ final class ImageRelistTests: XCTestCase {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
 
     for name in names { try write(name) }
+  }
+
+  /// Catches Reload Folder that keeps the shown image and says nothing while its listing gets no
+  /// answer, and words that stay once the folder was listed.
+  func testAReloadFolderThatWaitsSaysWhichDrive() async throws {
+    try write("a.png")
+
+    let gate = LookupGate()
+    let held = OSAllocatedUnfairLock(initialState: false)
+    var lookups = SourceLookups.testing()
+    let list = lookups.folders.list
+
+    lookups.folders.list = { folder, followsLinks, ask in
+      guard held.withLock({ $0 }) else { return list(folder, followsLinks, ask) }
+
+      return AsyncStream { continuation in
+        Task {
+          await gate.wait()
+
+          for await read in list(folder, followsLinks, ask) { continuation.yield(read) }
+
+          continuation.finish()
+        }
+      }
+    }
+
+    let reads = DriveReads()
+    reads.askLookups { _ in .named("share") }
+
+    let pane = panes.makePane(sources: SourceResolver(lookups: lookups, reads: reads))
+    let (tab, _) = panes.prepare(pane)
+    tab.content.readWait.patience = {}
+    try tab.replaceSource(with: folder, startDirectory: folder.path)
+
+    let shown = await shows(tab, "a.png")
+    XCTAssertTrue(shown, "\(tab.phase)")
+
+    held.withLock { $0 = true }
+    tab.reloadFolder()
+
+    let said = await Harness.eventually {
+      tab.content.readWait.text == "Waiting for \u{201C}share\u{201D}."
+    }
+    XCTAssertTrue(said)
+
+    await gate.release()
+
+    let gone = await Harness.eventually {
+      tab.scanTask == nil && tab.content.readWait.text == nil
+    }
+    XCTAssertTrue(gone)
   }
 
   private func open(

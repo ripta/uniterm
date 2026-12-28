@@ -1,8 +1,8 @@
 import AppKit
 import Theme
 
-/// Says over a viewer's content that its read waits for its turn on a drive, once the wait has lasted
-/// long enough to wonder about. It takes no keyboard and no click.
+/// Says over a viewer's content that it waits on a drive, once the wait has lasted long enough to
+/// wonder about. It takes no keyboard and no click.
 ///
 /// Each wait is told to it as it starts, and ends through what that gave back. So the words stay
 /// while any wait is open, such as a load that replaced one which is still on its way out.
@@ -19,7 +19,7 @@ public final class ReadWaitNotice: NSView {
   private let label = NSTextField(wrappingLabelWithString: "")
   private var palette = ThemePalette.latte
 
-  private var drives: [Int: String] = [:]
+  private var drives: [Int: (name: String, isBehindOthers: Bool)] = [:]
   private var waits = 0
   private var patienceRuns: Task<Void, Never>?
   private var patienceIsOver = false
@@ -56,11 +56,24 @@ public final class ReadWaitNotice: NSView {
   /// The words on screen, or nil while nothing is said.
   public var text: String? { isHidden ? nil : label.stringValue }
 
-  /// Starts a wait for `drive`, a name made to be read out. Call the result once the wait is over.
+  /// Starts a wait for a turn on `drive`, a name made to be read out, behind reads of other files.
+  /// Call the result once the wait is over.
   public func waiting(for drive: String) -> @MainActor () -> Void {
+    begin(drive, isBehindOthers: true)
+  }
+
+  /// Starts a wait for `drive` to answer about one file, as with a lookup or a write, where nothing
+  /// says that other files hold it up. With no drive to name, nothing is said.
+  public func waitingForAnswer(from drive: String?) -> @MainActor () -> Void {
+    guard let drive else { return {} }
+
+    return begin(drive, isBehindOthers: false)
+  }
+
+  private func begin(_ drive: String, isBehindOthers: Bool) -> @MainActor () -> Void {
     waits += 1
     let wait = waits
-    drives[wait] = drive
+    drives[wait] = (drive, isBehindOthers)
 
     if patienceRuns == nil {
       let patience = patience
@@ -96,10 +109,15 @@ public final class ReadWaitNotice: NSView {
     isHidden = true
   }
 
+  /// A wait behind other files says more than one for an answer, so it is the one told.
   private func show() {
-    guard let newest = drives.keys.max(), let drive = drives[newest] else { return }
+    let behind = drives.filter(\.value.isBehindOthers).keys.max()
 
-    label.stringValue = "Waiting for \(drive). Other files on it are still being read."
+    guard let newest = behind ?? drives.keys.max(), let drive = drives[newest] else { return }
+
+    label.stringValue =
+      "Waiting for \(drive.name)."
+      + (drive.isBehindOthers ? " Other files on it are still being read." : "")
     isHidden = false
     sayOnce()
   }

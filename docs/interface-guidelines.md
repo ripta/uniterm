@@ -52,6 +52,11 @@ An applet that needs something the app already has uses the shared one. It adds 
 - A view whose read waits for its turn on a drive keeps its usual loading state. After half a second it also says
   which drive it waits for, with `ReadWaitNotice` in `AppletKit`. The words take no keyboard or click, VoiceOver hears
   them once, and they go with the wait.
+- A reload, a save, or a Try Again that keeps the content on screen says `Waiting for "<drive>".` after half a second,
+  with the same notice. It says that other files are still being read only when the wait is behind other reads.
+  The words end once the drive has done its part, and while the applet asks the user something. The data viewer's Try
+  Again is the exception. It reads and parses the file in one pass, so it has no point where the drive's part ends. Its
+  words stay until the new rows pass the rows already held.
 - An open that waits, or fails because a drive stopped answering, names the drive where uniterm knows it: the banner of
   files that wait, the status bar, the pane's opening words, the heading of the view that waits for a folder, and the
   failure message. The name is the one Finder shows, told from the mount table in memory, so no drive is asked for it.
