@@ -89,14 +89,6 @@ final class OpenedDocumentFile: @unchecked Sendable {
 
     return OpenedDocumentFile(owning: file, path: path, size: size)
   }
-
-  /// Opens `path`, accepting only a regular file after symlinks are followed. The app never reads
-  /// the bytes. The helper does, from this descriptor.
-  static func open(path: String) -> Result<OpenedDocumentFile, SourceAccessError> {
-    RegularFile.open(path: path).map {
-      OpenedDocumentFile(descriptor: $0.descriptor, path: path, size: $0.info.size)
-    }
-  }
 }
 
 extension HelperLocation {

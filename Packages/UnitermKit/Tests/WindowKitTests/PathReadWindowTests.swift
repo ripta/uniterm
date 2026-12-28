@@ -2,6 +2,7 @@ import AppKit
 import AppletFixtures
 import AppletKit
 import FileRouting
+import LookupTestSupport
 import PaneModel
 import ScriptHost
 import ScriptWire
@@ -253,38 +254,6 @@ final class PathReadWindowTests: XCTestCase {
     XCTAssertTrue(kinds[2].hasPrefix("read"), kinds[2])
   }
 
-  /// Catches a folder source whose members skip the check. The command lists and opens the members
-  /// off the main thread, through the window, and answers on a later turn. The member that links
-  /// out of the scope is refused and the others read.
-  func testAFolderSourceOpensEachMemberThroughTheSameCheck() async throws {
-    let fixture = try makeFixture()
-    let controller = try fixture.openWindow()
-    let (pane, _) = try pathsPane(controller)
-
-    try Data("second".utf8).write(to: base.appendingPathComponent("scope/b.txt"))
-    try FileManager.default.createSymbolicLink(
-      atPath: base.appendingPathComponent("scope/escape.txt").path,
-      withDestinationPath: base.appendingPathComponent("outside/s.txt").path)
-
-    let caller = ScriptCaller(
-      connection: 1, window: controller.scriptWindowID, pane: controller.focusedPane)
-    let access = ReadAccess(scope: scope)
-
-    let value = try await fixture.scripting.sendCommand(
-      to: fixture.windows.target(
-        ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
-      appletType: PathsFixture.typeID, schemaVersion: ScriptSchemaVersion(major: 0),
-      command: "read-folder", arguments: #"{"path":\#(try Self.json(base.path + "/scope"))}"#,
-      caller: caller, access: { access }, budget: .testing, stillAllowed: {})
-
-    XCTAssertEqual(
-      value,
-      .record([
-        "read": .array([.string("a.txt"), .string("b.txt")]),
-        "refused": .array([.string("escape.txt")]),
-      ]))
-  }
-
   /// Catches a walk on a dead mount that parks another thread with every command. The opener
   /// blocks, as an open on a hung network volume does. A second command from the same connection
   /// is refused at once, as not checked and never as outside the scope, a walk of another
@@ -347,13 +316,15 @@ final class PathReadWindowTests: XCTestCase {
     let gate = DispatchSemaphore(value: 0)
     let entered = DispatchSemaphore(value: 0)
 
+    let inScope = WindowScripting.scopedOpener(over: liveLookupPool())
+
     let scripting = WindowScripting(
       windows: fixture.windows, directories: .testing(),
       scopedOpener: { path, scope in
         entered.signal()
         await held(by: gate, timeout: .seconds(5))
 
-        return ScopedOpen.open(path: path, in: scope)
+        return await inScope(path, scope)
       }, maxWalksPerCaller: 1)
 
     let access = ReadAccess(scope: scope)

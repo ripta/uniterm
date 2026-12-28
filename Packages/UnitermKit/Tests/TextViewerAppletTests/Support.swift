@@ -7,11 +7,23 @@ import DirectoryTestSupport
 import DocumentTestSupport
 import FileWatching
 import HelperHost
+import LookupWire
+import SourceAccess
 import SourceTestSupport
 import XCTest
 
 @testable import TextViewerApplet
 @testable import TextViewerModel
+
+extension OpenedDocumentFile {
+  /// Opens a file from this Mac's disk for the helper, accepting only a regular file after symlinks
+  /// are followed.
+  static func open(path: String) -> Result<OpenedDocumentFile, SourceAccessError> {
+    RegularFile.open(path: path).map {
+      OpenedDocumentFile(owning: .passed($0.descriptor), path: path, size: $0.info.size)
+    }
+  }
+}
 
 final class Scratch {
   let url: URL

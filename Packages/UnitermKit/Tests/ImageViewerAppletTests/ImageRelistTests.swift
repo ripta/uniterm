@@ -178,7 +178,7 @@ final class ImageRelistTests: XCTestCase {
   }
 
   private func scoped(_ tab: ImageTab) throws {
-    let opened = try ScopedOpen.open(path: folder.path, in: ReadScope(directories: [folder.path]))
+    let opened = try scopedOpen(folder.path, in: ReadScope(directories: [folder.path]))
       .get()
 
     tab.folder = try XCTUnwrap(

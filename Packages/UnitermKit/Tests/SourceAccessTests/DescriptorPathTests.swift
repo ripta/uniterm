@@ -38,31 +38,12 @@ final class DescriptorPathTests: XCTestCase {
     XCTAssertEqual(DescriptorPath.decoded(Array("/s/a\u{FFFD}".utf8)), "/s/a\u{FFFD}")
   }
 
-  /// Catches a real path that is repaired on its way into a read scope's directories, which would
-  /// let the scope judge and open another folder than the one it names.
-  func testAScopeDirectoryWhoseRealPathIsNotUTF8IsDropped() throws {
-    let reading: RealPath.Reader = { path in
-      path == "/s/link" ? Array("/s/a".utf8) + [0xFF] : Array(path.utf8)
-    }
-    let scope = try ReadScope(directories: ["/s/link", "/s/plain"])
+  /// Catches a whole path's real path repaired on its way in, which would let another folder than the
+  /// one it names be judged.
+  func testARealPathThatIsNotUTF8IsSaidToBeSo() {
+    let reading: RealPath.Reader = { _ in Array("/s/a".utf8) + [0xFF] }
 
-    XCTAssertEqual(
-      ScopedOpen.roots(of: scope, reading: reading).map(\.resolvedPath), ["/s/plain"])
     XCTAssertEqual(RealPath.of("/s/link", reading: reading), .notUTF8)
-  }
-
-  /// Catches a folder's member whose name is repaired into another member's name.
-  func testAMemberNameThatIsNotUTF8IsNoName() {
-    func name(_ bytes: [UInt8]) -> String? {
-      var entry = dirent()
-      entry.d_namlen = UInt16(bytes.count)
-      withUnsafeMutableBytes(of: &entry.d_name) { $0.copyBytes(from: bytes) }
-
-      return OpenedPath.memberName(&entry)
-    }
-
-    XCTAssertNil(name([0x61, 0xFF]))
-    XCTAssertEqual(name(Array("a\u{FFFD}".utf8)), "a\u{FFFD}")
   }
 
   func testANonASCIIPathDecodes() throws {

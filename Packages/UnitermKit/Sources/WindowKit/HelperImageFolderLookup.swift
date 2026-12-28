@@ -6,32 +6,36 @@ import SourceAccess
 /// scope that is that folder and no other. The file's contents are read here.
 enum HelperImageFolderLookup {
   static func over(_ pool: LookupPool) -> ImageFolderLookup {
-    { request in
-      let names = ScopedOpen.names(of: request.name)
+    { request in try? await open(request, over: pool).get() }
+  }
 
-      guard !names.isEmpty, !request.name.hasPrefix("/"),
-        !request.relative.contains(where: { $0.isEmpty || $0 == ".." || $0.contains("/") }),
-        let approved = try? ReadScope(approved: [request.folder])
-      else { return nil }
+  /// The lookup with its refusal kept, which the applet is never told.
+  static func open(
+    _ request: ImageFolderRead, over pool: LookupPool
+  ) async -> Result<OpenedPath, ScopedOpenError> {
+    let names = ScopedOpen.names(of: request.name)
 
-      let folder = request.folder == "/" ? "" : request.folder
-      let path =
-        if let base = request.base {
-          (base == "/" ? "" : base) + "/" + names.joined(separator: "/")
-        } else {
-          folder + "/" + (request.relative + names).joined(separator: "/")
-        }
+    guard !names.isEmpty, !request.name.hasPrefix("/"),
+      !request.relative.contains(where: { $0.isEmpty || $0 == ".." || $0.contains("/") }),
+      let approved = try? ReadScope(approved: [request.folder])
+    else { return .failure(.unavailable) }
 
-      let scope = approved.following(request.hold.map { [request.folder: $0] } ?? [:])
+    let folder = request.folder == "/" ? "" : request.folder
+    let path =
+      if let base = request.base {
+        (base == "/" ? "" : base) + "/" + names.joined(separator: "/")
+      } else {
+        folder + "/" + (request.relative + names).joined(separator: "/")
+      }
 
-      var waiting = ScopedLookupOpen.Waiting()
-      waiting.asker = .pane
-      waiting.comparison = request.comparison
-      waiting.unheld = request.hold == nil
+    let scope = approved.following(request.hold.map { [request.folder: $0] } ?? [:])
 
-      return try? await ScopedLookupOpen.open(
-        path: path, in: scope, over: pool, protected: request.protected, waiting: waiting
-      ).get()
-    }
+    var waiting = ScopedLookupOpen.Waiting()
+    waiting.asker = .pane
+    waiting.comparison = request.comparison
+    waiting.unheld = request.hold == nil
+
+    return await ScopedLookupOpen.open(
+      path: path, in: scope, over: pool, protected: request.protected, waiting: waiting)
   }
 }

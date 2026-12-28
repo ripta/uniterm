@@ -12,8 +12,8 @@ public struct ReadScopeError: Error, Equatable, CustomStringConvertible, Sendabl
 /// location it contains but does not name. See `ProtectedLocations`.
 ///
 /// Containment and coverage compare as APFS does, through `PathComparison`, with the places in
-/// `ProtectedLocations` removed. The check here is lexical. It touches no file. `ScopedOpen` does
-/// the check again on what it opens.
+/// `ProtectedLocations` removed. The check here is lexical. It touches no file. The walk that opens
+/// a path asks `ScopedOpen` again about what it looks at and what it opened.
 public struct ReadScope: Hashable, Sendable {
   public static let maxDirectories = 32
   public static let maxPathBytes = 1024

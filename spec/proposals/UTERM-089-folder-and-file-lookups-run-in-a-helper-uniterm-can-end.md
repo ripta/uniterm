@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-24
-**Updated:** 2026-12-27
+**Updated:** 2026-12-28
 
 ## Dependencies
 
@@ -91,18 +91,19 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
   are set up again. A watch that ends the helper more than about 8 seconds after each setup cannot be told from the
   others. A faster one is not told apart either while any other lookup on that drive is out at each crash. After 8
   crashes with no request from the user, and no 10 minutes of running without one, every watch on that drive is given
-  up, healthy ones too, and each pane says so and offers Try Again. Without a limit, uniterm would start and crash
-  helpers without end. The crashes count against healthy lookups that are out each time too. A crash is laid to a
-  lookup only when no other call is out and no watch but its own runs or is being set up. While a lookup sent again is
-  unanswered, no new watch is set up in its helper for up to 8 seconds, so those watches and listings wait. A drag check
-  sent again keeps no watch out. A healthy lookup that answers within that time is not failed for a watch that ends the
-  helper. One that takes longer can have watches beside it at each crash, and then fails at its eighth. Run best guess,
-  2026-12-25, which the user has not ruled on.
+  up, healthy ones too, and each pane says so and offers Try Again. A text tab or a map tab offers Reload instead.
+  Without a limit, uniterm would start and crash helpers without end. The crashes count against healthy lookups that
+  are out each time too. A crash is laid to a lookup only when no other call is out and no watch but its own runs or is
+  being set up. While a lookup sent again is unanswered, no new watch is set up in its helper for up to 8 seconds, so
+  those watches and listings wait. A drag check sent again keeps no watch out. A healthy lookup that answers within
+  that time is not failed for a watch that ends the helper. One that takes longer can have watches beside it at each
+  crash, and then fails at its eighth. Run best guess, 2026-12-25, which the user has not ruled on.
 - ADR-05 P4: uniterm checks a file that a helper passed it with `fstat`, and closes it, on queues that nothing waits
   on. Each drive has one queue for checks and one for closes, and one more queue closes the descriptors that no reply
   named a drive for. A check or a close that a dead drive holds keeps its thread after its tab has gone, with nothing
   that shows it. So one dead drive holds at most one thread in a check, one in a close, and one in the shared queue.
-  Later files of that drive wait behind them, open, and so their opens are not answered until the check returns. A
+  Up to 32 later files of that drive wait behind the check, open, and so their opens are not answered until it
+  returns. A file past those is closed unchecked, and its open says that the drive is not answering. A
   withdrawn open whose check hangs ends its helper as stuck only once nobody waits on that drive, and another helper
   then answers the drive's later lookups. While another lookup waits there, the helper stays, and the withdrawn call
   keeps its place. The thread that reads a helper's replies touches no passed file, so a hung check never hides a
@@ -119,8 +120,9 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
   long a stuck read lasts. Run best guess, 2026-12-26, which the user has not ruled on. Amended 2026-12-28; see Decision
   Log.
 - ADR-07 P2 and P1: viewers' reads stay in uniterm, so one read stuck on SMB holds the quit and the restart of the whole
-  app. The bound is the four places of each drive. UTERM-091 is the draft that moves the reads out of uniterm. Found in
-  the runs of 2026-12-28.
+  app. The reads stay by the user's decision "Viewers' lookups move too, and their reads get a limit for each drive".
+  The bound is the four places of each drive, and closing every tab does not free a place that a stuck read holds.
+  UTERM-091 moves the reads out of uniterm. Found in the runs of 2026-12-28.
 - ADR-07 P1: the viewers of all panes and windows share the four places of a drive, the startup disk included. Four
   stuck reads in some panes so hold back every other pane's reads on that drive.
 - ADR-07 P2: where the disk has no room for a local copy, a decoder gets the drive's own file. A drive that stops
@@ -153,6 +155,9 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
 - ADR-07 P1: a viewer's bookmark lookups, and the image viewer's listings, link lookups, and opens, those of the images
   of a run's folder included, share their drive's helper and its calls with other panes' lookups. Enough of them stuck on
   one drive hold back other panes' lookups on that drive. Run best guess, 2026-12-27, which the user has not ruled on.
+- ADR-15 P1: after a folder is renamed or replaced, an image tab that the user opened lists it again and follows it. A
+  tab that a program opened only says that the folder moved, with no Try Again, even when the user steps. Finding the
+  folder again could widen what the program may read. Run best guess, 2026-12-27, which the user has not ruled on.
 - ADR-05 P4: after a viewer's tab has closed, the end of its file watch can still close descriptors, or finish a look at
   the file, in the helper, and nothing shows it. At most 8 closes run at once in one helper, and each watch holds at most
   one look. Neither is bounded in time. Such a call does not make a helper stuck, so it can stay until the helper ends.
@@ -1430,8 +1435,10 @@ Amended 2026-12-25; see Decision Log.
   milliseconds.
 - 2026-12-25 (run best guess): "ADR Deviations" gained an entry for ADR-05 P4, on a call that a closed pane leaves stuck
   in a helper that another lookup still waits on.
-- 2026-12-25: ADR candidate (cuts across the system): a lookup that could not be completed is neither a yes nor a no,
-  and uniterm concludes nothing from it. M6, M7, and M8 follow it. Undecided. Found in UTERM-089 M3.
+- 2026-12-25: ADR candidate (cuts across the system): uniterm concludes nothing from a question it could not answer,
+  not that a thing is gone, allowed, or refused, and it substitutes no default. Two points are open. One is the user's
+  own explicit answer, such as Allow for This Run on an unchecked folder. The other is a bookmark into a folder without
+  permission, which still reads as "not there". Undecided. Found in UTERM-089 M3.
 - 2026-12-25 (run best guess): a focused pane waits out 60 seconds since it last recovered by itself, so a drive that
   sticks each time cannot end and start helpers in a tight loop. The recovery is delayed, never dropped. It runs only if
   the pane is still focused then. M4's check says such a pane "watches again at once". The check's text stands, and the
@@ -1881,8 +1888,8 @@ Amended 2026-12-25; see Decision Log.
   drive's limit on viewers' reads." M9 did that, so tab files share the drive's 4 places.
 - 2026-12-28: the risk that uniterm cannot quit while a read is stuck on SMB now says that M9 found it so.
 - 2026-12-28: ADR candidate (cuts across the system): a remembered folder approval names the path as written. An
-  approved link is followed, a real folder that became a link asks again, and older approvals ask once. Undecided. Found
-  in UTERM-089 M9.
+  approved link is followed, a real folder that became a link asks again, and older approvals ask once. ADR-14 P10
+  covers most of it, so it would be an amendment there, not a new ADR. Undecided. Found in UTERM-089 M9.
 - 2026-12-28 (user): a local copy leaves at least 10 GB free on the disk, and more would be fine. In the user's words:
   "that needs to be at least 10 GB if not more. I don't know if you can do anything with only 1 GB free on macOS."
 - 2026-12-28 (run best guess): a file whose copy would leave less than that opens without one, and the decoder gets the

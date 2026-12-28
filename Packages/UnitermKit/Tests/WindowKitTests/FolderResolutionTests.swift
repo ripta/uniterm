@@ -163,15 +163,13 @@ final class FolderResolutionTests: XCTestCase {
       let expected = links.map { LinkPart(path: base + $0.0, target: $0.1.map { base + $0 }) }
       let helper = await LookupFolderResolver.resolve(base + path, over: pool, tracing: true)
 
-      for found in [helper, FolderResolution.onDisk(base + path)] {
-        XCTAssertEqual(found.links, expected, "\(path): \(found)")
+      XCTAssertEqual(helper.links, expected, "\(path): \(helper)")
 
-        switch found {
-        case .real: XCTAssertEqual(end, "real", path)
-        case .missing: XCTAssertEqual(end, "missing", path)
-        case .gone: XCTAssertEqual(end, "gone", path)
-        case .notUTF8, .unchecked, .unfollowed: XCTFail("\(path): \(found)")
-        }
+      switch helper {
+      case .real: XCTAssertEqual(end, "real", path)
+      case .missing: XCTAssertEqual(end, "missing", path)
+      case .gone: XCTAssertEqual(end, "gone", path)
+      case .notUTF8, .unchecked, .unfollowed: XCTFail("\(path): \(helper)")
       }
     }
 

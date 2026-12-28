@@ -36,7 +36,7 @@ final class ScopedFolderTests: XCTestCase {
   }
 
   private func scopedFolder() throws -> OpenedFolder {
-    guard case .success(let opened) = ScopedOpen.open(path: folder.path, in: scope),
+    guard case .success(let opened) = scopedOpen(folder.path, in: scope),
       let wrapped = OpenedFolder(scoped: opened, path: folder.path, access: .testing())
     else { throw XCTSkip("the folder did not open") }
 
@@ -85,8 +85,7 @@ final class ScopedFolderTests: XCTestCase {
   /// loads with its folder scoped, and the load names the file's real path.
   func testALoadedFileGetsAScopedFolder() async throws {
     guard
-      case .success(let opened) = ScopedOpen.open(
-        path: folder.appendingPathComponent("a.png").path, in: scope)
+      case .success(let opened) = scopedOpen(folder.appendingPathComponent("a.png").path, in: scope)
     else { throw XCTSkip("the file did not open") }
 
     let loaded = try await SourceLoader.load(

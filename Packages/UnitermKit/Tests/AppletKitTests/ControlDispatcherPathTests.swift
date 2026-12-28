@@ -1,5 +1,6 @@
 import AppKit
 import AppletFixtures
+import SourceTestSupport
 import XCTest
 
 @testable import AppletKit
@@ -67,7 +68,7 @@ final class ControlDispatcherPathTests: XCTestCase {
 
     for (name, path) in dispatch.pathArguments(of: submitted, for: applet) {
       opened[name] =
-        scope.map { ScopedOpen.open(path: path, in: $0) } ?? .failure(.unavailable)
+        scope.map { scopedOpen(path, in: $0) } ?? .failure(.unavailable)
     }
 
     return CommandReads(opened: opened, access: access ?? { ReadAccess(scope: scope) })
