@@ -13,7 +13,7 @@
 
 ## Impacts
 
-- UTERM-006 "Navigation" — a folder listing is taken once, with Reload. The first open question may change that.
+- UTERM-006 "Navigation" — a folder listing is taken once, with Reload. This proposal replaces that with a list that follows the folder.
 - UTERM-009 "Large files" — the loaded rows stay a snapshot. A changed file now starts a new load.
 - UTERM-016 "A file that changes on disk while open" — stays as it is.
 
@@ -89,21 +89,18 @@ playing, and its timer does not start over.
 
 **Decided by:** new-proposal (autonomous), 2026-12-27
 
+### The image viewer follows its folder
+
+New images join the list, and deleted ones leave it. The image on screen stays, and the next step goes on from it. The
+count and position can change while the user looks. The File Explorer follows its folder too. Reload Folder stays for
+network drives that drop events.
+
+Rejected: a note that the folder changed, with Reload Folder. One listing with Reload Folder, as UTERM-006 chose so that
+the list never reorders under the user, which leaves it stale with no sign.
+
+**Decided by:** user, 2026-12-27
+
 ## Design Decisions (Open)
-
-### 1. Does the image viewer follow its folder too?
-
-Today a new image in the folder shows up only after Reload Folder.
-
-- **1.1 Follow the folder (recommended).** New images join the list, and deleted ones leave it. The image on screen
-  stays, and the next step goes on from it. The count and position can change while the user looks. The File Explorer
-  follows its folder too. Reload Folder stays for network drives that drop events.
-- **1.2 Say that the folder changed, and offer Reload Folder.** Nothing moves by itself, and the list stays old until
-  the user acts.
-- **1.3 Keep one listing with Reload Folder, as today.** The list goes stale with no sign of it.
-
-The File Explorer follows its folder, so 1.2 and 1.3 each need an entry under ADR Deviations for ADR-17, on interface
-consistency.
 
 ### 2. How often may a large table reload?
 
@@ -122,15 +119,24 @@ A log written without pause changes all the time, and a table of a gigabyte take
 - **3.2 Let go of the old table and load the new one.** The table goes blank, and may come back with fewer rows. It
   departs from the rule above that the old content stays until the new content is ready.
 
-### 4. Which rows stay highlighted when the file's rows changed?
+### 4. Which rows stay highlighted when the file changed?
 
-A row's place in the file names it only while no row is added or removed above it. A wrong highlight could make the user
-copy the wrong rows.
+A loaded row is known by its number in the file, whatever the sort or filter. uniterm stores no byte offset for a row. An
+offset moves when a row is added above, as the number does, so it would tell nothing more.
 
-- **4.1 Match rows by content (recommended).** A highlighted row stays highlighted when the same row is at the same
-  place, or when exactly one row in the new file has the same content. Any other row loses the highlight. The matching
-  runs off the main thread.
-- **4.2 Match rows by place.** It is simple, and can highlight the wrong row.
+The user asked on 2026-12-27 that files which only grow are handled first. Two parts are proposed:
+
+- **4.1 A file that only grew (recommended).** Every row keeps its number, so every highlight stays. Only the new part is
+  parsed, and the loaded rows stay in memory. uniterm makes a checksum of the bytes as it loads them. It takes a file as
+  grown only when it is longer and its old part still has the same checksum. A last row that had no line end is read
+  again. This holds for text formats with one row after the other, such as CSV. A workbook, and a JSON array, are
+  rewritten as a whole.
+- **4.2 Any other change (recommended).** A highlighted row stays highlighted when the row with the same number has the
+  same content, or when exactly one row in the new file has the same content. Any other row loses the highlight, so a
+  user never copies the wrong rows. The matching runs off the main thread.
+
+Alternatives: match by row number alone, which highlights the wrong row after an insert. Check only the end of the old
+part of a grown file, which is faster, and misses an edit in the middle.
 
 ## Risks
 
@@ -152,6 +158,7 @@ copy the wrong rows.
 
 - A write in place, and a save that renames a new file over the old one, each show the new rows with no action
 - The sort, filter, and scroll position stay after a reload, and the highlight follows the answer to open question 4
+- Rows added at the end of a CSV file show with every highlight kept, and only the new part is parsed
 - A sorted column that is gone from the new file drops the sort, and the tab says so
 - A reload that fails keeps the old rows and says why
 - An off-screen tab reloads once when it is shown
@@ -175,9 +182,7 @@ copy the wrong rows.
 
 **Status:** NOT STARTED
 
-Builds the answer to open question 1.
-
-- The list behaves as the answer says when an image is added, removed, or renamed
+- An image that is added, removed, or renamed in the folder shows in the list with no action
 - The image on screen never changes because of a change to the list
 - A program's folder lists nothing outside what the program may read
 
@@ -194,6 +199,7 @@ Builds the answer to open question 1.
   clear reason for any difference.
 - 2026-12-27 (autonomous): The text viewer's live reload rules apply to tables and images. An image keeps its zoom and pan
   when its pixel size is unchanged.
+- 2026-12-27: The image viewer follows its folder. UTERM-006 took one listing with Reload Folder.
 - 2026-12-27: Tables and images reload by themselves, and a map never reloads over unsaved edits.
 
 ## References
