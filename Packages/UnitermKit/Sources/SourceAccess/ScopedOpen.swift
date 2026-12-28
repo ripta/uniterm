@@ -314,7 +314,7 @@ public enum ScopedOpen {
     else { return .failure(.unavailable) }
 
     let protected = protected.resolvingLinks()
-    let roots = roots(of: scope)
+    let roots = roots(of: scope, leavingOut: protected)
 
     guard !roots.isEmpty else { return .failure(.unavailable) }
 
@@ -543,8 +543,12 @@ public enum ScopedOpen {
   }
 
   /// The scope's directories that exist, with their links resolved and their volumes asked. One
-  /// whose real path is not valid UTF-8 is left out, so it grants nothing.
-  static func roots(of scope: ReadScope, reading: RealPath.Reader = RealPath.system) -> [Root] {
+  /// whose real path is not valid UTF-8 is left out, so it grants nothing. So is one that now leads
+  /// through a link the run may not follow.
+  static func roots(
+    of scope: ReadScope, leavingOut protected: ProtectedLocations? = nil,
+    reading: RealPath.Reader = RealPath.system
+  ) -> [Root] {
     scope.directories.compactMap { directory in
       guard let written = PathComparison.plainComponents(of: directory),
         let resolvedPath = RealPath.of(directory, reading: reading).value
@@ -552,9 +556,25 @@ public enum ScopedOpen {
 
       guard let resolved = PathComparison.plainComponents(of: resolvedPath) else { return nil }
 
+      let comparison = PathComparison.ofVolume(at: resolvedPath)
+
+      if let hold = scope.followed[directory] {
+        var found = [directory: FolderResolution.onDisk(directory, reading: reading)]
+
+        // The root is opened by the path resolved above, so that must be the one judged.
+        guard found[directory]?.realPath == resolvedPath else { return nil }
+
+        if let below = hold.below {
+          found[below] = FolderResolution.onDisk(below, reading: reading)
+        }
+
+        guard FolderHold.holds(directory, to: hold, found: found, leavingOut: protected) else {
+          return nil
+        }
+      }
+
       return Root(
-        written: written, resolved: resolved, resolvedPath: resolvedPath,
-        comparison: PathComparison.ofVolume(at: resolvedPath))
+        written: written, resolved: resolved, resolvedPath: resolvedPath, comparison: comparison)
     }
   }
 

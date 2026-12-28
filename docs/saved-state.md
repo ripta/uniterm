@@ -125,6 +125,13 @@ grants nothing. The reader is strict within an entry, so no entry is read in par
   `ControllerTrustStore.swift`. It holds every remembered approval. A file whose entries cannot be told apart is
   set aside as `policy.kept-N.json`. A file in a newer format, or over the 4 MiB bound, is left untouched, and this
   build neither trusts nor writes it. The Controllers window shows a count of approvals this build cannot read.
+  A `path-read` or `host-launch` scope may carry `links`, which lists for each directory the parts of its path that
+  were links when it was approved. Each part is written as the path up to and including it, and an empty list says
+  that there was none. It came without a new format. A scope with no record is written without it, byte for byte as
+  before, and this build asks once before it uses that directory. A newer approval keeps the parts recorded before that
+  its own lookup never reached, such as those on a drive that was not mounted. A build that does not know the member
+  keeps such an entry and grants nothing from it, so it asks again and loses nothing. A Trust there adds its own entry
+  beside the kept one.
 - **Interpreter bindings.** `interpreters.json`, in `ControllerTrust/InterpreterBindingStore.swift`. A file this
   build cannot use is never moved and never written. A pick then lasts one run. The Controllers window shows a count
   of unread bindings.

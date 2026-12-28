@@ -420,7 +420,7 @@ extension MainWindowController {
             + "the folder it starts in. Rename the part that is not. Nothing ran."))
     }
 
-    guard case .real(let resolved, _, isFolder: true) = found else {
+    guard case .real(let resolved, _, isFolder: true, _) = found else {
       return .failure(
         PackageFailure(
           text: "The folder \(directory) is not there, and the package reads the folder it starts "

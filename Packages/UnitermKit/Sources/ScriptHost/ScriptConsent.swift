@@ -26,7 +26,9 @@ struct WaitingAdmission {
   let artifact: RunArtifact
   let entryHash: Data?
   let entryPath: String?
-  let requested: Set<ControllerPermission>
+  /// What the run asks for. An admitted run's also says what links its folders are followed
+  /// through.
+  var requested: Set<ControllerPermission>
 
   /// What the review shows of this run beyond its identity.
   var claim: ReviewClaim?
@@ -92,9 +94,19 @@ public struct ControllerReview: Identifiable, Equatable, Sendable {
 
   /// False when the policy file cannot take a new policy, or a folder of the request could not be
   /// checked, so only Allow once and Allow for this session are offered.
-  public var canRemember: Bool { storeTakesPolicy && uncheckedNotice == nil }
+  public var canRemember: Bool { storeTakesPolicy && uncheckedNotice == nil && !isLooking }
 
   private let storeTakesPolicy: Bool
+
+  /// What the review was shown with of the folders its request names. An answer records and holds
+  /// a run to these, so nothing comes between what the user saw and what is saved.
+  public internal(set) var folders: [String: FolderResolution] = [:]
+
+  /// True until the first lookup of the folders lands. Nothing can be remembered before it.
+  var isLooking = false
+
+  /// Why an approval that covers the request as written asks again, in a stable order.
+  public internal(set) var askedAgain: [FolderAskedAgain] = []
 
   /// Why each read-scope directory that could not be checked was not, by the directory as written.
   public internal(set) var uncheckedFolders: [String: String] = [:]
@@ -197,6 +209,7 @@ public struct ControllerReview: Identifiable, Equatable, Sendable {
     lhs.id == rhs.id && lhs.name == rhs.name && lhs.identity == rhs.identity
       && lhs.requested == rhs.requested && lhs.added == rhs.added
       && lhs.waiting.map(\.connection) == rhs.waiting.map(\.connection)
+      && lhs.isLooking == rhs.isLooking && lhs.askedAgain == rhs.askedAgain
   }
 }
 
@@ -349,6 +362,13 @@ extension ScriptHost {
           claims: waiting.claim.map { [peer.0: $0] } ?? [:],
           isQuestions: sessions[peer.0]?.kind == .questionOnly))
       controllerReviews[controllerReviews.count - 1].inputFolderUnchecked = trust.folderUnchecked
+      controllerReviews[controllerReviews.count - 1].folders = trust.folders.filter {
+        !$0.value.isUnchecked
+      }
+      controllerReviews[controllerReviews.count - 1].askedAgain = trust.askedAgain.sorted()
+      controllerReviews[controllerReviews.count - 1].isLooking = requested.contains {
+        !$0.linkedFolders.isEmpty
+      }
       resolveReads(ofReview: lastReviewID, requested: requested)
     }
 
@@ -365,31 +385,37 @@ extension ScriptHost {
   /// Looks up where a review's folders lead, then lets the panel name the protected places a link
   /// leads into, and the folders that could not be checked.
   private func resolveReads(ofReview id: UInt64, requested: [ControllerPermission]) {
-    var directories: [String] = []
-
-    for case .pathRead(let scope) in requested.map(\.kind) { directories += scope.directories }
-
-    for case .hostLaunch(let scope) in requested.map(\.kind) { directories.append(scope.directory) }
-
+    let directories = requested.flatMap(\.linkedFolders)
     let hasFolder = requested.contains { $0.isInputFolder }
 
     guard !directories.isEmpty || hasFolder else { return }
 
     let resolve = folderResolver
+    let trace = linkResolver
+    let shown = controllerReviews.first { $0.id == id }?.folders ?? [:]
+    let unseen = directories.filter { shown[$0] == nil }
 
     reviewLooks[id]?.cancel()
     reviewLooks[id] = Task { @MainActor [weak self, directories] in
-      async let found = ResolvedFolders.of(directories, using: resolve)
+      async let found = FolderResolution.of(unseen, using: trace)
       let protected =
         hasFolder ? await ProtectedLocations.current.looked(using: resolve) : .current
-      let folders = await found
+      let looked = await found
 
       guard let self, !Task.isCancelled,
         let index = controllerReviews.firstIndex(where: { $0.id == id })
       else { return }
 
-      controllerReviews[index].resolvedReadDirectories = folders.real
-      controllerReviews[index].uncheckedFolders = folders.unchecked
+      // A folder the sheet was already shown keeps that answer.
+      controllerReviews[index].folders.merge(looked.filter { !$0.value.isUnchecked }) { old, _ in
+        old
+      }
+
+      let folders = controllerReviews[index].folders.filter { directories.contains($0.key) }
+
+      controllerReviews[index].isLooking = false
+      controllerReviews[index].resolvedReadDirectories = ResolvedFolders(folders).real
+      controllerReviews[index].uncheckedFolders = ResolvedFolders(looked).unchecked
       controllerReviews[index].homeUnchecked = protected == nil
 
       if let protected { controllerReviews[index].protectedLocations = protected }
@@ -411,11 +437,21 @@ extension ScriptHost {
     case .allowOnce, .allowForSession:
       guard let first = review.waiting.first else { return nil }
 
+      // A run kept for this run alone is held to what the sheet's lookups found, so they land
+      // first.
+      if choice == .allowForSession, review.isLooking { await reviewLooks[id]?.value }
+
+      guard let shown = controllerReviews.first(where: { $0.id == id }),
+        shown.waiting.contains(where: { $0.connection == first.connection })
+      else { return nil }
+
       removeFromReviews([first.connection])
 
-      guard let waiting = waitingAdmissions.removeValue(forKey: first.connection) else {
+      guard var waiting = waitingAdmissions.removeValue(forKey: first.connection) else {
         return nil
       }
+
+      waiting.requested = Set(waiting.requested.map { $0.followingAsShown(shown.folders) })
 
       let asksOnly = sessions[first.connection]?.kind == .questionOnly
       let standing =
@@ -468,11 +504,15 @@ extension ScriptHost {
         return review.notice ?? "uniterm cannot save the trust now."
       }
 
+      let approved = Set(review.requested.map { $0.recordingFolders(review.folders) })
       let policy = ControllerPolicy(
-        selector: selector, name: review.name, scopes: Set(review.requested),
+        selector: selector, name: review.name, scopes: approved,
         approved: ISO8601DateFormatter().string(from: Date()),
         versionOf: choice == .trustIdentity ? nil : review.versionOf,
-        externalScopes: review.external ? Set(review.requested) : [])
+        externalScopes: review.external ? approved : [])
+      let shown = review.folders
+      let unreached = shown.compactMapValues(\.unreached)
+      let external = review.external
       let extending = review.extendsExternal.contains(choice)
       // Only the approvals the review named go. A review that named none replaces nothing, so a
       // version trusted after another one asked cannot remove what its own prompt never showed.
@@ -516,23 +556,26 @@ extension ScriptHost {
       }
 
       let outcome = await Task.detached {
-        [protected] () -> (String?, [ControllerSelector], Bool) in
+        [protected] () -> (String?, [ControllerSelector], Bool, Set<ControllerPermission>) in
         do {
           let change = try store.update { policies throws(ControllerTrustStoreError) in
             let result = Self.trusting(
               policy, replacing: named, extendingExternal: extending, in: policies,
-              protected: protected)
+              protected: protected, unreached: unreached)
 
             try Self.checkFolderCap(of: policy, before: policies, after: result)
 
             return result
           }
 
-          return (nil, change.removedSelectors, false)
+          let saved = change.after.last { $0.selector == policy.selector }
+          let recorded = external ? saved?.externalScopes : saved?.scopes
+
+          return (nil, change.removedSelectors, false, recorded ?? [])
         } catch ControllerTrustStoreError.refused(let text) {
-          return (text, [], true)
+          return (text, [], true, [])
         } catch {
-          return ("uniterm could not save the trust: \(error)", [], false)
+          return ("uniterm could not save the trust: \(error)", [], false, [])
         }
       }.value
 
@@ -566,7 +609,10 @@ extension ScriptHost {
       let approval: ControllerApproval = overlapped ? .session : .remembered(selector)
 
       for connection in connections {
-        guard let waiting = waitingAdmissions.removeValue(forKey: connection) else { continue }
+        guard var waiting = waitingAdmissions.removeValue(forKey: connection) else { continue }
+
+        waiting.requested = Set(
+          waiting.requested.map { $0.followingAsShown(shown, recorded: outcome.3) })
 
         admitRun(waiting, approval: approval, standing: waiting.requested)
       }
@@ -669,7 +715,7 @@ extension ScriptHost {
   nonisolated static func trusting(
     _ policy: ControllerPolicy, replacing: Set<ControllerSelector>,
     extendingExternal: Bool = false, in policies: [ControllerPolicy],
-    protected: ProtectedLocations = .current
+    protected: ProtectedLocations = .current, unreached: [String: String] = [:]
   ) -> [ControllerPolicy] {
     let same = policies.filter { $0.selector == policy.selector }
     let scopes = same.reduce(into: Set<ControllerPermission>()) {
@@ -680,10 +726,11 @@ extension ScriptHost {
     }
 
     external = PermissionContainment.merged(
-      external, with: policy.externalScopes, protected: protected)
+      external, with: policy.externalScopes, protected: protected, unreached: unreached)
 
     if extendingExternal && !external.isEmpty {
-      external = PermissionContainment.merged(external, with: policy.scopes, protected: protected)
+      external = PermissionContainment.merged(
+        external, with: policy.scopes, protected: protected, unreached: unreached)
     }
 
     let kept = policies.filter { entry in
@@ -693,7 +740,8 @@ extension ScriptHost {
     return kept + [
       ControllerPolicy(
         selector: policy.selector, name: policy.name,
-        scopes: PermissionContainment.merged(scopes, with: policy.scopes, protected: protected),
+        scopes: PermissionContainment.merged(
+          scopes, with: policy.scopes, protected: protected, unreached: unreached),
         approved: policy.approved, versionOf: policy.versionOf, externalScopes: external)
     ]
   }
@@ -771,23 +819,31 @@ extension ScriptHost {
   /// launches ask one at a time.
   ///
   /// Both folders are compared with every link resolved, so a link inside the approved folder
-  /// that leads out of it is not covered. A folder that does not exist, or could not be checked, is
-  /// not covered, so the user is asked. The run is checked again once the folders are looked up.
+  /// that leads out of it is not covered. An approved folder that a link has taken the place of
+  /// since the user was shown it covers nothing, unless the user approved a link. A folder that
+  /// does not exist, or could not be checked, is not covered, so the user is asked. The run is
+  /// checked again once the folders are looked up.
   public func coversLaunch(
     connection id: UInt64, executable: String, directory: String, environmentKeys: [String]
   ) async -> LaunchCover? {
     guard let run = liveRun(id) else { return nil }
 
-    let folders = run.standing.compactMap { permission -> String? in
-      guard case .hostLaunch(let approved) = permission.kind else { return nil }
+    let folders = run.standing.flatMap { permission -> [String] in
+      guard case .hostLaunch(let approved) = permission.kind else { return [] }
 
-      return approved.directory
+      return [approved.directory] + (approved.followed?.below.map { [$0] } ?? [])
     }
 
     let resolve = folderResolver
-    let found = await looked(for: .connection(id)) {
-      await ResolvedFolders.of(folders + [directory], using: resolve)
+    let trace = linkResolver
+    let answers = await looked(for: .connection(id)) {
+      // The folder asked about is only compared by where it leads, so its links are not sought.
+      async let held = FolderResolution.of(folders, using: trace)
+      let asked = await resolve(directory)
+
+      return await held.merging([directory: asked]) { traced, _ in traced }
     }
+    let found = ResolvedFolders(answers)
 
     // The run may have ended, or its standing changed, while the folders were looked up.
     guard let current = liveRun(id), let folder = found.real[directory],
@@ -798,6 +854,12 @@ extension ScriptHost {
     let standing = Set(
       current.standing.compactMap { permission -> ControllerPermission? in
         guard case .hostLaunch(let approved) = permission.kind else { return permission }
+
+        if let hold = approved.followed,
+          !FolderHold.holds(approved.directory, to: hold, found: answers, leavingOut: nil)
+        {
+          return nil
+        }
 
         guard let folder = found.real[approved.directory],
           let scope = try? HostLaunchScope(
@@ -839,7 +901,7 @@ extension ScriptHost {
     let scope = Self.readScope(of: run.standing)
 
     // A directory that could not be checked before is looked up again.
-    if scope?.directories.contains(where: { resolvedReadDirectories[$0] == nil }) == true {
+    if let scope, Self.lookedUp(for: scope).contains(where: { readFolders[$0] == nil }) {
       refreshReadResolutions()
     }
 
@@ -851,7 +913,24 @@ extension ScriptHost {
 
     return ReadAccess(
       scope: scope, controllerSentRoot: sent, isDeclaredButNotGranted: scope == nil && declared,
-      resolvedDirectories: resolvedReadDirectories)
+      resolvedDirectories: scope.map(resolvedDirectories(of:)) ?? [:])
+  }
+
+  /// Where each directory of a run's scope leads, leaving out one the run may no longer follow
+  /// there. Its real path is then nothing the run is told about.
+  private func resolvedDirectories(of scope: ReadScope) -> [String: String] {
+    resolvedReadDirectories.filter { directory, _ in
+      guard scope.directories.contains(directory) else { return false }
+
+      guard let hold = scope.followed[directory] else { return true }
+
+      return FolderHold.holds(directory, to: hold, found: readFolders, leavingOut: .current)
+    }
+  }
+
+  /// The folders a scope's directories are judged by: each one, and the approved folder above it.
+  private static func lookedUp(for scope: ReadScope) -> [String] {
+    scope.directories + scope.followed.values.compactMap(\.below)
   }
 
   /// The folder of the input file that a live run's grant holds, or nil when it holds none. Both
@@ -877,19 +956,21 @@ extension ScriptHost {
   /// paths and never shows extra ones.
   func refreshReadResolutions() {
     let wanted = Set(
-      controllerRuns.values.flatMap { Self.readScope(of: $0.standing)?.directories ?? [] })
+      controllerRuns.values.flatMap {
+        Self.readScope(of: $0.standing).map(Self.lookedUp(for:)) ?? []
+      })
 
-    resolvedReadDirectories = resolvedReadDirectories.filter { wanted.contains($0.key) }
+    readFolders = readFolders.filter { wanted.contains($0.key) }
 
     for (directory, look) in readLooks where !wanted.contains(directory) {
       look.cancel()
       readLooks[directory] = nil
     }
 
-    let resolve = folderResolver
+    let resolve = linkResolver
 
     for directory in wanted
-    where resolvedReadDirectories[directory] == nil && readLooks[directory] == nil {
+    where readFolders[directory] == nil && readLooks[directory] == nil {
       readLooks[directory] = Task { @MainActor [weak self] in
         let found = await resolve(directory)
 
@@ -899,7 +980,7 @@ extension ScriptHost {
 
         guard !found.isUnchecked else { return }
 
-        resolvedReadDirectories[directory] = found.realPath ?? directory
+        readFolders[directory] = found
       }
     }
   }

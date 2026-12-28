@@ -87,10 +87,12 @@ final class StoredTrustTests: XCTestCase {
   /// Catches an entry this build cannot read standing in for a run. It is never covering, and it is
   /// never offered as the nearest match to show what is new, even when its selector parses and
   /// names the run. The readable entry for the same selector is the nearest.
-  func testAKeptEntryIsNeverCoveringAndNeverTheNearestMatch() throws {
+  func testAKeptEntryIsNeverCoveringAndNeverTheNearestMatch() async throws {
     try keepUnreadable()
 
-    let found = ScriptHost.lookUp([.paneControl], for: Self.run, in: store, protected: .current)
+    let found = await ScriptHost.lookUp(
+      [.paneControl], for: Self.run, in: store, protected: .current, resolve: diskFolders,
+      trace: diskFolders)
 
     XCTAssertNil(found.covering)
     XCTAssertNil(found.nearest)
@@ -99,7 +101,9 @@ final class StoredTrustTests: XCTestCase {
 
     try store.update { $0 + [Self.package(Self.current, scopes: [.clipboardRead])] }
 
-    let next = ScriptHost.lookUp([.paneControl], for: Self.run, in: store, protected: .current)
+    let next = await ScriptHost.lookUp(
+      [.paneControl], for: Self.run, in: store, protected: .current, resolve: diskFolders,
+      trace: diskFolders)
 
     XCTAssertNil(next.covering)
     XCTAssertEqual(next.nearest?.scopes, [.clipboardRead])
@@ -108,7 +112,7 @@ final class StoredTrustTests: XCTestCase {
 
   /// Catches a run covered by the union of two entries for one selector. A run is covered by one
   /// stored approval, so two entries that each hold part of it cover nothing together.
-  func testTwoEntriesForOneSelectorNeverCoverARunTogether() throws {
+  func testTwoEntriesForOneSelectorNeverCoverARunTogether() async throws {
     try store.update { _ in
       [
         Self.package(Self.current, scopes: [.paneControl], approved: "2026-11-11T10:00:00Z"),
@@ -116,9 +120,12 @@ final class StoredTrustTests: XCTestCase {
       ]
     }
 
-    let both = ScriptHost.lookUp(
-      [.paneControl, .clipboardRead], for: Self.run, in: store, protected: .current)
-    let one = ScriptHost.lookUp([.clipboardRead], for: Self.run, in: store, protected: .current)
+    let both = await ScriptHost.lookUp(
+      [.paneControl, .clipboardRead], for: Self.run, in: store, protected: .current,
+      resolve: diskFolders, trace: diskFolders)
+    let one = await ScriptHost.lookUp(
+      [.clipboardRead], for: Self.run, in: store, protected: .current, resolve: diskFolders,
+      trace: diskFolders)
 
     XCTAssertNil(both.covering)
     XCTAssertEqual(one.covering, .version(controllerID: Self.id, version: Self.current))
@@ -126,12 +133,13 @@ final class StoredTrustTests: XCTestCase {
 
   /// Catches what a version approval is a version of changing whether it covers. The same approval
   /// covers a run whether it names the right thing, another, or none.
-  func testWhatAnApprovalIsAVersionOfNeverTakesPartInCoverage() throws {
+  func testWhatAnApprovalIsAVersionOfNeverTakesPartInCoverage() async throws {
     for versionOf in [Self.id, "dev.uniterm.fixture.other", nil] {
       try store.update { _ in [Self.package(Self.current, versionOf: versionOf)] }
 
-      let found = ScriptHost.lookUp(
-        [.paneControl], for: Self.run, versionOf: "/somewhere/else", in: store, protected: .current)
+      let found = await ScriptHost.lookUp(
+        [.paneControl], for: Self.run, versionOf: "/somewhere/else", in: store, protected: .current,
+        resolve: diskFolders, trace: diskFolders)
 
       XCTAssertEqual(
         found.covering, .version(controllerID: Self.id, version: Self.current),
@@ -142,7 +150,7 @@ final class StoredTrustTests: XCTestCase {
   /// Catches an offer to replace the wrong approvals. Only version approvals of the same thing, of
   /// the same artifact kind, at another version are offered. An identity approval, another thing,
   /// a script file of the same name, and the run's own version never are.
-  func testOnlyOlderVersionsOfTheSameThingAreOffered() throws {
+  func testOnlyOlderVersionsOfTheSameThingAreOffered() async throws {
     let identity = ControllerPolicy(
       selector: .identity(controllerID: Self.id, keyFingerprint: String(repeating: "e", count: 64)),
       name: "Key", scopes: [.paneControl], approved: "2026-11-11T10:00:00Z")
@@ -159,8 +167,9 @@ final class StoredTrustTests: XCTestCase {
       ]
     }
 
-    let found = ScriptHost.lookUp(
-      [.paneControl], for: Self.run, versionOf: Self.id, in: store, protected: .current)
+    let found = await ScriptHost.lookUp(
+      [.paneControl], for: Self.run, versionOf: Self.id, in: store, protected: .current,
+      resolve: diskFolders, trace: diskFolders)
 
     XCTAssertEqual(Set(found.older.map(\.selector.value)), [Self.older, Self.oldest])
 
@@ -174,8 +183,9 @@ final class StoredTrustTests: XCTestCase {
       ]
     }
 
-    let files = ScriptHost.lookUp(
-      [.paneControl], for: path, versionOf: "/work/tidy.janet", in: store, protected: .current)
+    let files = await ScriptHost.lookUp(
+      [.paneControl], for: path, versionOf: "/work/tidy.janet", in: store, protected: .current,
+      resolve: diskFolders, trace: diskFolders)
 
     XCTAssertEqual(files.older.map(\.selector.value), [Self.older])
   }
@@ -284,7 +294,7 @@ final class StoredTrustTests: XCTestCase {
 
   /// Catches a path that the reader refuses reaching the writer. A script at a path holding a
   /// newline or tab is saved with no `versionOf`, the entry reads back, and it covers the run.
-  func testAPathTheReaderRefusesIsNeverWrittenAndTheApprovalStillCovers() throws {
+  func testAPathTheReaderRefusesIsNeverWrittenAndTheApprovalStillCovers() async throws {
     for path in [
       "/work/a\nb.janet", "/work/a\tb.janet", "/work/\u{7F}.janet",
       "/" + String(repeating: "p", count: 5000),
@@ -295,11 +305,11 @@ final class StoredTrustTests: XCTestCase {
 
       try store.update { _ in [policy] }
 
-      let found = ScriptHost.lookUp(
+      let found = await ScriptHost.lookUp(
         [.paneControl],
         for: ControllerIdentity(
           controllerID: "tidy.janet", version: Self.current, keyFingerprint: nil, artifact: .file),
-        in: store, protected: .current)
+        in: store, protected: .current, resolve: diskFolders, trace: diskFolders)
 
       XCTAssertEqual(store.read().unreadable, 0, path)
       XCTAssertEqual(found.covering, .fileVersion(version: Self.current), path)
@@ -396,12 +406,15 @@ final class StoredTrustTests: XCTestCase {
 
   /// Catches an approval made for tab runs admitting a run that started outside a tab. The entry
   /// covers the tab run, names itself the nearest for the external one, and covers nothing for it.
-  func testAnApprovalMadeOnATabSheetNeverCoversAnExternalRun() throws {
+  func testAnApprovalMadeOnATabSheetNeverCoversAnExternalRun() async throws {
     try store.update { _ in [Self.package(Self.current)] }
 
-    let tab = ScriptHost.lookUp([.paneControl], for: Self.run, in: store, protected: .current)
-    let external = ScriptHost.lookUp(
-      [.paneControl], for: Self.run, external: true, in: store, protected: .current)
+    let tab = await ScriptHost.lookUp(
+      [.paneControl], for: Self.run, in: store, protected: .current, resolve: diskFolders,
+      trace: diskFolders)
+    let external = await ScriptHost.lookUp(
+      [.paneControl], for: Self.run, external: true, in: store, protected: .current,
+      resolve: diskFolders, trace: diskFolders)
 
     XCTAssertNotNil(tab.covering)
     XCTAssertNil(external.covering)
@@ -412,7 +425,7 @@ final class StoredTrustTests: XCTestCase {
   /// Catches external coverage that covers more than the scopes a sheet said covered it, or that a
   /// tab run needs. The external run is covered only for the external scopes, and the tab run
   /// for every scope of the entry.
-  func testExternalCoverageCoversOnlyItsOwnScopes() throws {
+  func testExternalCoverageCoversOnlyItsOwnScopes() async throws {
     try store.update { _ in
       [
         ControllerPolicy(
@@ -422,12 +435,15 @@ final class StoredTrustTests: XCTestCase {
       ]
     }
 
-    let paneOnly = ScriptHost.lookUp(
-      [.paneControl], for: Self.run, external: true, in: store, protected: .current)
-    let both = ScriptHost.lookUp(
-      [.paneControl, .clipboardRead], for: Self.run, external: true, in: store, protected: .current)
-    let tab = ScriptHost.lookUp(
-      [.paneControl, .clipboardRead], for: Self.run, in: store, protected: .current)
+    let paneOnly = await ScriptHost.lookUp(
+      [.paneControl], for: Self.run, external: true, in: store, protected: .current,
+      resolve: diskFolders, trace: diskFolders)
+    let both = await ScriptHost.lookUp(
+      [.paneControl, .clipboardRead], for: Self.run, external: true, in: store, protected: .current,
+      resolve: diskFolders, trace: diskFolders)
+    let tab = await ScriptHost.lookUp(
+      [.paneControl, .clipboardRead], for: Self.run, in: store, protected: .current,
+      resolve: diskFolders, trace: diskFolders)
 
     XCTAssertNotNil(paneOnly.covering)
     XCTAssertNil(both.covering)
@@ -438,7 +454,7 @@ final class StoredTrustTests: XCTestCase {
   /// Catches a trusted identity whose external coverage stops at the versions that were trusted
   /// when it was made. The identity entry covers every version its key signs, for external runs
   /// too.
-  func testAnIdentitysExternalCoverageCoversItsNewVersions() throws {
+  func testAnIdentitysExternalCoverageCoversItsNewVersions() async throws {
     let key = String(repeating: "e", count: 64)
 
     try store.update { _ in
@@ -453,9 +469,11 @@ final class StoredTrustTests: XCTestCase {
     let signed = ControllerIdentity(
       controllerID: Self.id, version: String(repeating: "7", count: 64), keyFingerprint: key)
 
-    XCTAssertNotNil(
-      ScriptHost.lookUp([.paneControl], for: signed, external: true, in: store, protected: .current)
-        .covering)
+    let external = await ScriptHost.lookUp(
+      [.paneControl], for: signed, external: true, in: store, protected: .current,
+      resolve: diskFolders, trace: diskFolders)
+
+    XCTAssertNotNil(external.covering)
   }
 
   /// Catches an external run that gains a standing scope no sheet said covers it. A trust on a tab

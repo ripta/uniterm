@@ -29,10 +29,10 @@ struct InputFolderLook: Sendable {
     var look = InputFolderLook(home: await places)
 
     switch found {
-    case .real(_, let rule, _): look.comparison = rule
-    case .unchecked(let reason): look.unchecked = reason
+    case .real(_, let rule, _, _): look.comparison = rule
+    case .unchecked(let reason), .unfollowed(let reason, _): look.unchecked = reason
     case .notUTF8: look.unchecked = FolderResolution.notUTF8Reason
-    case .gone: break
+    case .gone, .missing: break
     }
 
     return look

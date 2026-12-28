@@ -357,6 +357,7 @@ extension ScriptHost {
       let revision = trustRemovals
       let folder = Self.inputFolderScope(in: scopes)?.folder
       let resolve = folderResolver
+      let trace = linkResolver
 
       controllerAdmissions.insert(id)
 
@@ -376,7 +377,10 @@ extension ScriptHost {
         let judged = look.judged
         let requested = Set(
           scopes.map { permission -> ControllerPermission in
-            guard case .inputFolder(let scope) = permission.kind else { return permission }
+            // What the run followed is judged again, so none of it is carried over.
+            guard case .inputFolder(let scope) = permission.kind else {
+              return permission.following([:])
+            }
 
             return ControllerPermission(
               .inputFolder(
@@ -385,9 +389,9 @@ extension ScriptHost {
               edition: permission.edition)
           })
         var trust = await Task.detached {
-          Self.lookUp(
+          await Self.lookUp(
             requested, for: identity, versionOf: versionOf, external: true, in: store,
-            protected: judged)
+            protected: judged, resolve: resolve, trace: trace)
         }.value
 
         trust.folderUnchecked = look.unchecked

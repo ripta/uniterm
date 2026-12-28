@@ -126,38 +126,72 @@ struct ScopedLookupOpen {
     guard let written = PathComparison.plainComponents(of: directory) else { return .gone }
 
     // A folder that may not be searched is named by the walk to it, which says where it leads.
-    switch await leads(directory) {
-    case .real(let real, let comparison, isFolder: true):
+    // Its links matter only when a run holds it to some, and finding them takes more lookups.
+    let found = await leads(directory, tracing: scope.followed[directory] != nil)
+
+    switch found {
+    case .real(let real, let comparison, isFolder: true, _):
       guard let resolved = PathComparison.plainComponents(of: real),
-        waiting.approval == nil || Self.isSame(resolved, written, by: .exact)
+        waiting.approval == nil || PathComparison.exact.isSamePath(resolved, written)
       else { return .gone }
+
+      if let refusal = await unheld(directory, found: found) { return refusal }
 
       return .root(
         ScopedOpen.Root(
           written: written, resolved: resolved, resolvedPath: real,
           comparison: waiting.approval ?? comparison))
 
-    case .unchecked(let reason):
+    case .unchecked(let reason), .unfollowed(let reason, _):
       return .unchecked(reason)
 
-    case .real, .gone, .notUTF8:
+    case .real, .gone, .missing, .notUTF8:
       return .gone
     }
   }
 
+  /// Why the run may not read in `directory` as it is now, or nil when it may. A folder the user
+  /// allowed as a real one is no longer read once a link stands on its path.
+  private func unheld(_ directory: String, found: FolderResolution) async -> Resolved? {
+    guard let hold = scope.followed[directory] else { return nil }
+
+    var answers = [directory: found]
+    var places: ProtectedLocations?
+
+    if let below = hold.below {
+      let above = await leads(below)
+
+      switch above {
+      case .unchecked(let reason), .unfollowed(let reason, _): return .unchecked(reason)
+      default: break
+      }
+
+      switch await resolvedProtected() {
+      case .success(let resolved): places = resolved
+      case .failure(.unchecked(let reason)): return .unchecked(reason)
+      case .failure: return .gone
+      }
+
+      answers[below] = above
+    }
+
+    return FolderHold.holds(directory, to: hold, found: answers, leavingOut: places) ? nil : .gone
+  }
+
   /// Where a folder leads, asked as whoever waits for the open.
-  private func leads(_ folder: String) async -> FolderResolution {
+  private func leads(_ folder: String, tracing: Bool = false) async -> FolderResolution {
     await LookupFolderResolver.resolve(
-      folder, over: pool, for: waiting.asker, priority: waiting.priority, again: waiting.again)
+      folder, over: pool, for: waiting.asker, priority: waiting.priority, again: waiting.again,
+      tracing: tracing)
   }
 
   /// The protected places with the home folder's links resolved. A failure says that they could not
   /// be asked about, since a place under the real home folder would then go unnoticed.
   private func resolvedProtected() async -> Result<ProtectedLocations, ScopedOpenError> {
     switch await leads(protected.home) {
-    case .real(let real, _, _): .success(protected.adding(resolvedHome: real))
-    case .gone, .notUTF8: .success(protected)
-    case .unchecked(let reason): .failure(.unchecked(reason))
+    case .real(let real, _, _, _): .success(protected.adding(resolvedHome: real))
+    case .gone, .missing, .notUTF8: .success(protected)
+    case .unchecked(let reason), .unfollowed(let reason, _): .failure(.unchecked(reason))
     }
   }
 
@@ -309,8 +343,7 @@ struct ScopedLookupOpen {
     guard let file = opened.file else { return .failure(.denied) }
 
     guard let real = opened.realPath?.text, let names = PathComparison.plainComponents(of: real),
-      Self.isSame(
-        names, approved, by: PathComparison(isCaseSensitive: opened.isCaseSensitive)),
+      PathComparison(isCaseSensitive: opened.isCaseSensitive).isSamePath(names, approved),
       ScopedOpen.allows(names, roots: roots, protected: protected)
     else { return .failure(.unavailable) }
 
@@ -319,21 +352,5 @@ struct ScopedLookupOpen {
         passed: file, kind: kind, contentType: opened.info.contentType,
         identity: FileIdentity(device: opened.info.device, inode: opened.info.inode),
         realPath: real, scope: scope, protected: protected, roots: roots))
-  }
-
-  /// Whether the system names what it opened by the approved path. The data volume's folders have
-  /// two spellings, and a volume that does not tell case apart may name a file in another case than
-  /// it was asked for.
-  private static func isSame(
-    _ real: [String], _ approved: [String], by comparison: PathComparison
-  ) -> Bool {
-    func unprefixed(_ names: [String]) -> [String] {
-      MountPaths.unprefixed(names.map { Data($0.utf8) }).map { String(decoding: $0, as: UTF8.self) }
-    }
-
-    let real = unprefixed(real)
-    let approved = unprefixed(approved)
-
-    return real.count == approved.count && comparison.isInside(real, approved)
   }
 }

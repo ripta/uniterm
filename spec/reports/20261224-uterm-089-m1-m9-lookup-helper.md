@@ -865,3 +865,34 @@ M9 is built in six parts.
 - Every viewer follows its file in the same way. Tables and images will reload by themselves. That is UTERM-090, a draft
   with four open questions.
 - Highlighted rows of a table follow the rows. A waiting open names its drive.
+
+### Remembered approvals and links
+
+The user's three rules of 2026-12-27 are built. An approval records which parts of a folder's path were links. A part
+that was a link is followed wherever it leads later, with no question. A part that was real, and is a link now, asks
+once. An approval saved before this change asks once. Remembered approvals to start programs in a folder had the same
+gap, and follow the same rules.
+
+Three review rounds and a last look, all for security, changed the design. The first version recorded one kind for the
+whole path, so a real folder under /tmp could become a link with no question. A drive that stops answering behind an
+approved link asked again, and so did a parent folder that was missing for a while. A record of one folder's link could
+reach another folder's approval. Each has a test that failed first.
+
+Best guesses, which the rules do not settle: a part that does not exist at the approval counts as real. A link that a
+new target brings in at a written part asks once. When the link itself cannot be seen, uniterm asks. Allow for This Run
+on a folder that could not be checked follows it. An older build keeps an entry with links as it is, and grants nothing
+from it.
+
+UTERM-004 is implemented, so its text stays. Three of its lines say that an unchanged request reuses its approval, which
+is no longer always so. A correction of fact there is the user's call.
+
+Checks: 9,184 package tests on a clean build, with 50 skipped, and 16 UI tests in the consent, run, and pane inspector
+classes. Two small fixes came after that. For them, 174 package tests and the 14 consent UI tests ran. The next change
+runs the full package tests over them. The crash reports all came from faults that tests inject into helpers.
+
+Bugs: the missing module names in Package.swift, which crashed the canvas tests on an incremental build, are fixed. A
+driver's live read grant follows a link that moves during the run. It is filed, and the change that lets drivers and
+input folders follow approved links covers it.
+
+The 36 UI tests that part 2 of M9 still owed passed after its commit: 2 for files opened by other apps, 26 for maps, and
+8 for presentations.

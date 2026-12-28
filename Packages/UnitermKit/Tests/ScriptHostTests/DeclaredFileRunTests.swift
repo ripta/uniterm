@@ -75,6 +75,7 @@ final class DeclaredFileRunTests: XCTestCase {
         return await indexer(descriptor)
       })
     host.folderResolver = folders.resolving
+    host.linkResolver = host.folderResolver
     undeclaredWatch = host.answerUndeclaredReviews(with: .askEachUse)
     reviewWatch = host.changes.add { [weak self] in
       guard let self else { return }
@@ -1257,6 +1258,7 @@ final class DeclaredFileRunTests: XCTestCase {
 
       return await diskFolders(folder)
     }
+    host.linkResolver = host.folderResolver
 
     let talk = try deck(inside: home + "/Documents", named: "talks")
     let started = try start(file, arguments: [talk.file.path])
@@ -1353,6 +1355,7 @@ final class DeclaredFileRunTests: XCTestCase {
     let held = HeldFolders()
 
     host.folderResolver = held.resolving
+    host.linkResolver = host.folderResolver
 
     let first = try start(file, arguments: [talk.file.path])
     let review = try await nextReview()
@@ -1396,6 +1399,7 @@ final class DeclaredFileRunTests: XCTestCase {
 
       return isChoices ? await gate.resolving(path) : await held.resolving(path)
     }
+    host.linkResolver = host.folderResolver
 
     let choice = Task { await self.host.decideReview(review.id, .trustVersion) }
 
@@ -1425,6 +1429,7 @@ final class DeclaredFileRunTests: XCTestCase {
     let talk = try deck()
 
     host.folderResolver = held.resolving
+    host.linkResolver = host.folderResolver
     held.hold(talk.folder)
 
     defer { held.answer(talk.folder) }
@@ -1449,6 +1454,7 @@ final class DeclaredFileRunTests: XCTestCase {
     let talk = try deck()
 
     host.folderResolver = held.resolving
+    host.linkResolver = host.folderResolver
 
     let started = try start(try presenter(), arguments: [talk.file.path])
 

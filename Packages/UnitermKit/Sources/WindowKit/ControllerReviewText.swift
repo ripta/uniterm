@@ -42,6 +42,14 @@ enum ControllerReviewText {
           + "again.")
     }
 
+    // The review's buttons work without scrolling, so why it asks again and what trusting means
+    // stay at the top, whatever the program named its folders. Names in full come further down.
+    let reasons = askedAgainLines(review.askedAgain)
+    let brief = briefReasons(review.askedAgain)
+
+    lines += brief
+    lines += trustLines(for: review)
+
     if review.revises != nil, !review.added.isEmpty {
       lines.append("New since you trusted it:")
       lines += review.added.flatMap {
@@ -54,6 +62,13 @@ enum ControllerReviewText {
       permissionLines(
         for: $0, prefix: "  ", resolved: review.resolvedReadDirectories,
         protected: review.protectedLocations)
+    }
+
+    lines += linkedPartLines(for: review)
+
+    if brief != reasons {
+      lines.append("Why uniterm asks again, in full:")
+      lines += reasons
     }
 
     if review.requested.contains(where: { $0.kindName == "path-read" }) {
@@ -276,6 +291,163 @@ enum ControllerReviewText {
     let indent = String(repeating: " ", count: prefix.count + 2)
 
     return lines + protectedLines(of: scope, resolved: resolved, indent: indent)
+  }
+
+  /// Why a folder the approval covers as written is asked about again, one plain sentence each.
+  /// The paths are escaped, since the program chose the written one.
+  static func askedAgainLines(
+    _ reasons: [FolderAskedAgain], naming shown: (String) -> String = LaunchApprovalText.escaped
+  ) -> [String] {
+    // Two permissions can ask about one link. It was a real part when either says so.
+    let real = Set(
+      reasons.compactMap { reason -> String? in
+        if case .linked(let folder, let link, .real) = reason {
+          folder + "\0" + link.path
+        } else {
+          nil
+        }
+      })
+    var said: Set<String> = []
+
+    return reasons.compactMap { reason -> String? in
+      switch reason {
+      case .unrecorded:
+        return
+          "uniterm asks again because your approval was saved before it recorded which folders "
+          + "are links."
+
+      case .linked(let folder, let link, _):
+        let key = folder + "\0" + link.path
+
+        guard said.insert(key).inserted else { return nil }
+
+        return linkSentence(link, on: folder, isNew: real.contains(key), naming: shown)
+          + ", so uniterm asks again."
+
+      case .protectedBelow(let folder, let approved, let target):
+        return "The folder \(shown(folder)) now lies in a protected place, at \(shown(target)), "
+          + "which your approval of \(shown(approved)) left out, so uniterm asks again."
+
+      case .homeUnchecked(let folder, let approved):
+        return "uniterm could not check your home folder, so it cannot tell whether "
+          + "\(shown(folder)), below your approved folder \(shown(approved)), is in a protected "
+          + "place, and asks again."
+
+      case .unseen(let path, let folder):
+        return path == folder
+          ? "uniterm could not check \(shown(folder)) when it looked, so it asks again."
+          : "uniterm could not see where your approved folder \(shown(path)) leads, so it asks "
+            + "again about \(shown(folder))."
+      }
+    }
+  }
+
+  /// The most reasons said above what trusting means, and the most characters of each name there.
+  /// The sheet shows about eight lines before it scrolls, and its header takes three.
+  private static let briefReasonCount = 1
+  private static let briefNameLength = 40
+
+  private static func briefReasons(_ reasons: [FolderAskedAgain]) -> [String] {
+    let said = askedAgainLines(reasons) { path in
+      let name = LaunchApprovalText.escaped(path)
+
+      guard name.count > briefNameLength else { return name }
+
+      return name.prefix(15) + "…" + name.suffix(briefNameLength - 16)
+    }
+    let more = said.count - briefReasonCount
+
+    guard more > 0 else { return said }
+
+    return said.prefix(briefReasonCount) + ["And \(more) more, listed in full below."]
+  }
+
+  /// Names one link of an asked folder's path and where it leads, with no period.
+  private static func linkSentence(
+    _ link: LinkPart, on folder: String, isNew: Bool,
+    naming shown: (String) -> String = LaunchApprovalText.escaped
+  ) -> String {
+    let name = shown(link.path)
+    let onPath = link.path == folder ? "" : ", on the path of \(shown(folder)),"
+    let target = link.target.map(shown) ?? "a folder that cannot be opened"
+
+    return "\(name)\(onPath) is \(isNew ? "now " : "")a link to \(target)"
+  }
+
+  /// The links of the asked folders' paths, each with the folder it is on.
+  private static func askedLinks(of review: ControllerReview) -> [(folder: String, link: LinkPart)]
+  {
+    var seen: Set<String> = []
+    var links: [(folder: String, link: LinkPart)] = []
+
+    for folder in Set(review.requested.flatMap(\.linkedFolders)).sorted() {
+      for link in review.folders[folder]?.links ?? [] where seen.insert(link.path).inserted {
+        links.append((folder, link))
+      }
+    }
+
+    return links
+  }
+
+  /// The links that a reason for asking again already names, with where they lead.
+  private static func linksNamedByReasons(of review: ControllerReview) -> Set<String> {
+    Set(
+      review.askedAgain.compactMap { reason -> String? in
+        if case .linked(_, let link, _) = reason { link.path } else { nil }
+      })
+  }
+
+  /// What trusting means for the links. It stands above the lines that list them, so it says where
+  /// to look unless the reasons over it named them all.
+  private static func trustLines(for review: ControllerReview) -> [String] {
+    let links = askedLinks(of: review)
+
+    guard !links.isEmpty, review.canRemember else { return [] }
+
+    let named = linksNamedByReasons(of: review)
+    let above = links.filter { named.contains($0.link.path) }.count
+    let one = links.count == 1
+    let which =
+      if above == links.count {
+        one ? "that link wherever it leads later." : "those links wherever they lead later."
+      } else if above == 0 {
+        one
+          ? "the link named below, wherever it leads later."
+          : "the links named below, wherever they lead later."
+      } else {
+        "the links this sheet names, wherever they lead later."
+      }
+
+    return ["If you trust this, uniterm keeps following " + which]
+  }
+
+  /// Which parts of the asked folders' paths are links. A link that a reason already names, with
+  /// where it leads, is not named twice.
+  private static func linkedPartLines(for review: ControllerReview) -> [String] {
+    let named = linksNamedByReasons(of: review)
+
+    return askedLinks(of: review).filter { !named.contains($0.link.path) }.map { folder, link in
+      isSystemLink(link)
+        ? "The folder \(LaunchApprovalText.escaped(folder)) leads through the system's "
+          + "\(link.path) link."
+        : linkSentence(link, on: folder, isNew: false) + "."
+    }
+  }
+
+  /// Whether this is one of macOS's own links, such as `/tmp`.
+  private static func isSystemLink(_ link: LinkPart) -> Bool {
+    ["/tmp", "/var", "/etc"].contains(link.path) && link.target == "/private" + link.path
+  }
+
+  /// Which parts of a permission's folders are links, by what was found, and where each leads.
+  static func linkLines(
+    of permission: ControllerPermission, found: [String: FolderResolution], indent: String
+  ) -> [String] {
+    permission.linkedFolders.flatMap { folder in
+      (found[folder]?.links ?? []).map { link in
+        indent + linkSentence(link, on: folder, isNew: false)
+      }
+    }
   }
 
   /// The lines that name the protected locations a read scope lies in or names, and the ones it

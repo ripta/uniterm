@@ -346,6 +346,55 @@ call checks both before it reads the file.
 A web address opens through the browser's own `open` command, under `browser-navigation`, in a browser pane the script
 made.
 
+## Remembered Folders and Links
+
+A remembered approval names a folder by the path the script wrote, for a `path-read` directory and for a
+`host-launch` directory. Any part of that path can be a link, such as `/tmp` on macOS or a projects folder that
+lives on another drive. The approval records which parts were links when the sheet showed the folder, and each part is
+held by itself.
+
+- **A part that was a link** is followed wherever it leads later, with no new question, however often it moves. This
+  holds also when it comes to lead into a protected place.
+- **A part that was a real folder, and is a link now,** makes uniterm ask once more. Trusting it again records that
+  part as a link too.
+- **A part that was not there** counts as a real folder in a first approval. A trust choice given while a part cannot
+  be reached, such as while its drive is not mounted, keeps what an earlier approval of the folder, or of one above it,
+  recorded of that part and of those below it. The run it starts is held to the same.
+- **An approval from before uniterm recorded links** asks once more, then records what it showed. The rest of the
+  approval stays as it was.
+
+Links inside the place a link leads to are part of where it leads, so they are followed. The parts of the written path
+after a link are still parts of that path. One that becomes a link asks, also when it does so because the link above it
+now leads somewhere else.
+
+The review sheet says why it asks, once for the approval rather than once for each folder. A first review also names
+each asked folder that is a link. The sheet says which part is the link and where it leads, and that a trust choice
+keeps following that link. Controllers & Permissions shows the same of a folder as it is now.
+
+A link that leads nowhere, such as one onto a drive that is not there, is still a link. It is recorded as one. A folder
+that is missing below a link is only a missing folder.
+
+A folder below an approved folder is covered by it, so the same rules apply to the path down to it. A link below the
+approved folder asks. So does a folder below an approved link that now lies in a protected place under the link's
+target, which the approval left out.
+
+A drive that does not answer behind an approved link asks nothing new. The link can be seen, so when it and every part
+before it are approved, a run starts. It is held to what the approval records, so each open looks again, fails while the
+drive is silent, and refuses a link that the approval does not record. A launch is judged when it happens, so it asks
+while its folder cannot be checked.
+
+Any other folder that could not be checked is taken neither for a real folder nor for a link, such as one whose link
+cannot itself be seen. An approval does not cover it, and the next run looks again. When it is a folder the run asks
+for, the sheet offers no trust choice. Allow for This Run still works there, and the run then follows that folder
+wherever it leads for as long as it lives.
+
+A live run holds its folders the same way. It stops reading a folder once a part of the path that was real is a link,
+including a run allowed with Allow for This Run.
+
+A driver package's remembered read powers and launch name the real paths of its folders, and a remembered input folder
+is a real path too. A later run asks again when a link comes to lead elsewhere. A run already allowed follows it, which
+is a filed bug.
+
 ## Adopting a Restored Group
 
 After a relaunch, the layout a program's earlier run left comes back as panes with no owner. A script file that runs

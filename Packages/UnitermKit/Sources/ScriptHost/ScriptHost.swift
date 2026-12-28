@@ -243,6 +243,12 @@ public final class ScriptHost {
     .unchecked(FolderResolution.notConnectedReason)
   }
 
+  /// As `folderResolver`, and it also says which parts of a folder's path are links. An approval's
+  /// folders are judged by this one.
+  public var linkResolver: FolderResolving = { _ in
+    .unchecked(FolderResolution.notConnectedReason)
+  }
+
   /// The lookups under way, by who waits on each, with what withdraws it.
   var looks: [LookOwner: [UInt64: @Sendable () -> Void]] = [:]
 
@@ -253,11 +259,17 @@ public final class ScriptHost {
     didSet { refreshReadResolutions() }
   }
 
-  /// The read-scope directories of the live runs with their links resolved, by the directory as
-  /// written. Each is looked up when a run gains it. A directory with no link in it, or none on
-  /// disk, maps to itself. One that could not be checked has no entry, and the next request that
-  /// reads looks again.
-  var resolvedReadDirectories: [String: String] = [:]
+  /// What was looked up of the read-scope directories of the live runs, and of the links their
+  /// approvals follow, by the directory as written. Each is looked up when a run gains it. One that
+  /// could not be checked has no entry, and the next request that reads looks again.
+  var readFolders: [String: FolderResolution] = [:]
+
+  /// Where each of those directories leads. One with no link in it, or none on disk, maps to
+  /// itself.
+  var resolvedReadDirectories: [String: String] {
+    Dictionary(
+      uniqueKeysWithValues: readFolders.map { ($0.key, $0.value.realPath ?? $0.key) })
+  }
 
   /// The lookups under way, by directory, so one change does not start the same work twice.
   var readLooks: [String: Task<Void, Never>] = [:]

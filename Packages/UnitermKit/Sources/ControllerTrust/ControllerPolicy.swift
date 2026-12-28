@@ -238,14 +238,39 @@ public enum PermissionContainment {
   /// The union of an existing approval and a newly approved request, with nothing the new request
   /// already covers listed twice. A folder that covers folders already held replaces them, except
   /// one that records a name this build does not know, which stays as it is.
+  ///
+  /// What was recorded of how a folder was reached survives the union, and the newer record wins. A
+  /// folder that records a link is listed even when another one holds it as written, since only its
+  /// own record follows it.
+  ///
+  /// `unreached` says, by folder, where the lookup behind `added` stopped. What `existing` records at
+  /// a part that was never reached is kept.
   public static func merged(
     _ existing: Set<ControllerPermission>, with added: Set<ControllerPermission>,
-    protected: ProtectedLocations = .current
+    protected: ProtectedLocations = .current, unreached: [String: String] = [:]
   ) -> Set<ControllerPermission> {
     var result = existing
 
-    for permission in added
-    where !result.contains(where: { permission.isCovered(by: $0, protected: protected) }) {
+    let added = added.sorted().map {
+      $0.keepingLinks(in: existing, unreached: unreached, protected: protected)
+    }
+
+    for permission in added {
+      // A folder's record is taken even when the request adds no scope.
+      if case .pathRead(let scope) = permission.kind {
+        mergeReads(scope, edition: permission.edition, into: &result, protected: protected)
+
+        continue
+      }
+
+      if case .hostLaunch(let scope) = permission.kind {
+        mergeLaunch(scope, edition: permission.edition, into: &result, protected: protected)
+
+        continue
+      }
+
+      if result.contains(where: { permission.isCovered(by: $0, protected: protected) }) { continue }
+
       // Two approvals of keys add up to one, as two read scopes do, so the list never holds the
       // kind twice and a policy does not grow with each signed version that adds a key. The sum
       // stops at the bound the reader takes. Past it the newly approved keys replace the held ones,
@@ -291,25 +316,84 @@ public enum PermissionContainment {
         continue
       }
 
-      // Two read scopes of one edition add up to one, so the list never holds the power twice.
-      if case .pathRead(let scope) = permission.kind,
-        let held = result.first(where: {
-          if case .pathRead = $0.kind { return $0.edition == permission.edition }
-
-          return false
-        }), case .pathRead(let heldScope) = held.kind
-      {
-        result.remove(held)
-        result.insert(
-          ControllerPermission(.pathRead(heldScope.union(scope)), edition: permission.edition))
-
-        continue
-      }
-
       result.insert(permission)
     }
 
     return result
+  }
+
+  /// Two read scopes of one edition add up to one, so the list never holds the power twice.
+  private static func mergeReads(
+    _ scope: ReadScope, edition: Int, into result: inout Set<ControllerPermission>,
+    protected: ProtectedLocations
+  ) {
+    guard
+      let held = result.first(where: {
+        if case .pathRead = $0.kind { return $0.edition == edition }
+
+        return false
+      }), case .pathRead(let heldScope) = held.kind
+    else {
+      result.insert(ControllerPermission(.pathRead(scope), edition: edition))
+
+      return
+    }
+
+    let added = scope.directories.filter { directory in
+      if heldScope.directories.contains(directory) { return true }
+
+      guard let one = try? ReadScope(approved: [directory]) else { return true }
+
+      let holders = heldScope.directories.filter { holder in
+        (try? ReadScope(approved: [holder])).map { one.isCovered(by: $0, protected: protected) }
+          ?? false
+      }
+
+      guard !holders.isEmpty else { return true }
+
+      // A folder a recorded one holds needs no line of its own, unless it records a link.
+      return scope.approvedLinks[directory]?.isEmpty == false
+        || scope.approvedLinks[directory] != nil
+          && !holders.contains { heldScope.approvedLinks[$0] != nil }
+    }
+
+    guard !added.isEmpty, let adding = try? ReadScope(approved: added) else { return }
+
+    result.remove(held)
+    result.insert(
+      ControllerPermission(
+        .pathRead(heldScope.union(adding.approved(links: scope.approvedLinks))), edition: edition))
+  }
+
+  private static func mergeLaunch(
+    _ scope: HostLaunchScope, edition: Int, into result: inout Set<ControllerPermission>,
+    protected: ProtectedLocations
+  ) {
+    // One folder has one record, so every launch held in it takes the newer one.
+    if let links = scope.approvedLinks {
+      for held in result {
+        guard case .hostLaunch(var other) = held.kind, held.edition == edition,
+          other.directory == scope.directory
+        else { continue }
+
+        other.approvedLinks = links
+        result.remove(held)
+        result.insert(ControllerPermission(.hostLaunch(other), edition: edition))
+      }
+    }
+
+    let permission = ControllerPermission(.hostLaunch(scope), edition: edition)
+    let isHeld = result.contains { held in
+      guard case .hostLaunch(let other) = held.kind,
+        permission.isCovered(by: held, protected: protected)
+      else { return false }
+
+      guard let links = scope.approvedLinks, other.directory != scope.directory else { return true }
+
+      return links.isEmpty && other.approvedLinks != nil
+    }
+
+    if !isHeld { result.insert(permission) }
   }
 }
 

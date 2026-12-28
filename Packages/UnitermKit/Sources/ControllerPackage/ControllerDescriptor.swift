@@ -713,6 +713,13 @@ public struct HostLaunchScope: Hashable, Sendable {
   /// Sorted, with no key twice.
   public let environmentKeys: [String]
 
+  /// The parts of the directory's path that were links when it was approved, or nil when the
+  /// approval recorded nothing.
+  public var approvedLinks: Set<String>?
+
+  /// What a live run holds the directory to.
+  public var followed: FolderHold?
+
   /// The most environment keys one scope names.
   public static let maxEnvironmentKeys = 64
 

@@ -434,6 +434,7 @@ extension ScriptHost {
     let path = arrived.request.path
 
     let resolve = folderResolver
+    let trace = linkResolver
 
     Task { @MainActor [weak self] in
       // The home folder and the folder's volume are looked up, so the protected places a folder
@@ -452,7 +453,7 @@ extension ScriptHost {
       let rule = look.comparison
 
       var (requested, trust) = await Task.detached {
-        () -> (Set<ControllerPermission>, TrustLookup) in
+        () async -> (Set<ControllerPermission>, TrustLookup) in
         let resolved =
           (try? declaration.requested(
             inputFolder: inputFolder, protected: protected, comparison: rule))
@@ -461,9 +462,9 @@ extension ScriptHost {
 
         return (
           requested,
-          Self.lookUp(
+          await Self.lookUp(
             requested, for: identity, versionOf: versionOf, external: external, in: store,
-            protected: judged)
+            protected: judged, resolve: resolve, trace: trace)
         )
       }.value
 

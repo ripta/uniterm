@@ -425,6 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       })
 
     host.folderResolver = LookupFolderResolver.resolving(over: lookupPool)
+    host.linkResolver = LookupFolderResolver.tracing(over: lookupPool)
     host.installMenuBar(presenter: StatusItemMenuBar(route: menuBarTintRoute))
     host.onMenuBarIconHidden = { [weak windows] controller in
       windows?.post(
