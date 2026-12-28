@@ -161,6 +161,71 @@ final class FileReplacementTests: XCTestCase {
     XCTAssertEqual(try leftovers(), [])
   }
 
+  /// Catches a save that swaps in a file whose bytes did not reach the disk.
+  func testAFlushThatFailsKeepsTheEarlierFile() throws {
+    let url = try file("flushed.txt", "old")
+    var atTheName: String?
+
+    let result = FileReplacement.writeSynchronously(
+      to: url, over: .bytes(Data("old".utf8)), replacingIf: { true },
+      flushing: { _ in
+        atTheName = try String(contentsOf: url, encoding: .utf8)
+
+        throw POSIXError(.EIO)
+      },
+      { try $0.write(contentsOf: Data("new".utf8)) })
+
+    guard case .failure = result else { return XCTFail("the unflushed file took the name") }
+
+    XCTAssertEqual(atTheName, "old", "the flush came after the swap")
+    XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "old")
+    XCTAssertEqual(try leftovers(), [])
+  }
+
+  /// Catches a save refused on a volume that has no flush, which saved before there was one, and a
+  /// failed flush that is taken for a missing one.
+  func testAVolumeThatCannotFlushStillSaves() throws {
+    for (code, saves) in [
+      (ENOTSUP, true), (EOPNOTSUPP, true), (ENOSYS, true), (EINVAL, true), (EIO, false),
+      (ENOSPC, false), (EDQUOT, false), (EPERM, false),
+    ] {
+      let url = try file("synced-\(code).txt", "old")
+
+      let result = FileReplacement.writeSynchronously(
+        to: url, over: .bytes(Data("old".utf8)), replacingIf: { true },
+        flushing: { descriptor in
+          try FileReplacement.flushToDrive(descriptor) { _ in
+            errno = code
+
+            return -1
+          }
+        },
+        { try $0.write(contentsOf: Data("new".utf8)) })
+
+      XCTAssertEqual((try? result.get()) != nil, saves, "errno \(code): \(result)")
+      XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), saves ? "new" : "old", "\(code)")
+    }
+
+    XCTAssertEqual(try leftovers(), [])
+  }
+
+  /// Catches a save that swaps in a file shorter than what was written to it.
+  func testAFileOfTheWrongSizeIsNotSwappedIn() throws {
+    let url = try file("short.txt", "old")
+
+    let result = FileReplacement.writeSynchronously(to: url, over: .bytes(Data("old".utf8))) {
+      try $0.write(contentsOf: Data("longer".utf8))
+
+      XCTAssertEqual(ftruncate($0.fileDescriptor, 2), 0)
+    }
+
+    guard case .failure(let error) = result else { return XCTFail("a cut file took the name") }
+
+    XCTAssertTrue(error.localizedDescription.contains("whole"), error.localizedDescription)
+    XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "old")
+    XCTAssertEqual(try leftovers(), [])
+  }
+
   // MARK: What a write may replace
 
   private func file(_ name: String, _ contents: String) throws -> URL {
