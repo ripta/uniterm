@@ -111,7 +111,7 @@ public enum CloseDialog {
     }
   }
 
-  /// The alert a question shows. Cancel comes first and takes Return.
+  /// The alert a question shows. Cancel comes first, and takes Return and Escape.
   @MainActor
   private static func alert(for request: CloseConfirmation, identifier: String) -> NSAlert {
     let alert = NSAlert()
@@ -127,6 +127,10 @@ public enum CloseDialog {
     alert.buttons[0].keyEquivalent = "\r"
     alert.buttons[1].keyEquivalent = ""
     alert.window.setAccessibilityIdentifier(identifier)
+
+    // A button has one key, and Return is Cancel's, so a view of its own answers Escape for it.
+    alert.layout()
+    alert.window.contentView?.addSubview(EscapePresses(alert.buttons[0]))
 
     return alert
   }
@@ -156,6 +160,36 @@ public enum CloseDialog {
     }
 
     return response == .alertSecondButtonReturn
+  }
+}
+
+/// An unseen view that presses a button when Escape reaches its window.
+private final class EscapePresses: NSView {
+  private static let escapeKeyCode: UInt16 = 53
+
+  private let button: NSButton
+
+  init(_ button: NSButton) {
+    self.button = button
+
+    super.init(frame: .zero)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let isPlain = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
+
+    guard event.type == .keyDown, event.keyCode == Self.escapeKeyCode, isPlain else {
+      return super.performKeyEquivalent(with: event)
+    }
+
+    button.performClick(nil)
+
+    return true
   }
 }
 

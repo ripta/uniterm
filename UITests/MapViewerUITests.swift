@@ -614,6 +614,15 @@ final class MapViewerUITests: UnitermUITestCase {
     XCTAssertTrue(
       waitTitle(files[0], in: app).appears(timeout: 10), "the tab close showed no wait")
 
+    app.typeKey(.escape, modifierFlags: [])
+
+    XCTAssertTrue(waitUntilGone(window.sheets.firstMatch), "Escape did not cancel the close")
+    XCTAssertTrue(window.descendants(matching: .any)["tab-1"].exists, "Escape closed the tab")
+
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(
+      waitTitle(files[0], in: app).appears(timeout: 10), "the second close showed no wait")
+
     window.sheets.firstMatch.buttons["Close and Stop Saving"].click()
 
     XCTAssertTrue(
