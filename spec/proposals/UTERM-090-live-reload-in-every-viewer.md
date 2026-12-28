@@ -80,14 +80,14 @@ The data and image viewers take the rules that UTERM-007 "Live reload" set, with
 - The watch stops when the tab closes.
 - A reload never takes keyboard focus. A program's file is read again only within what the program may read at that time.
 
-**Decided by:** new-proposal (autonomous), 2026-12-27
+**Decided by:** user, 2026-12-27
 
 ### An image keeps its view when its size is unchanged
 
 Zoom and pan stay when the new version has the same pixel size. Otherwise the image goes back to fit. A slideshow goes on
 playing, and its timer does not start over.
 
-**Decided by:** new-proposal (autonomous), 2026-12-27
+**Decided by:** user, 2026-12-27
 
 ### The image viewer follows its folder
 
@@ -203,7 +203,7 @@ None.
 
 - 2026-12-27: Every viewer follows its file, however it was opened. The user asked that viewers behave the same, with a
   clear reason for any difference.
-- 2026-12-27 (autonomous): The text viewer's live reload rules apply to tables and images. An image keeps its zoom and pan
+- 2026-12-27: The text viewer's live reload rules apply to tables and images. An image keeps its zoom and pan
   when its pixel size is unchanged.
 - 2026-12-27: The image viewer follows its folder. UTERM-006 took one listing with Reload Folder.
 - 2026-12-27: Highlights stay on the same rows, found by number and then by content. A file that only grew is added to.
