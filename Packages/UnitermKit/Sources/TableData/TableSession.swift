@@ -835,17 +835,19 @@ public final class TableSession {
 
       self.evaluation = nil
 
-      if self.evaluationIsStale {
-        self.evaluationIsStale = false
+      let isStale = self.evaluationIsStale
+      self.evaluationIsStale = false
 
+      // Said before any wait, so a view never draws one result and reads rows from another.
+      self.onChange?()
+
+      if isStale {
         try? await Task.sleep(for: Self.evaluationInterval)
 
         if self.evaluation == nil, !Task.isCancelled, self.generation == started {
           self.startEvaluation()
         }
       }
-
-      self.onChange?()
     }
   }
 
