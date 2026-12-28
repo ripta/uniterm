@@ -1,5 +1,6 @@
 import Foundation
 import ScriptWire
+import SourceAccess
 
 extension ScriptHost {
   /// Takes the input file's descriptor of a PDF run. The command passes it once, after the app
@@ -28,22 +29,35 @@ extension ScriptHost {
           + "a call, or for a run that declares none.")
     }
 
-    guard descriptor.isRegularFile else {
-      return refuseController(
-        connection,
-        "The input is not a regular file. A folder, a pipe, a socket, or a device cannot be a PDF.")
-    }
-
     inputStates[connection.id] = .received
 
-    guard let pageIndexer, let raw = descriptor.raw else {
+    guard let file = descriptor.file else {
       return refuseController(connection, "This uniterm cannot read a PDF input.")
     }
 
-    indexTasks[connection.id] = Task { @MainActor [weak self] in
-      let outcome = await pageIndexer(raw)
+    indexTasks[connection.id] = Task { @MainActor [weak self, reads] in
+      // What the file is comes from its drive, so it is asked in the drive's turn.
+      let isRegularFile = try? await reads.run(
+        onDriveOfOpen: file.withDescriptor { $0 }, as: .view
+      ) { _ in ScriptInputDescriptor.isRegularFile(file) }
 
-      self?.finishInput(connection, descriptor: descriptor, outcome: outcome)
+      // Nil once the run that waited for the turn is gone.
+      guard let self, let isRegularFile else { return descriptor.close() }
+
+      guard isRegularFile, let pageIndexer = self.pageIndexer else {
+        let text =
+          isRegularFile
+          ? "This uniterm cannot read a PDF input."
+          : "The input is not a regular file. A folder, a pipe, a socket, or a device cannot be a "
+            + "PDF."
+
+        return self.finishInput(
+          connection, descriptor: descriptor, outcome: .failure(.init(text: text)))
+      }
+
+      let outcome = await pageIndexer(file.withDescriptor { $0 })
+
+      self.finishInput(connection, descriptor: descriptor, outcome: outcome)
     }
   }
 

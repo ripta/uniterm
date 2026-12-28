@@ -292,6 +292,10 @@ final class MapTab: ViewerTab {
   /// parks at most one read per pane.
   private(set) var checkingDisk: Task<Void, Never>?
 
+  /// The change check's read of the file, so another file can withdraw it while it waits for its
+  /// drive or runs.
+  private var diskRead: Task<MapOnDisk, Never>?
+
   /// The check's lookup of where the file went. It is a task of its own, so another file can
   /// withdraw it while the check goes on to that file.
   private var trashLookup: Task<Result<ResolvedSource, SourceAccessError>, Never>?
@@ -301,7 +305,7 @@ final class MapTab: ViewerTab {
   private var diskChangedDuringCheck = false
 
   /// True while Save As waits for its start folder. A second Save As in that time starts nothing.
-  private var waitingForSaveFolder = false
+  private var waitingForSaveFolder: Bool { runs.contains { $0.waitsForFolder } }
 
   /// Writes a file's bytes to disk, and replaces nothing when the check says so. Tests replace it
   /// to land an edit while a write is in flight.
@@ -309,20 +313,35 @@ final class MapTab: ViewerTab {
     await FileReplacement.write($0, to: $1, over: $2, replacingIf: $3)
   }
 
-  /// Reads the file for Save's check and the change check. Tests replace it to hold the read open.
-  var readOnDisk: @Sendable (String) async -> (url: URL, bytes: Data?) =
-    MapTab.readSavedFile
+  /// Reads the file for Save's check and the change checks. Tests replace it to hold the read open.
+  var readOnDisk: MapDiskReader = { _, read in await read() }
+
+  /// True while a check of the file could not be done. It runs at the next watch report, Reload,
+  /// keyboard arrival, or save.
+  private(set) var owesCheck = false
+
+  /// The user asked for the owed check, so it reads as their own act and says when it cannot.
+  private var userAskedForCheck = false
+
+  /// What the bar above the map says of a refused save, and of a check the user asked for. The count
+  /// tells one refusal from the next, so VoiceOver hears each once.
+  private var saveRefusal: String?
+  private var checkRefusal: String?
+  private var refusals = 0
+
+  /// What the bar above the map says now.
+  var noticeText: String? { checkRefusal ?? saveRefusal }
+
+  /// Says over the map that a read waits for its drive.
+  let readWait = ReadWaitNotice()
 
   /// Reads an edited document's pins back. Nil reads with the shipped reader and the tab's limits.
   /// Tests replace it to refuse chosen bytes.
   var readLayer: (@Sendable (Data, String) async -> Result<GeoFileLayer, GeoJSONFileError>)?
 
-  /// Reads a file's bytes and pins, off the main thread. Tests replace it to count reads and to
-  /// make a file fail when it is read.
-  var readDocument:
-    @Sendable (URL, GeoJSONLimits) async -> Result<
-      (layer: GeoFileLayer, bytes: Data), GeoJSONFileError
-    > = { await GeoJSONFileReader.readDocument($0, limits: $1) }
+  /// Parses a file the map read, off the main thread. Tests replace it to count reads and to make
+  /// a file fail when it is read.
+  var readDocument: MapDocumentParser = { _, _, parse in await parse() }
 
   /// An empty tab that starts in `startDirectory`. The directory is explicit, and the tab never
   /// reads it from another one.
@@ -397,7 +416,7 @@ final class MapTab: ViewerTab {
   /// Makes the view and brings it up to what the tab holds: the style, the region, the file's pins,
   /// the explanation, the palette, and the undo history. The view's own callbacks go to the tab.
   private func build() -> MapViewerView {
-    let view = MapViewerView()
+    let view = MapViewerView(readWait: readWait)
 
     builtContent = view
 
@@ -425,6 +444,8 @@ final class MapTab: ViewerTab {
     view.onTryAgain = { [weak self] in self?.tryAgain() }
     view.offerTryAgain(canTryAgain)
     view.onReload = { [weak self] in self?.followAgain() }
+    view.onNoticeRetry = { [weak self] in self?.tryNoticeAgain() }
+    view.show(notice: noticeText, refusal: refusals)
     view.offerReload(canFollowAgain && !canTryAgain)
     view.setAccessibilityValue(accessibilitySummary())
 
@@ -695,9 +716,9 @@ final class MapTab: ViewerTab {
 
     let read: (layer: GeoFileLayer, bytes: Data)
 
-    let gated = await readThroughGate(
-      source.file, using: readDocument, limits: limits,
-      isCurrent: { generation == self.asideGeneration })
+    let gated = await readMap(
+      SourceFile(source.file, rereading: sources.folders, budget: sources.reads.lookedFiles),
+      at: source.file, as: .view, isCurrent: { generation == self.asideGeneration })
 
     switch gated {
     case nil: throw CancellationError()
@@ -790,8 +811,6 @@ final class MapTab: ViewerTab {
     changedDuringOpen = false
 
     let generation = openGeneration
-    let limits = self.limits
-    let read = source.map { reader(of: $0) } ?? readDocument
 
     opening = Task { [weak self] in
       guard let sources = self?.pane?.sources else { return }
@@ -823,11 +842,16 @@ final class MapTab: ViewerTab {
       case .success(let found):
         self.follow(found)
 
-        // A file that was let go is looked at again before the gate, so a drive that does not
-        // answer holds no other map's turn.
+        // A file that was let go is looked at again first. What that finds says whether the source
+        // still has a file to give, or whether the file is opened anew.
         await source?.lookAhead()
 
         guard generation == self.openGeneration, !self.closed else { return }
+
+        let reading = SourceFile.forReading(
+          source, at: found.file, through: sources.folders, asking: ask,
+          budget: sources.reads.lookedFiles)
+        self.currentSource = reading
 
         // The watch comes first, so no change after the read is lost.
         self.watch(found.file, skippingRestartWait: ask.again)
@@ -835,14 +859,16 @@ final class MapTab: ViewerTab {
 
         guard generation == self.openGeneration, !self.closed else { return }
 
-        let gated = await self.readThroughGate(
-          found.file, using: read, limits: limits,
+        let gated = await self.readMap(
+          reading, at: found.file, as: origin == .reload ? .renewal : .view,
           isCurrent: { generation == self.openGeneration })
 
         guard let result = gated, generation == self.openGeneration, !self.closed else { return }
 
         switch result {
         case .failure(let error):
+          if reading.isUnanswered { self.unansweredFitsPins = fitsPins }
+
           self.failOpen(error.errorDescription, at: found.file, origin: origin)
 
         case .success(let read):
@@ -857,25 +883,6 @@ final class MapTab: ViewerTab {
     }
 
     refresh()
-  }
-
-  /// The read of a file that was handed over: its checked file, or the path's when it gives none.
-  private func reader(of source: SourceFile)
-    -> @Sendable (URL, GeoJSONLimits) async -> Result<
-      (layer: GeoFileLayer, bytes: Data), GeoJSONFileError
-    >
-  {
-    let byPath = readDocument
-
-    return { file, limits in
-      do {
-        guard let checked = try await source.take() else { return await byPath(file, limits) }
-
-        return await GeoJSONFileReader.readDocument(file, limits: limits, checked: checked)
-      } catch {
-        return .failure(.unchecked(error.localizedDescription))
-      }
-    }
   }
 
   /// The watch sees changes from when it was armed, and a file handed over was opened before that.
@@ -895,34 +902,77 @@ final class MapTab: ViewerTab {
     fileChangedOnDisk()
   }
 
-  /// Reads a file once the pane's gate lets this tab read. At most a few tabs read at once, so a
-  /// drop of many large files never holds all their bytes together. A freed slot goes to the
-  /// selected tab's waiting read first.
+  /// Reads the map file that `source` gives, in turn on its drive, and parses it once the pane's
+  /// gate lets this tab. The gate bounds how many documents are parsed at once, so a drop of many
+  /// large files never builds them all together. A read of a silent drive holds no slot of it.
   ///
-  /// A tab may close, or its load may be replaced, while it waits for a slot. `isCurrent` is asked
-  /// once the slot is held, so a stale load gives the slot back without reading. The result is nil
-  /// then.
-  private func readThroughGate(
-    _ file: URL,
-    using read:
-      @Sendable (URL, GeoJSONLimits) async -> Result<
-        (layer: GeoFileLayer, bytes: Data), GeoJSONFileError
-      >, limits: GeoJSONLimits, isCurrent: () -> Bool
-  ) async -> Result<(layer: GeoFileLayer, bytes: Data), GeoJSONFileError>? {
+  /// A tab may close, or its load may be replaced, while it waits. `isCurrent` is asked once the
+  /// bytes are here, so a stale load parses nothing. The result is nil then.
+  private func readMap(
+    _ source: SourceFile, at file: URL, as kind: ReadKind, isCurrent: () -> Bool
+  ) async -> MapDocumentRead? {
+    guard let reads = pane?.sources.reads else { return nil }
+
     let gate = pane?.loadGate
+    let limits = self.limits
+    let path = file.path
+    let held = ReadBytes()
+    var holdsSlot = false
 
-    await gate?.enter(isSelected: { [weak self] in self?.isSelectedTab ?? false })
+    defer { if holdsSlot { gate?.leave() } }
 
-    defer { gate?.leave() }
+    let found: Result<Data, GeoJSONFileError>
 
-    guard !closed, isCurrent() else { return nil }
+    do {
+      let read = try await withTaskCancellationHandler {
+        try await reads.read(
+          source, as: kind, isSelected: { [weak self] in self?.isSelectedTab ?? false },
+          waiting: driveWaiting,
+          { checked, turn in
+            RegularFile.readAll(
+              checked, path: path, limit: limits.maxBytes, into: held,
+              isCancelled: { turn.isCancelled })
+          },
+          then: { read in
+            if case .success = read {
+              try await gate?.enter(isSelected: { [weak self] in self?.isSelectedTab ?? false })
+              holdsSlot = true
+            }
 
-    return await read(file, limits)
+            return read
+          })
+      } onCancel: {
+        held.drop()
+      }
+
+      found = read.mapError(GeoJSONFileError.init)
+    } catch is CancellationError {
+      return nil
+    } catch let error as SourceAccessError {
+      found = .failure(.access(error))
+    } catch let error as SourceUncheckedError {
+      found = .failure(.access(.unchecked(path: path, reason: error.reason)))
+    } catch {
+      found = .failure(.unchecked(error.localizedDescription))
+    }
+
+    guard !closed, !Task.isCancelled, isCurrent() else { return nil }
+
+    return await readDocument(file, limits) {
+      await GeoJSONFileReader.document(found, path: path, limits: limits)
+    }
+  }
+
+  /// Says over the map that a read waits for its drive.
+  private var driveWaiting: DriveWaiting {
+    { [notice = readWait] drive in notice.waiting(for: drive) }
   }
 
   /// Withdraws the lookups made for the file the tab showed, since a stuck one keeps its helper and
   /// a place there.
   private func withdrawFileLookups() {
+    diskRead?.cancel()
+    armedCheck?.cancel()
     trashLookup?.cancel()
     bookmarking?.cancel()
   }
@@ -930,6 +980,8 @@ final class MapTab: ViewerTab {
   /// Forgets the file layer's pins, notices, and counts, as a load that replaces them starts by
   /// doing.
   private func resetFileState() {
+    owesCheck = false
+    forgetRefusals()
     resolvedNotice = nil
     fileFailure = nil
     unansweredFitsPins = nil
@@ -1193,6 +1245,8 @@ final class MapTab: ViewerTab {
     opening = nil
     openGeneration += 1
     restoreWaitsForStart = false
+    owesCheck = false
+    forgetRefusals()
     resolvedNotice = nil
     fileFailure = nil
     unansweredFitsPins = nil
@@ -1240,7 +1294,8 @@ final class MapTab: ViewerTab {
     editing?.cancel()
     editing = nil
     unwatch()
-    armedCheck?.cancel()
+
+    for run in runs { run.read?.cancel() }
 
     guard let view = builtContent else {
       undoManager.removeAllActions()
@@ -1332,6 +1387,9 @@ final class MapTab: ViewerTab {
   func refresh() {
     guard !closed else { return }
 
+    // The bar of a refused save is about edits, and goes with them.
+    if !isDirty { saveRefusal = nil }
+
     var newSegments = [AppletSegment(symbolName: "map", text: Self.name(of: record.style))]
 
     if let openingFile { newSegments.append(.opening(openingFile)) }
@@ -1389,6 +1447,7 @@ final class MapTab: ViewerTab {
     builtContent?.show(explanation: explanationLines)
     builtContent?.offerTryAgain(canTryAgain)
     builtContent?.offerReload(canFollowAgain && !canTryAgain)
+    builtContent?.show(notice: noticeText, refusal: refusals)
 
     for notice in posted.unposted(statusNotices) {
       pane?.post(notice, origin: origin(of: notice), from: self)
@@ -1943,6 +2002,36 @@ extension MapTab {
     run.end(saved)
     resumeSaveWaiters()
     pane?.savesDidChange()
+
+    if saved, saveRefusal != nil {
+      saveRefusal = nil
+      refresh()
+    }
+
+    if owesCheck { fileChangedOnDisk() }
+  }
+
+  /// A Save As gave the tab another file, so a save of the old one can write nothing. It ends here,
+  /// since a later Save would otherwise join it and write nothing either.
+  private func endSavesLeftBehind(by saveAs: MapSaveRun) {
+    let left = runs.filter { $0 !== saveAs && !$0.isSaveAs }
+
+    guard !left.isEmpty else { return }
+
+    runs.removeAll { run in left.contains { $0 === run } }
+
+    for run in left {
+      run.overtakenBy = displayName
+      run.ticket.stop()
+      run.read?.cancel()
+      run.work?.cancel()
+
+      // Pins a closed tab carried that still wait for their file are not on disk.
+      run.end(!hasUnsavedWork)
+    }
+
+    resumeSaveWaiters()
+    pane?.savesDidChange()
   }
 
   /// Stops every save the tab has under way, and ends each at once. None of them replaces the file
@@ -1954,10 +2043,10 @@ extension MapTab {
 
     runs = []
     savesStopped += 1
-    waitingForSaveFolder = false
 
     for run in stopping {
       run.ticket.stop()
+      run.read?.cancel()
       run.work?.cancel()
       run.end(false)
     }
@@ -2029,8 +2118,21 @@ extension MapTab {
     var refused: RefusedWrite?
 
     while true {
-      let (url, onDisk) = await readOnDisk(path)
-      let expected = await Self.expectation(of: onDisk, at: url)
+      let answer = await readBeforeSave(path, for: run)
+      let target: (url: URL, expected: FileReplacement.Expected)?
+      var onDisk: Data?
+
+      switch answer {
+      case .bytes(let bytes, let url):
+        target = (url, .bytes(bytes))
+        onDisk = bytes
+      case .missing, .unreadable:
+        target = await Self.unreadTarget(at: path)
+      case .unchecked, .withdrawn:
+        target = nil
+      }
+
+      let name = (target?.url ?? URL(fileURLWithPath: path, isDirectory: false)).lastPathComponent
 
       // A stopped save ends here in silence, as does one whose tab closed with nothing refused. A
       // tab that moved to another file meanwhile, or read its own again, is not written, and it
@@ -2042,8 +2144,22 @@ extension MapTab {
       }
 
       guard generation == openGeneration, path == record.path else {
-        alert(.warning, Self.notSaved(url.lastPathComponent))
+        alert(.warning, Self.notSaved(name))
         return false
+      }
+
+      // A file that could not be checked may hold a change nobody has seen, so nothing is asked
+      // and nothing is written.
+      guard let (url, expected) = target else {
+        if case .unchecked(let reason) = answer { refuseSave(name, because: reason) }
+
+        return false
+      }
+
+      // The file could be checked, so whatever stops this save now speaks for itself.
+      if saveRefusal != nil {
+        saveRefusal = nil
+        refresh()
       }
 
       // A file that is there and does not read may be one the map never read, which has no saved
@@ -2103,16 +2219,36 @@ extension MapTab {
     }
   }
 
-  /// What a Save may replace after it read `onDisk` from `url`. No bytes stand for a missing file
-  /// and for one that cannot be read, so the file is looked at again to tell them apart.
-  private static func expectation(of onDisk: Data?, at url: URL) async
-    -> FileReplacement.Expected
+  /// The read a save makes before it writes. A stop or a close withdraws it.
+  private func readBeforeSave(_ path: String, for run: MapSaveRun) async -> MapOnDisk {
+    let reading = Task.immediate { [weak self] in
+      await self?.readDisk(path, as: .beforeSave) ?? .withdrawn
+    }
+
+    run.read = reading
+    defer { run.read = nil }
+
+    return await reading.value
+  }
+
+  /// Where a save writes when the read gave no bytes, and what it may replace there. No bytes stand
+  /// for a missing file and for one that cannot be read, so the file is looked at again to tell
+  /// them apart. The links are followed off Swift's threads, since the drive may stop answering.
+  private static func unreadTarget(at path: String) async
+    -> (url: URL, expected: FileReplacement.Expected)
   {
-    if let onDisk { return .bytes(onDisk) }
+    let url: URL = await withCheckedContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async {
+        continuation.resume(
+          returning: URL(fileURLWithPath: path, isDirectory: false).resolvingSymlinksInPath())
+      }
+    }
 
-    guard case .file(let stamp) = await FileReplacement.seen(at: url) else { return .nothing }
+    guard case .file(let stamp) = await FileReplacement.seen(at: url) else {
+      return (url, .nothing)
+    }
 
-    return .unreadable(stamp)
+    return (url, .unreadable(stamp))
   }
 
   private func performSaveAs(_ run: MapSaveRun) async -> Bool {
@@ -2122,13 +2258,13 @@ extension MapTab {
 
     guard !waitingForSaveFolder else { return false }
 
-    waitingForSaveFolder = true
+    run.waitsForFolder = true
 
     let start = await pane.directoryResolver.panelStart(for: currentDirectory, wait: pane.panelWait)
 
     guard !run.ticket.isStopped else { return false }
 
-    waitingForSaveFolder = false
+    run.waitsForFolder = false
 
     guard !closed else { return false }
 
@@ -2217,8 +2353,8 @@ extension MapTab {
     // write passed its check.
     guard !closed, run.ticket.isCurrent else { return true }
 
-    // What still looks for the file the tab showed is let go of, so a check that runs goes on with
-    // the new path.
+    // What still looks for the file the tab showed is let go of. The new file is looked at by the
+    // check that follows its watch.
     withdrawFileLookups()
     record.path = url.path
     record.bookmark = nil
@@ -2232,10 +2368,12 @@ extension MapTab {
     isKept = false
     keptReason = nil
     tookSavedFile()
+    forgetRefusals()
     watch(url)
     checkOnceArmed()
     renewBookmark()
     refresh()
+    endSavesLeftBehind(by: run)
 
     return true
   }
@@ -2257,6 +2395,41 @@ extension MapTab {
     defer { host.applet(pane, savePrompting: false) }
 
     return await ask()
+  }
+
+  /// The bar says what happened and what to do. The status line, which is cut off where the window
+  /// is narrow, says only the main fact.
+  private func refuseSave(_ name: String, because reason: String) {
+    saveRefusal =
+      "\u{201C}\(name)\u{201D} was not saved, because the file could not be checked. \(reason) Your "
+      + "edits are kept. Try Again, or use Save As to write them to another file."
+    checkRefusal = nil
+    refusals += 1
+
+    alert(.warning, "\u{201C}\(name)\u{201D} was not saved, because it could not be checked.")
+    refresh()
+  }
+
+  private func refuseCheck(because reason: String) {
+    checkRefusal =
+      "\u{201C}\(displayName)\u{201D} could not be checked, so the map is as it was. \(reason)"
+    refusals += 1
+    refresh()
+  }
+
+  private func forgetRefusals() {
+    saveRefusal = nil
+    checkRefusal = nil
+    userAskedForCheck = false
+  }
+
+  /// The bar's Try Again asks for what the bar says was refused.
+  func tryNoticeAgain() {
+    if checkRefusal != nil {
+      checkForUser()
+    } else if saveRefusal != nil {
+      Task { [weak self] in _ = await self?.save() }
+    }
   }
 
   private static func notSaved(_ name: String) -> String {
@@ -2321,7 +2494,11 @@ extension MapTab {
 
     switch await writeFile(bytes, url, expected, { ticket.mayReplace() }) {
     case .success:
-      if let path, path == record.path {
+      // A save that a Save As left behind, or a write for a file the tab has since moved off, says
+      // nothing of the file the tab shows now.
+      let isShown = run.overtakenBy == nil && (path.map { $0 == record.path } ?? ticket.isCurrent)
+
+      if isShown, path != nil {
         savedDocument = bytes
         isKept = false
         keptReason = nil
@@ -2336,11 +2513,19 @@ extension MapTab {
         renewBookmark()
       }
 
-      changedOnDisk = false
+      if isShown { changedOnDisk = false }
+
       refresh()
 
-      // The stop came after the write passed its check, so the user must hear the file changed.
-      if ticket.isStopped {
+      // The save was ended after the write passed its check, so the user must hear the file changed.
+      if let other = run.overtakenBy {
+        report(
+          AppletNotice(
+            .warning,
+            "\u{201C}\(name)\u{201D} was written too. A save of it was already replacing the file "
+              + "when the map was saved as \u{201C}\(other)\u{201D}."),
+          through: route)
+      } else if ticket.isStopped {
         report(
           AppletNotice(
             .warning,
@@ -2418,18 +2603,38 @@ extension MapTab {
     }
   }
 
-  /// Resolves the file's links and reads its bytes, for a check against what the map last saved or
-  /// read.
-  ///
-  /// It runs on a dispatch queue, not on Swift's cooperative pool. A network mount may never
-  /// answer, and a read parked on it would otherwise hold one of the pool's few threads.
-  nonisolated static func readSavedFile(at path: String) async -> (url: URL, bytes: Data?) {
-    await withCheckedContinuation { continuation in
-      DispatchQueue.global(qos: .userInitiated).async {
-        let url = URL(fileURLWithPath: path, isDirectory: false).resolvingSymlinksInPath()
+  /// What the file at `path` holds now, by a read that takes its turn on the drive.
+  func readDisk(_ path: String, as kind: ReadKind) async -> MapOnDisk {
+    await readOnDisk(path) { [weak self] in
+      await self?.diskRead(path, as: kind) ?? .withdrawn
+    }
+  }
 
-        continuation.resume(returning: (url, try? Data(contentsOf: url)))
+  /// Reads the file whole, however large it has grown, since a save compares every byte.
+  private func diskRead(_ path: String, as kind: ReadKind) async -> MapOnDisk {
+    guard let sources = pane?.sources else { return .withdrawn }
+
+    let source = SourceFile(
+      URL(fileURLWithPath: path, isDirectory: false), rereading: sources.folders,
+      asking: SourceAsk(again: kind != .renewal, isRenewal: kind == .renewal),
+      budget: sources.reads.lookedFiles)
+    let held = ReadBytes()
+
+    do {
+      return try await withTaskCancellationHandler {
+        try await sources.reads.read(
+          source, as: kind, waiting: kind == .renewal ? nil : driveWaiting
+        ) { checked, turn in
+          MapOnDisk.read(
+            checked, path: path, into: held, isCancelled: { turn.isCancelled })
+        }
+      } onCancel: {
+        held.drop()
       }
+    } catch is CancellationError {
+      return .withdrawn
+    } catch {
+      return Task.isCancelled ? .withdrawn : MapOnDisk(noFile: error)
     }
   }
 
@@ -2450,12 +2655,16 @@ extension MapTab {
 
     saveGate.fileChanged()
     readAgain(
-      path, keep: { $0.keepEdits(because: $1) }, commit: { $0.commitReread($1) })
+      path, as: .view, keep: { $0.keepEdits(because: $1, unchecked: $2) },
+      commit: { $0.commitReread($1) })
   }
 
-  private func keepEdits(because reason: String?) {
+  private func keepEdits(because reason: String?, unchecked: String?) {
     opening = nil
-    isKept = true
+
+    // A file that could not be checked says nothing of itself, so the map is as saved as it was.
+    if unchecked != nil { owesCheck = true } else { isKept = true }
+
     alert(
       .warning,
       "\u{201C}\(displayName)\u{201D} was not read again, so your edits are kept. "
@@ -2476,11 +2685,14 @@ extension MapTab {
   /// there while the file is read, and after a read that fails.
   ///
   /// `commit` takes a file that read, and only it replaces the map. `keep` takes why the file did
-  /// not read.
+  /// not read, and the reason alone when it could not be checked.
+  ///
+  /// A read of rank `view` is the user's own, and is asked at once.
   ///
   /// Neither runs once another load has started, or once the tab shows another file.
   private func readAgain(
-    _ path: String, keep: @escaping @MainActor (MapTab, String?) -> Void,
+    _ path: String, as kind: ReadKind,
+    keep: @escaping @MainActor (MapTab, _ failure: String?, _ unchecked: String?) -> Void,
     commit: @escaping @MainActor (MapTab, Reread) -> Void
   ) {
     opening?.cancel()
@@ -2489,33 +2701,38 @@ extension MapTab {
 
     let generation = openGeneration
     let bookmark = record.bookmark
-    let limits = self.limits
-    let read = readDocument
+    let ask = SourceAsk(again: kind == .view, isRenewal: kind == .renewal)
 
     opening = Task { [weak self] in
       guard let sources = self?.pane?.sources else { return }
 
-      let resolved = await sources.resolve(path: path, bookmark: bookmark, followsIntoTrash: false)
+      let resolved = await sources.resolve(
+        path: path, bookmark: bookmark, followsIntoTrash: false, ask: ask)
 
       guard let self, generation == self.openGeneration, !self.closed else { return }
 
       var failure: String?
+      var unchecked: String?
       var reread: Reread?
 
       switch resolved {
       case .failure(let error):
         failure = error.errorDescription
 
+        if case .unchecked(_, let reason) = error { unchecked = reason }
+
       case .success(let source):
-        let gated = await self.readThroughGate(
-          source.file, using: read, limits: limits,
-          isCurrent: { generation == self.openGeneration })
+        let reading = SourceFile(
+          source.file, rereading: sources.folders, asking: ask, budget: sources.reads.lookedFiles)
+        let gated = await self.readMap(
+          reading, at: source.file, as: kind, isCurrent: { generation == self.openGeneration })
 
         guard let result = gated, generation == self.openGeneration, !self.closed else { return }
 
         switch result {
         case .failure(let error):
           failure = error.errorDescription
+          unchecked = error.uncheckedReason
 
         case .success(let read):
           let index = await Self.addressIndex(of: read.bytes)
@@ -2534,11 +2751,13 @@ extension MapTab {
       }
 
       let changed = self.changedDuringRevert
+      let owed = self.owesCheck
 
-      if let reread { commit(self, reread) } else { keep(self, failure) }
+      if let reread { commit(self, reread) } else { keep(self, failure, unchecked) }
 
-      // What was read may be older than what is there now.
-      if changed { self.fileChangedOnDisk() }
+      // What was read may be older than what is there now. A commit forgets a check that came to
+      // be owed while the file was read, so that one runs now.
+      if changed || (owed && !self.owesCheck) { self.fileChangedOnDisk() }
     }
 
     refresh()
@@ -2623,15 +2842,33 @@ extension MapTab {
   private func checkOnceArmed() {
     guard let watcher, let path = record.path else { return }
 
+    armedCheck?.cancel()
     armedCheck = Task { [weak self] in
       await watcher.whenArmed()
 
-      guard let self, self.watcher === watcher, !closed else { return }
+      guard let self, self.watcher === watcher, !closed, !Task.isCancelled else { return }
 
-      let (_, onDisk) = await readOnDisk(path)
+      let answer = await readDisk(path, as: .renewal)
+
+      guard self.watcher === watcher, !closed else { return }
+
+      let onDisk: Data?
+
+      switch answer {
+      case .bytes(let bytes, _): onDisk = bytes
+      case .missing, .unreadable: onDisk = nil
+      case .withdrawn: return
+      case .unchecked:
+        owesCheck = true
+        return
+      }
 
       // A kept map is checked also when its file is as it was, which takes back what it said.
-      guard self.watcher === watcher, !closed, onDisk != savedDocument || isKept else { return }
+      guard onDisk != savedDocument || isKept else {
+        owesCheck = false
+        forgetCheckRefusal()
+        return
+      }
 
       fileChangedOnDisk()
     }
@@ -2655,6 +2892,8 @@ extension MapTab {
     watch(url, skippingRestartWait: true)
     checkOnceArmed()
     refresh()
+
+    if owesCheck { checkForUser() }
   }
 
   /// The View menu's Reload.
@@ -2665,6 +2904,21 @@ extension MapTab {
       followAgain()
     } else {
       watcher?.asked(atOnce: true)
+
+      if owesCheck { checkForUser() }
+    }
+  }
+
+  /// Runs the owed check as the user's own act. A check already under way reads again, so it does
+  /// not leave them waiting at the rank of one nobody asked for.
+  private func checkForUser() {
+    userAskedForCheck = true
+
+    if checkingDisk == nil {
+      fileChangedOnDisk()
+    } else {
+      diskChangedDuringCheck = true
+      diskRead?.cancel()
     }
   }
 
@@ -2672,6 +2926,8 @@ extension MapTab {
   /// back.
   func keyboardArrived() {
     watcher?.keyboardArrived()
+
+    if owesCheck { fileChangedOnDisk() }
   }
 
   /// The tab was put in the pane without the user choosing it.
@@ -2711,8 +2967,34 @@ extension MapTab {
       guard !closed, let path = record.path else { return }
 
       let generation = openGeneration
-      let (_, onDisk) = await readOnDisk(path)
+      let asked = userAskedForCheck
+      userAskedForCheck = false
+
+      let answer = await readForCheck(path, as: asked ? .view : .renewal)
+      let onDisk: Data?
       var trashed: SourceAccessError?
+
+      switch answer {
+      case .bytes(let bytes, _): onDisk = bytes
+      case .missing, .unreadable: onDisk = nil
+
+      // A change reported since asks for a read of its own.
+      case .withdrawn: continue
+
+      // Nothing is concluded. The check stays owed, unless the tab has moved on, which has the
+      // file it shows now read instead.
+      case .unchecked(let reason):
+        if generation == openGeneration, path == record.path, !closed {
+          owesCheck = true
+
+          if asked { refuseCheck(because: reason) }
+        } else {
+          userAskedForCheck = userAskedForCheck || asked
+          diskChangedDuringCheck = true
+        }
+
+        continue
+      }
 
       // Only the bookmark says where a file that left its path went.
       if onDisk == nil, let bookmark = record.bookmark, let sources = pane?.sources,
@@ -2732,19 +3014,43 @@ extension MapTab {
       // A load that finished during the read may have taken older content than the change this
       // check was for, so an overtaken read looks again.
       guard generation == openGeneration, path == record.path, !closed else {
+        userAskedForCheck = userAskedForCheck || asked
         diskChangedDuringCheck = true
         continue
       }
 
+      owesCheck = false
+
       if let trashed, document != nil {
         keepTrashedMap(because: trashed.errorDescription)
       } else {
-        applyDiskChange(onDisk, at: path)
+        applyDiskChange(onDisk, at: path, asked: asked)
       }
+
+      // A read that the check started clears the bar when it commits, or says why it did not.
+      if opening == nil { forgetCheckRefusal() }
 
       // The bookmark follows the file that holds the map, which a save or an editor replaces.
       if let onDisk, onDisk == document || onDisk == savedDocument { renewBookmark() }
     } while diskChangedDuringCheck
+  }
+
+  private func forgetCheckRefusal() {
+    guard checkRefusal != nil else { return }
+
+    checkRefusal = nil
+    refresh()
+  }
+
+  private func readForCheck(_ path: String, as kind: ReadKind) async -> MapOnDisk {
+    let reading = Task.immediate { [weak self] in
+      await self?.readDisk(path, as: kind) ?? .withdrawn
+    }
+
+    diskRead = reading
+    defer { diskRead = nil }
+
+    return await reading.value
   }
 
   /// Names the file now at the tab's path in the record's bookmark, so a later move of that file
@@ -2778,7 +3084,7 @@ extension MapTab {
     keepMap(because: reason)
   }
 
-  private func applyDiskChange(_ onDisk: Data?, at path: String) {
+  private func applyDiskChange(_ onDisk: Data?, at path: String, asked: Bool = false) {
     let reloading = opening != nil && diskReload == openGeneration
 
     // A read that is not a change's own is a Revert. No change starts a read over it, which would
@@ -2827,14 +3133,15 @@ extension MapTab {
       noteUnreadChange()
     } else if isSaving {
       // A read started now would end the save. The check runs again once the save has.
+      userAskedForCheck = userAskedForCheck || asked
       recheckAfterSaves()
     } else if !reverting {
-      reload(path)
+      reload(path, asked: asked)
     }
   }
 
   /// Reads a changed file again. The map stays until the new one has been read.
-  private func reload(_ path: String) {
+  private func reload(_ path: String, asked: Bool) {
     guard document != nil else {
       open(path: path, bookmark: record.bookmark, fitsPins: false, origin: .reload)
       return
@@ -2843,7 +3150,8 @@ extension MapTab {
     let saves = savesStarted
 
     readAgain(
-      path, keep: { $0.keepMap(because: $1, since: saves) },
+      path, as: asked ? .view : .renewal,
+      keep: { $0.keepMap(because: $1, unchecked: $2, asked: asked, since: saves) },
       commit: { $0.commitReload($1, since: saves) })
     diskReload = openGeneration
   }
@@ -2907,6 +3215,7 @@ extension MapTab {
   /// the tab does not take.
   private func keepMap(over reread: Reread) {
     opening = nil
+    forgetCheckRefusal()
 
     // A bookmark may have found the file under a new name. The tab goes on with it there.
     follow(reread.source)
@@ -2927,11 +3236,22 @@ extension MapTab {
 
   /// Keeps the pins and the undo history when the changed file cannot be read, since the tab may
   /// hold the only copy of the map.
-  private func keepMap(because reason: String?, since saves: Int) {
+  private func keepMap(
+    because reason: String?, unchecked: String?, asked: Bool, since saves: Int
+  ) {
     guard !reloadOvertaken(since: saves) else { return }
 
     opening = nil
-    keepMap(because: reason)
+
+    guard let unchecked else {
+      keepMap(because: reason)
+      return
+    }
+
+    // Nothing is concluded of the file, so the map stays as saved as it was, and the check is owed.
+    owesCheck = true
+
+    if asked { refuseCheck(because: unchecked) } else { refresh() }
   }
 
   /// Keeps the map as unsaved, and says why its file was not read.

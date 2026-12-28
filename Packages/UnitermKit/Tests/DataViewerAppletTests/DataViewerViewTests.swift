@@ -59,6 +59,7 @@ final class DataViewerViewTests: XCTestCase {
 
     let nested = NestedTable(
       bytes: Array(#"[{"x":"y","z":null,"w":[1]}]"#.utf8), title: "items", budget: makeBudget(),
+      sources: .testing(),
       palette: .latte)
     addTeardownBlock { nested.close() }
     _ = hosted(nested.view)
@@ -158,7 +159,7 @@ final class DataViewerViewTests: XCTestCase {
   /// close to half a second. The first turn adds one batch, and the rest follow.
   func testAWideTableAddsItsColumnsInBatches() async throws {
     let scratch = try Scratch(self)
-    let session = TableSession(budget: makeBudget())
+    let session = TableSession(budget: makeBudget(), sources: .testing())
     session.load(.file(try wideJSON(scratch)))
     _ = await eventually { session.phase == .loaded }
 
@@ -399,7 +400,8 @@ final class DataViewerViewTests: XCTestCase {
   /// Catches a nested popover that offers to open a file, which would replace the file under it.
   func testANestedTableHasNoFileRowControls() {
     let nested = NestedTable(
-      bytes: Array(#"[{"x":1}]"#.utf8), title: "items", budget: makeBudget(), palette: .latte)
+      bytes: Array(#"[{"x":1}]"#.utf8), title: "items", budget: makeBudget(), sources: .testing(),
+      palette: .latte)
     addTeardownBlock { nested.close() }
 
     XCTAssertTrue(nested.view.headerOpenButton.isHidden)
@@ -495,7 +497,7 @@ final class DataViewerViewTests: XCTestCase {
       XCTAssertGreaterThanOrEqual(
         Contrast.ratio(colors.inkOnPaleMatch, colors.paleMatch), 4.5, name)
 
-      let view = DataViewerView(session: TableSession(budget: makeBudget()))
+      let view = DataViewerView(session: TableSession(budget: makeBudget(), sources: .testing()))
       view.apply(palette)
 
       let count = try? XCTUnwrap(view.findCountLabel.textColor)

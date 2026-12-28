@@ -1,6 +1,7 @@
 import ControllerPackage
 import Darwin
 import Foundation
+import LookupWire
 import ScriptWire
 
 /// Why the listener turned a peer away.
@@ -89,41 +90,36 @@ public struct ReceivedFile: Sendable, Equatable {
 /// is the one that reads the bytes.
 public final class ScriptInputDescriptor: @unchecked Sendable {
   private let lock = NSLock()
-  private var descriptor: Int32?
 
-  public init(_ descriptor: Int32) {
-    self.descriptor = descriptor
+  /// Closed off the caller's thread once nothing holds it, since the last close of a file on a drive
+  /// that stopped answering can block.
+  private var held: LookupFile?
+
+  public init(_ descriptor: Int32, closer: LookupFileCloser = .shared) {
+    held = LookupFile.passed(descriptor, closer: closer)
   }
 
-  deinit {
-    close()
-  }
-
-  /// The descriptor, or nil once closed. It stays valid while this object lives and is not closed.
-  public var raw: Int32? {
+  /// The file, or nil once closed. It stays open while a caller holds it.
+  public var file: LookupFile? {
     lock.lock()
     defer { lock.unlock() }
 
-    return descriptor
+    return held
   }
 
   public func close() {
     lock.lock()
     defer { lock.unlock() }
 
-    if let descriptor { Darwin.close(descriptor) }
-
-    descriptor = nil
+    held = nil
   }
 
-  /// True when the descriptor names a regular file. The check reads the file's status only.
-  public var isRegularFile: Bool {
-    lock.lock()
-    defer { lock.unlock() }
-
+  /// True when `file` is a regular file. The check reads the file's status only, which asks the
+  /// drive and can block, so it runs inside a turn of the file's drive.
+  public static func isRegularFile(_ file: LookupFile) -> Bool {
     var info = stat()
 
-    guard let descriptor, fstat(descriptor, &info) == 0 else { return false }
+    guard file.withDescriptor({ fstat($0, &info) }) == 0 else { return false }
 
     return info.st_mode & S_IFMT == S_IFREG
   }

@@ -81,7 +81,8 @@ struct Loaded {
 /// Loads a file on the calling thread, as the loader runs it, and returns the last event.
 func loadFile(
   _ file: URL, budget: TableBudget = TableBudget(limit: 1 << 30, floor: 1 << 20),
-  pageTarget: Int = TableLoader.defaultPageTarget, isCancelled: @escaping () -> Bool = { false }
+  pageTarget: Int = TableLoader.defaultPageTarget,
+  isCancelled: @escaping @Sendable () -> Bool = { false }
 ) -> Loaded {
   loadSource(.file(file), budget: budget, pageTarget: pageTarget, isCancelled: isCancelled)
 }
@@ -93,7 +94,8 @@ func loadEmbedded(_ json: String) -> Loaded {
 
 func loadSource(
   _ source: TableSource, budget: TableBudget = TableBudget(limit: 1 << 30, floor: 1 << 20),
-  pageTarget: Int = TableLoader.defaultPageTarget, isCancelled: @escaping () -> Bool = { false }
+  pageTarget: Int = TableLoader.defaultPageTarget,
+  isCancelled: @escaping @Sendable () -> Bool = { false }
 ) -> Loaded {
   let log = EventLog()
   let lease = budget.makeLease()

@@ -741,3 +741,127 @@ tab files come last.
   comparison of the bytes shows.
 - **M8 is done.** The commits are the ones under the headings above, and "Open and step through images in the lookup
   helpers".
+
+## The rebase before M9
+
+- The user asked for `develop` to be rebased onto upstream again before M9. It was done after M8, with a clean tree, and
+  not pushed. The run still starts from the snip commit after "Schedule UTERM-089".
+- 21 commits that had already landed dropped out, and so did one snip marker that had become redundant.
+- One conflict: both sides had added an entry at the same place in `spec/flaky-tests.md`. Both entries stay. "Wait for
+  the wheel in the page's log in the browser scroll test" is the only commit whose content changed.
+- **Checks on the rebased tree:** `make lint` and `make check` pass. The full package run: Executed 9015 tests, with 49
+  tests skipped and 0 failures (0 unexpected) in 1232.088 (1232.748) seconds. The reach check over M8 named three UI
+  classes that had not run, `ExecPaneUITests`, `ScriptRunUITests`, and `WindowsUITests`. They ran with
+  `MapViewerUITests`, `TextViewerUITests`, `DataViewerUITests`, `FileExplorerUITests`, and `FileOpenUITests`: 134 tests,
+  no failures, no session outside the build.
+
+## M9
+
+M9 is built in six parts.
+
+### The limit
+
+- **What it does:** `DriveReads` gives reads of file contents 4 places for each drive. Each place has its own thread
+  queue, and returns only when its read has returned. No viewer uses it yet, so a user sees no change.
+- **Probe in the VM, with the server frozen:** a file's device number matches the mount table on NFS, SMB, APFS, HFS+,
+  ExFAT, and FAT. `fstat` blocks on NFS and SMB. The last `close` blocks on SMB. `F_GETPATH` returns at once. A new NFS
+  mount takes a new device number.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 9,044 tests,
+  49 skipped and no failures. No UI class ran, since nothing uses the queue. No helper or message changed.
+- **Review:** no way was found to lose a place, return one early, or run more than 4 reads on one drive. Fixed after it:
+  a source read again opened its file twice, a second take gave no file and no reason, a refused file lost its reason, a
+  cancelled look counted as unchecked, and the result of a cancelled read was let go on the main thread.
+- **Run best guesses:** one of the 4 places never goes to a table load, a prefetch, or a renewal. Waiting for a place
+  has no time limit. One load that was stopped for low memory runs again at a time on each drive, where it was one for
+  the whole app. A prefetch, a renewal, and such a load never go ahead of a view.
+- **Deviations:** no early return of a place is built, since nothing calls for it. A device that no mounted volume has
+  counts as a drive of its own.
+- **Limit left:** a share mounted again under the same device number would share its places with reads still stuck on
+  the old mount. NFS took a new number in the probe. A disk image on APFS took its old one.
+- **Filed:** a driver package on a drive that does not answer holds a shared thread. The fix needs a design call.
+
+### Tab files, PDFs, Markdown, and documents
+
+- **What it does:** saved tab files, PDFs, Markdown, RTF, Word files, and the page index of a program's PDF take turns,
+  4 for each drive. First opens, reloads, and Try Again all do. The older queues for saved tab files are gone.
+- **What a user sees:** a viewer that waits for its turn says after half a second: Waiting for "Share". Other files on
+  it are still being read. A document that cannot be copied because the local disk is full says so.
+- **Frozen NFS in the VM:** with four PDF reads stuck, a fifth tab showed the waiting text, a local PDF showed at once,
+  and each stuck tab closed in under 0.15 seconds. Four threads went on reading after the closes, as designed. A small
+  proxy held back only the reads, since a server that drops everything holds the opens themselves. This run was before
+  the review fixes. Markdown and saved tab files were not tried there.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 9,076 tests,
+  50 skipped and no failures. The sandbox run had 37 tests, fuzz 37, and `TextViewerUITests` with `FileOpenUITests` 51,
+  with no failures. Before the review fixes, `PresentationUITests`, `MapViewerUITests`, `ScriptRunUITests`, and
+  `ExecPaneUITests` passed too. No UI run opened a session outside the build.
+- **Review:** no deadlock, no blocking call on the main thread, and no wider read scope was found. Fixed after it: a
+  file without read permission lost its reason, a cancelled read of a tab file ran to its end, one stuck close could
+  keep every later local copy on the disk, a file that ended early read as damaged, scrolling during a waiting reload
+  was undone, and the waiting text could name a drive that nobody was waiting for.
+- **Found by a package test and fixed:** a map tab closed while it waited gave back a decode slot that it never held.
+  This part had caused it.
+- **Run best guesses:** the document decoder gets a local copy of a file that is not on the startup disk. The copy has
+  no name and only the user can read it. The waiting text is one shared piece. A document keeps its drive's place until
+  it may decode, so the local copies stay bounded. A reload that a file watch starts ranks as a renewal.
+- **Limits left:** the four tabs whose reads are stuck say only "Opening...", and do not name the drive. A saved tab
+  file that waits shows the banner with Cancel, which does not name the drive either.
+
+### Tables
+
+- **What it does:** every read of a table's file takes a turn on its drive: CSV and the other text formats, workbooks,
+  sheet changes, a restart, Try Again, and a load that resumes after low memory. The app-wide limit of four table loads
+  is gone. Each drive runs at most three, and the memory ceiling stays.
+- **What a user sees:** a table that waits for its turn names the drive after half a second. A load that stopped for low
+  memory, and whose file cannot be checked when it resumes, keeps its rows, says why it stopped, and offers Try Again.
+- **Measured in the VM, on its local disk, with an optimized build:** with three CSV files of 200 MB loading, a small
+  fourth table showed after 0.84 to 0.91 seconds. One of the large files alone took about 0.8 seconds. A slower drive or
+  larger files would take longer. That was not measured, and no rule was added for it.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 9,096 tests,
+  50 skipped and no failures. `DataViewerUITests` had 19 tests and `ImageViewerUITests` 22, with no failures and no
+  session outside the build. `FileOpenUITests` passed before the review fixes. No helper or message changed.
+- **Reviews:** two. Fixed after them: Try Again could bring back a filter that the user had cleared, a resumed load that
+  could not be checked waited for ever with no way to try again, a closed tab with a stuck read kept its rows in memory,
+  and a file that was replaced while its table waited went unnoticed.
+- **An older bug, fixed:** Try Again dropped a saved sort and filter when only the open of the file had failed. Its test
+  needs this part's code, so the fix is in the same commit.
+- **Run best guesses:** a table load holds its place while it parses. The app-wide limit is dropped. The row notice of
+  the image viewer is now a shared piece.
+- **Filed:** a refresh of a table clears the highlighted rows. It is older than this work, and the fix needs a design
+  call.
+
+### Maps
+
+- **A bug of its own, fixed first:** a save over a named pipe never ended, and later saves to that path waited behind
+  it. The save now refuses a path that holds no regular file. It is its own commit.
+- **What it does:** every read of a map's file takes a turn on its drive: open, reload, revert, the read before a save,
+  and the checks after a change on disk. The read before a save and the checks have five answers: the bytes, missing,
+  unreadable, could not be checked, and withdrawn.
+- **What a user sees:** a save is refused when its file could not be checked. A bar above the map says so, says that the
+  edits are kept, and offers Try Again. A map that waits for its turn names the drive after half a second. Reload is on
+  when a check of the file could not be done.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 9,138 tests,
+  50 skipped and no failures. `MapViewerUITests` had 26 tests with no failures and no session outside the build.
+  `CanvasUITests` and two browser save tests passed before the last fixes, which changed only the map viewer. The crash
+  reports in the VM were the helpers' own deliberate test crashes.
+- **Reviews:** two, with data safety first. Neither found a path that loses an edit, writes over a change that nobody
+  saw, or reports a save that did not happen. Fixed after them: a check that came to be owed during a reload was lost,
+  the user's own Reload waited without a word, a clean map counted as unsaved when its reload could not be checked, a
+  file that never stops growing was read without end, and three messages or states of a save were wrong.
+- **An older bug, fixed here:** after a Save As got past a save that was stuck, the next Save joined the stuck one and
+  wrote nothing.
+- **Run best guesses:** a save whose file could not be checked is refused. A check that could not be done stays owed,
+  with no timer, and is silent unless the user asked. The read before a save goes first in its drive's line. A save
+  compares the whole file, whatever its size.
+- **To know:** a direct call of Save As while restored pins still load would write an empty map. No command or script
+  reaches it, since Save As is off until the map has loaded. Code that offers Save As there must block it.
+- **Accepted:** up to four files for each drive may hold their bytes while they wait to be parsed.
+- **Not covered by a UI test:** screenshots are saved through the same code as change A. Only package tests cover that.
+
+### The user's decisions of 2026-12-27
+
+- The four rules on how folder watches recover are accepted. The pending override is gone from the proposal.
+- An approval given through a link follows the link. An approval of a real folder that later becomes a link asks once
+  more, and so does each approval saved before that change. It is built as a commit of its own.
+- Every viewer follows its file in the same way. Tables and images will reload by themselves. That is UTERM-090, a draft
+  with four open questions.
+- Highlighted rows of a table follow the rows. A waiting open names its drive.

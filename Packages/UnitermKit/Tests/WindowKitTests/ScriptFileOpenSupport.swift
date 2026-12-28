@@ -183,7 +183,7 @@ final class FileOpenRig {
     // any pane exists, and it may ask a question before the pane is made.
     let preparations = [
       "tabfile": AppletSourcePreparation(
-        prepare: { [tabFile] _, _, _ in
+        prepare: { [tabFile] _, _, _, _ in
           .success(PreparedSource(payload: 0, question: tabFile.read()))
         },
         complete: { [tabFile] prepared in

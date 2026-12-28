@@ -54,7 +54,7 @@ final class XMLPump: @unchecked Sendable {
 /// in a UTF-16 document. So no entity expands beyond the five that XML predefines.
 class XMLHandler: NSObject, XMLParserDelegate {
   var failure: SpreadsheetFailure?
-  var isCancelled: () -> Bool = { false }
+  var isCancelled: @Sendable () -> Bool = { false }
   var maxDepth = SpreadsheetLimits.standard.depth
 
   private(set) var depth = 0
@@ -191,10 +191,12 @@ final class InflateJob: @unchecked Sendable {
   private let capMessage: String
   private let pump: XMLPump
   private let observe: (@Sendable (Int) -> Void)?
+  private let isCancelled: @Sendable () -> Bool
 
   init(
     box: ArchiveBox, entry: Entry, output: OutputStream, name: String, cap: Int,
-    capMessage: String, pump: XMLPump, observe: (@Sendable (Int) -> Void)?
+    capMessage: String, pump: XMLPump, observe: (@Sendable (Int) -> Void)?,
+    isCancelled: @escaping @Sendable () -> Bool
   ) {
     self.box = box
     self.entry = entry
@@ -204,6 +206,7 @@ final class InflateJob: @unchecked Sendable {
     self.capMessage = capMessage
     self.pump = pump
     self.observe = observe
+    self.isCancelled = isCancelled
   }
 
   func run() {
@@ -213,6 +216,9 @@ final class InflateJob: @unchecked Sendable {
     do {
       let checksum = try box.archive.extract(entry, bufferSize: XMLPart.chunkSize) { chunk in
         if pump.isStopRequested { throw SpreadsheetFailure.consumerGone }
+
+        // The parser counts elements, and a part can inflate far without one.
+        if isCancelled() { throw SpreadsheetFailure.cancelled }
 
         if chunk.isEmpty {
           empties += 1
@@ -298,7 +304,7 @@ enum XMLPart {
 
     let job = InflateJob(
       box: box, entry: entry, output: output, name: name, cap: cap, capMessage: capMessage,
-      pump: pump, observe: limits.observeChunk)
+      pump: pump, observe: limits.observeChunk, isCancelled: handler.isCancelled)
 
     let thread = Thread { job.run() }
 

@@ -362,8 +362,8 @@ let package = Package(
       name: "TextViewerApplet",
       dependencies: [
         "DirectoryResolution",
-        "AppletKit", "BrowserApplet", "DocumentWire", "FileWatching", "HelperHost", "SourceAccess",
-        "StatusKit", "TextViewerModel", "Theme",
+        "AppletKit", "BrowserApplet", "DocumentWire", "FileWatching", "HelperHost", "LookupWire",
+        "SourceAccess", "StatusKit", "TextViewerModel", "Theme",
       ],
       resources: [.copy("Resources/web")]),
     // Embedded Janet, vendored from the release janet.pin names, and the small C shim that is the
@@ -408,7 +408,8 @@ let package = Package(
       name: "ScriptHost",
       dependencies: [
         "ControllerPackage", "ControllerTrust", "FileRouting", "HelperHost", "PaneModel",
-        "Preferences", "ProcessInspection", "QuestionForm", "ScriptWire", "SourceAccess",
+        "LookupWire", "Preferences", "ProcessInspection", "QuestionForm", "ScriptWire",
+        "SourceAccess",
         "StatusKit",
       ]),
     // The REPL applet. It hosts a terminal session whose child is the REPL helper, and binds the
@@ -452,7 +453,9 @@ let package = Package(
     .testTarget(name: "StatusKitTests", dependencies: ["StatusKit"]),
     .testTarget(
       name: "FileRoutingTests",
-      dependencies: ["FileRouting", "AppletKit", "DefaultsTestSupport", "RoutingTestSupport"]),
+      dependencies: [
+        "FileRouting", "AppletKit", "DefaultsTestSupport", "RoutingTestSupport", "SourceAccess",
+      ]),
     .testTarget(
       name: "AppletCatalogTests",
       dependencies: [
@@ -463,6 +466,7 @@ let package = Package(
         "MapViewerApplet", "CanvasApplet", "FileExplorerApplet",
         "ImageViewerApplet", "TextViewerApplet", "QuestionsApplet", "DefaultsTestSupport",
         "TerminalSurface", "Theme", "RoutingTestSupport",
+        "SourceAccess", "ControllerPackage",
       ]),
     // Ends a test process whose `swift test` is gone, so a hung test cannot outlive a cancelled
     // run. Every test target links into one bundle, so one test target's dependency guards all.
@@ -572,17 +576,21 @@ let package = Package(
     // compared against, and the app never loads it.
     .testTarget(
       name: "QuestionFormTests",
-      dependencies: ["ControllerPackage", "QuestionForm", "ScriptWire", "TableTestSupport"],
+      dependencies: [
+        "ControllerPackage", "QuestionForm", "ScriptWire", "TableTestSupport", "SourceAccess",
+      ],
       linkerSettings: [.linkedFramework("JavaScriptCore")]),
     .testTarget(
       name: "QuestionsAppletTests",
       dependencies: [
         "QuestionsApplet", "QuestionForm", "AppletKit", "StatusKit", "Theme", "AppletTestSupport",
+        "SourceAccess", "ControllerPackage",
       ]),
     .testTarget(
       name: "TableDataTests",
       dependencies: [
         "TableData", "TableTestSupport", "BrowserTestSupport", "SourceAccess", "LookupWire",
+        "SourceTestSupport", "LookupServing",
       ]),
     .testTarget(
       name: "DataViewerAppletTests",
@@ -594,7 +602,10 @@ let package = Package(
       ]),
     .testTarget(name: "AtomicFileTests", dependencies: ["AtomicFile"]),
     .testTarget(
-      name: "SourceAccessTests", dependencies: ["SourceTestSupport", "SourceAccess", "LookupWire"]),
+      name: "SourceAccessTests",
+      dependencies: [
+        "SourceTestSupport", "LookupServing", "LookupPool", "SourceAccess", "LookupWire",
+      ]),
     .testTarget(
       name: "FileWatchingTests", dependencies: ["FileWatching", "FileWatchingTestSupport"]),
     .testTarget(name: "GeoDataTests", dependencies: ["GeoData", "ThemeCore"]),
@@ -608,12 +619,14 @@ let package = Package(
         "SourceAccess", "StatusKit",
         "Theme", "TableTestSupport", "AppletTestSupport", "ExecDriver", "ScriptWire",
         "BrowserTestSupport", "LookupWire",
+        "ControllerPackage",
       ]),
     .testTarget(
       name: "CanvasAppletTests",
       dependencies: [
         "CanvasApplet", "CanvasModel", "AppletKit", "AppletTestSupport", "ExecDriver",
         "LayoutKit", "StatusKit", "Theme",
+        "SourceAccess", "ControllerPackage",
       ]),
     .testTarget(name: "BrowserModelTests", dependencies: ["BrowserModel", "LogTestSupport"]),
     .testTarget(
@@ -673,7 +686,8 @@ let package = Package(
       name: "DocumentDecodingTests",
       dependencies: ["DocumentDecoding", "DocumentWire", "DocumentTestSupport"]),
     .testTarget(name: "DocumentWireTests", dependencies: ["DocumentWire", "TableTestSupport"]),
-    .testTarget(name: "TextViewerModelTests", dependencies: ["TextViewerModel", "AppletKit"]),
+    .testTarget(
+      name: "TextViewerModelTests", dependencies: ["TextViewerModel", "AppletKit", "SourceAccess"]),
     .testTarget(
       name: "TextViewerAppletTests",
       dependencies: [
@@ -701,7 +715,7 @@ let package = Package(
         "ControllerNativeFixture", "ControllerPackage", "ControllerTrust", "ControllerTestSupport",
         "FileRouting", "Preferences", "ProcessInspection", "ProcessTestSupport", "ScriptHost",
         "ScriptWire", "ScriptHelper", "ScriptTestSupport", "SourceAccess", "StatusKit",
-        "DefaultsTestSupport", "LogTestSupport", "DocumentWire",
+        "DefaultsTestSupport", "LogTestSupport", "DocumentWire", "SourceTestSupport", "LookupWire",
       ],
       resources: [.copy("Fixtures")]),
     .testTarget(
@@ -711,6 +725,7 @@ let package = Package(
         "ReplApplet", "AppletKit", "ScriptHost", "ScriptWire", "StatusKit", "TerminalSurface",
         "WindowKit", "Preferences", "AppletTestSupport", "ScriptTestSupport", "DefaultsTestSupport",
         "ProcessInspection", "ScriptHelper", "TerminalTestSupport",
+        "SourceAccess", "ControllerPackage",
       ]),
     .testTarget(name: "PaneModelTests", dependencies: ["PaneModel"]),
     .testTarget(name: "ProcessInspectionTests", dependencies: ["ProcessInspection"]),
@@ -729,7 +744,8 @@ let package = Package(
         "SourceAccess", "StatusKit", "TableTestSupport", "ExecTestSupport", "ProcessInspection",
         "ProcessTestSupport",
       ]),
-    .testTarget(name: "LayoutKitTests", dependencies: ["LayoutKit", "AppletKit", "PaneModel"]),
+    .testTarget(
+      name: "LayoutKitTests", dependencies: ["LayoutKit", "AppletKit", "PaneModel", "SourceAccess"]),
     .testTarget(
       name: "TerminalAppletTests",
       dependencies: [
@@ -737,6 +753,7 @@ let package = Package(
         "TerminalApplet", "AppletKit", "StatusKit", "TerminalSurface", "Theme", "WindowKit",
         "Preferences", "AppletTestSupport", "ScriptHost", "ScriptWire", "DefaultsTestSupport",
         "SourceAccess",
+        "ControllerPackage",
       ]),
     .testTarget(
       name: "SettingsKitTests", dependencies: ["SettingsKit", "Preferences", "DefaultsTestSupport"]),

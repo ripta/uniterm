@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
+import FileWatchingTestSupport
 import Foundation
 import GeoData
 import MapKit
@@ -23,9 +24,15 @@ final class MapAlertsTests: XCTestCase {
   private func restored(
     path: URL, host: RecordingHost
   ) throws -> MapViewerApplet {
+    var lookups = SourceLookups.testing()
+
+    // Only the test reports a change. A real watch can report one while the test waits for the
+    // reload, which starts the reload over.
+    lookups.watching = ScriptedFileLooking()
+
     let applet = try MapViewerApplet(
       restoring: MapViewerDescription(path: path.path).appletDescription(),
-      directories: DirectoryResolver.testing(), sources: .testing())
+      directories: DirectoryResolver.testing(), sources: SourceResolver(lookups: lookups))
 
     applet.host = host
 

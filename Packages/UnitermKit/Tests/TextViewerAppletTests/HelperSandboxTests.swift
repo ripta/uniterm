@@ -2,6 +2,8 @@ import AppKit
 import DocumentTestSupport
 import DocumentWire
 import HelperHost
+import LookupWire
+import SourceAccess
 import XCTest
 
 @testable import TextViewerApplet
@@ -102,6 +104,63 @@ final class HelperSandboxTests: XCTestCase {
       case .failure(let end):
         XCTFail("\(name) did not decode under the sandbox: \(end)")
       }
+    }
+  }
+
+  /// A local copy of `path`, which has no name, as the decoder is given for a file of another drive.
+  private func copied(_ file: URL) throws -> OpenedDocumentFile {
+    let descriptor = open(file.path, O_RDONLY)
+
+    XCTAssertGreaterThanOrEqual(descriptor, 0, "the fixture could not be opened")
+
+    let source = LookupFile(descriptor: descriptor, device: 1)
+    let size = try Data(contentsOf: file).count
+    let copy = try LocalCopy.make(of: source, path: file.path, size: size, limit: size)
+    var found = stat()
+
+    XCTAssertEqual(copy.file.withDescriptor { fstat($0, &found) }, 0)
+    XCTAssertEqual(found.st_nlink, 0)
+
+    return OpenedDocumentFile(owning: copy.file, path: file.path, size: copy.size)
+  }
+
+  /// Catches a sandbox that will not read or map a passed file which has no name, under which no
+  /// document of a network drive would open.
+  func testTheShippedSandboxReadsALocalCopyThatHasNoName() async throws {
+    guard let helper = shippedHelper else {
+      throw XCTSkip(
+        "UNITERM_DOCUMENT_HELPER names no shipped helper. Run make test-helper-sandbox.")
+    }
+
+    let scratch = try Scratch(self)
+    let cases: [(String, Data, DocumentKind)] = [
+      ("rtf", try DocumentFixtures.rtf(body: "copied text", heading: "Title"), .rtf),
+      ("doc", try DocumentFixtures.doc(body: "copied text", heading: "Title"), .word97),
+      ("docx", try DocumentFixtures.docx(body: "copied text", heading: "Title"), .wordXML),
+    ]
+
+    for (name, data, kind) in cases {
+      let file = try scratch.write("copied.\(name)", data)
+      let job = DocumentHelperJob(
+        settings: Harness.settings(location: HelperLocation(url: helper)))
+
+      switch await job.run(kind: kind, file: try copied(file)) {
+      case .success(let reply):
+        let decoded = try await DocumentReplyDecoder.decode(reply, limits: .standard).get()
+
+        XCTAssertTrue(decoded.text.string.contains("copied text"), name)
+
+      case .failure(let end):
+        XCTFail("a copy of a \(name) file did not decode under the sandbox: \(end)")
+      }
+    }
+
+    let pdf = try scratch.write("copied.pdf", DocumentFixtures.pdfWithOutline())
+    let job = DocumentHelperJob(settings: Harness.settings(location: HelperLocation(url: helper)))
+
+    switch await job.pageIndex(file: try copied(pdf)) {
+    case .success(let index): XCTAssertEqual(index.pageCount, 3)
+    case .failure(let end): XCTFail("a copy was not indexed under the sandbox: \(end)")
     }
   }
 

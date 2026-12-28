@@ -396,10 +396,10 @@ final class MapSaveRaceTests: XCTestCase {
     var asked = 0
 
     Self.write("First", to: file)
-    tab.readOnDisk = { path in
+    tab.readOnDisk = { _, read in
       if SaveMark.inSave, !reads.first() { await reread.wait() }
 
-      return await MapTab.readSavedFile(at: path)
+      return await read()
     }
     rig.applet.resolveConflict = { _, _ in
       asked += 1

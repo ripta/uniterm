@@ -7,6 +7,7 @@ import LookupWire
 import SourceAccess
 import SourceTestSupport
 import XCTest
+import os
 
 @testable import MapViewerApplet
 
@@ -64,6 +65,50 @@ final class MapTryAgainTests: XCTestCase {
 
     XCTAssertEqual(applet.document, try Data(contentsOf: file))
     XCTAssertEqual(host.confirmations.count, 2)
+  }
+
+  /// Catches a Try Again of a restored map, whose file was found and then could not be read, that
+  /// moves the map off the region it was saved with.
+  func testTryingAgainAfterAReadGotNoAnswerKeepsTheSavedRegion() async throws {
+    let scratch = try GeoScratch(self)
+    let file = try scratch.write(
+      "a.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
+    let region = try XCTUnwrap(
+      GeoRegion(
+        center: GeoCoordinate(latitude: 40, longitude: 40),
+        span: GeoSpan(latitudeDelta: 2, longitudeDelta: 2)))
+    let answers = OSAllocatedUnfairLock(initialState: false)
+    let real = FolderAccess.testing()
+    var lookups = SourceLookups.testing()
+
+    lookups.folders = real
+    lookups.folders.open = { path, ask in
+      guard answers.withLock({ $0 }) else {
+        return .failure(.unchecked(path: path, reason: "The drive did not answer."))
+      }
+
+      return await real.open(path, ask)
+    }
+
+    let applet = try MapViewerApplet(
+      restoring: MapViewerDescription(region: region, path: file.path).appletDescription(),
+      directories: DirectoryResolver.testing(), sources: SourceResolver(lookups: lookups))
+    let host = RecordingHost()
+
+    applet.host = host
+    hosts.append(host)
+    applets.append(applet)
+    applet.start(origin: .restore)
+    await applet.opening?.value
+
+    XCTAssertTrue(applet.canTryAgain)
+
+    answers.withLock { $0 = true }
+    applet.tryAgain()
+    await applet.opening?.value
+
+    XCTAssertEqual(applet.document, try Data(contentsOf: file))
+    XCTAssertEqual(applet.selected.record.region, region)
   }
 
   private func until(_ done: @MainActor () -> Bool) async throws {

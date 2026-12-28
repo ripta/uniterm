@@ -293,9 +293,9 @@ final class MapPinEditingTests: XCTestCase {
     }
 
     let gate = ReadGate()
-    applet.readOnDisk = { path in
+    applet.readOnDisk = { _, read in
       await gate.wait()
-      return await MapTab.readSavedFile(at: path)
+      return await read()
     }
 
     let saving = Task { await applet.save() }
@@ -386,8 +386,15 @@ final class MapPinEditingTests: XCTestCase {
   func testAChangeOnDiskReloadsACleanPaneAndWarnsAnEditedOne() async throws {
     let scratch = try GeoScratch(self)
     let file = try mixedFile(scratch)
+    var lookups = SourceLookups.testing()
+
+    // Only the test reports a change. A report from a real watch could start the reload over while
+    // the test goes on.
+    lookups.watching = ScriptedFileLooking()
+
     let applet = MapViewerApplet(
-      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
+      startDirectory: nil, directories: DirectoryResolver.testing(),
+      sources: SourceResolver(lookups: lookups))
     await load(applet, file)
 
     try Data(GeoFixtures.collection([GeoFixtures.point("C", 3, 3)]).utf8).write(to: file)
@@ -425,10 +432,10 @@ final class MapPinEditingTests: XCTestCase {
 
     let gate = ReadGate()
     let reads = ReadCount()
-    applet.readOnDisk = { path in
+    applet.readOnDisk = { _, read in
       await reads.add()
       await gate.wait()
-      return await MapTab.readSavedFile(at: path)
+      return await read()
     }
 
     try Data(GeoFixtures.collection([GeoFixtures.point("C", 3, 3)]).utf8).write(to: file)

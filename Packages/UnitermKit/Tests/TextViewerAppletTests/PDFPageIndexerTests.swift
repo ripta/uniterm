@@ -2,6 +2,8 @@ import Darwin
 import DocumentTestSupport
 import DocumentWire
 import HelperHost
+import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import TextViewerApplet
@@ -60,6 +62,42 @@ final class PDFPageIndexerTests: XCTestCase {
 
     XCTAssertEqual(garbage, PDFPageIndexer.text(for: .unreadable))
     XCTAssertTrue(garbage.contains("not a PDF"), garbage)
+  }
+
+  /// Catches an index that looks at a program's file outside its drive's turns, on the main thread
+  /// where a drive that does not answer stops the app, and a cancelled one that stays in line.
+  func testAnIndexWaitsItsDrivesTurnAndCancellingItLeavesTheLine() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("deck.pdf", DocumentFixtures.pdfWithOutline())
+    let descriptor = open(file.path, O_RDONLY)
+    defer { close(descriptor) }
+
+    var found = stat()
+    XCTAssertEqual(fstat(descriptor, &found), 0)
+
+    let reads = DriveReads()
+    let held = await HeldDrive(reads, device: FileIdentity(found).device)
+    let settings = settings()
+
+    func start() -> Task<Result<PDFPageIndexResult, PDFPageIndexFailure>, Never> {
+      Task { @MainActor in
+        await PDFPageIndexer.index(descriptor: descriptor, settings: settings, reads: reads)
+      }
+    }
+
+    let cancelled = start()
+    let waiting = start()
+    let inLine = await Harness.eventually { reads.waiting == 2 }
+    XCTAssertTrue(inLine)
+
+    cancelled.cancel()
+    let answered = await cancelled.value
+    XCTAssertEqual(answered, .failure(.cancelled))
+
+    await held.release()
+    let result = await waiting.value
+    XCTAssertEqual(try result.get().pageCount, 3)
+    XCTAssertEqual(reads.held, 0)
   }
 
   /// Catches helper bytes reaching the user. Each way a helper can end has one fixed text, and the

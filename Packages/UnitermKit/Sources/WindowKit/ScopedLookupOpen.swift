@@ -317,8 +317,8 @@ struct ScopedLookupOpen {
     return .success(
       OpenedPath(
         passed: file, kind: kind, contentType: opened.info.contentType,
-        identity: FileIdentity(device: opened.info.device, inode: opened.info.inode), scope: scope,
-        protected: protected, roots: roots))
+        identity: FileIdentity(device: opened.info.device, inode: opened.info.inode),
+        realPath: real, scope: scope, protected: protected, roots: roots))
   }
 
   /// Whether the system names what it opened by the approved path. The data volume's folders have

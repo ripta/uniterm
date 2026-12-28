@@ -122,7 +122,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     self.init(
       first: DataTab(
         record: DataViewerDescription(startDirectory: startDirectory),
-        session: TableSession(budget: budget, pageTarget: pageTarget)),
+        session: TableSession(budget: budget, sources: sources, pageTarget: pageTarget)),
       budget: budget, pageTarget: pageTarget, directories: directories, sources: sources,
       picker: picker,
       pasteboard: pasteboard)
@@ -174,7 +174,8 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     self.init(
       tabs: pane.tabs.map {
         DataTab(
-          restoring: $0, session: TableSession(budget: budget, pageTarget: pageTarget))
+          restoring: $0,
+          session: TableSession(budget: budget, sources: sources, pageTarget: pageTarget))
       },
       selected: pane.selected, closed: pane.closed, budget: budget, pageTarget: pageTarget,
       directories: directories, sources: sources, picker: picker, pasteboard: pasteboard)
@@ -318,7 +319,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   func ensureView(_ tab: DataTab) -> DataViewerView {
     if let view = tab.view { return view }
 
-    let view = DataViewerView(session: tab.session)
+    let view = DataViewerView(session: tab.session, readWait: tab.readWait)
 
     tab.view = view
     wire(view, for: tab)
@@ -328,6 +329,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   }
 
   func wire(_ tab: DataTab) {
+    tab.primary.waiting = tab.driveWaiting
     tab.primary.onChange = { [weak self, weak tab] in
       guard let self, let tab else { return }
 
@@ -479,7 +481,8 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     tab.closePopovers()
 
     let table = NestedTable(
-      bytes: request.bytes, title: request.title, budget: budget, palette: palette,
+      bytes: request.bytes, title: request.title, budget: budget, sources: sources,
+      palette: palette,
       pageTarget: pageTarget, pasteboard: pasteboard)
     table.onNotice = { [weak self] notice in
       guard let self else { return }
@@ -586,8 +589,8 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
         }
 
         tab.primary.load(
-          source.flatMap { $0.isChecked ? .opened($0, resolved.file, sheet: sheet) : nil }
-            ?? .file(resolved.file, sheet: sheet), restoring: query)
+          source.map { .opened($0, resolved.file, sheet: sheet) }
+            ?? .file(resolved.file, sheet: sheet), restoring: query, asking: ask)
 
       // The file was handed over open, so a path that has lost it since still has it to show.
       case .failure(let error):
@@ -600,7 +603,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
 
         tab.primary.load(
           .opened(source, URL(fileURLWithPath: path, isDirectory: false), sheet: sheet),
-          restoring: query)
+          restoring: query, asking: ask)
       }
     }
   }
@@ -613,13 +616,22 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   var canTryAgain: Bool { !closed && selected.canTryAgain }
 
   private func tryAgain(_ tab: DataTab) {
-    guard !closed, tab.canTryAgain, let path = tab.record.path else { return }
+    guard !closed, tab.canTryAgain else { return }
 
-    // A load that could not check the path has its saved view yet to restore.
-    let query = tab.lookupUnanswered ? tab.record.query : nil
+    // A table that kept its rows reads the file again in place.
+    if tab.primary.uncheckedReason != nil {
+      tab.primary.tryAgain()
+      return
+    }
+
+    // What the user has now, read before the open clears it. It is the saved view while the load
+    // that failed had yet to restore it, and a sheet the user had just picked has none.
+    let now = tab.savedRecord
+
+    guard let path = now.path else { return }
 
     open(
-      tab, path: path, bookmark: tab.record.bookmark, restoring: query, sheet: tab.record.sheet,
+      tab, path: path, bookmark: now.bookmark, restoring: now.query, sheet: now.sheet,
       origin: .user, source: tab.source?.retried(atOnce: true), ask: SourceAsk(again: true))
   }
 
@@ -781,6 +793,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
         body(of: tab), filter: query.filter, sort: query.sort, find: findDisplay(of: tab),
         sheets: SheetDisplay(names: session.sheets, selected: session.selectedSheet))
       if tab.canTryAgain { view.offerTryAgain() }
+      view.showNotice(uncheckedNotice(of: session), offersTryAgain: tab.canTryAgain)
       revealCurrentMatch(of: tab, in: view)
     }
 
@@ -830,6 +843,15 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     if !reported.isNone { host?.appletTabsDidChange(self, change: reported) }
   }
 
+  /// What a table says whose rows stayed because its file could not be checked, or nil.
+  private func uncheckedNotice(of session: TableSession) -> String? {
+    guard case .unchecked(let reason)? = session.stopReason else { return nil }
+
+    return Self.uncheckedText(
+      reason, shown: session.snapshot.rowCount.formatted(),
+      of: session.sheets.isEmpty ? "the file" : "the sheet")
+  }
+
   private func body(of tab: DataTab) -> DataViewerBody {
     let session = tab.session
     let title = tab.fileName ?? Self.untitled
@@ -871,6 +893,9 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     case .stoppedAtBudget, .stoppedLowMemory:
       let count = session.snapshot.rowCount
 
+      // Rows with no columns have no table to put the line above.
+      if let text = uncheckedNotice(of: session) { return .message(text) }
+
       if count > 0 {
         return .message(
           "Loading stopped because memory is in short supply. The first \(count.formatted()) \(count == 1 ? "row" : "rows") of \u{201C}\(title)\u{201D} \(count == 1 ? "has" : "have") no columns."
@@ -890,6 +915,11 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
 
   nonisolated static let stoppedBeforeAnyRowText =
     "Loading stopped because memory is in short supply, so no rows are shown."
+
+  nonisolated static func uncheckedText(_ reason: String, shown: String, of whole: String) -> String
+  {
+    "Loading stopped because the file could not be checked. \(reason) Showing the first \(shown) rows of \(whole). Sorting, filtering, and search cover only these rows."
+  }
 
   /// The level of a load that fails. A viewer holds no edits, so a failed load loses no user
   /// work. It leaves the requested content unshown, which is a warning.
@@ -940,6 +970,9 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
         let cover = "Sorting, filtering, and search cover only these rows."
 
         switch session.stopReason {
+        case .unchecked(let reason)?:
+          lines.append(Self.uncheckedText(reason, shown: loaded, of: whole))
+
         case .ceiling?:
           lines.append(
             "Loading stopped because the open files together reached the memory limit. Showing the first \(loaded) rows of \(whole). \(cover) Open the file again to load it."

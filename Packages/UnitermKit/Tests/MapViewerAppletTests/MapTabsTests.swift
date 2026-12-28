@@ -4,6 +4,7 @@ import AppletTestSupport
 import DirectoryTestSupport
 import Foundation
 import GeoData
+import SourceAccess
 import SourceTestSupport
 import XCTest
 
@@ -64,6 +65,44 @@ final class MapTabsTests: XCTestCase {
     pane.select(pane.tabs[position])
     pane.addPin(at: GeoCoordinate(latitude: 5, longitude: 5))
     await pane.tabs[position].editing?.value
+  }
+
+  // MARK: Turns
+
+  /// Catches a tab the viewers' shared add path opens that reads outside its drive's turns.
+  func testAnAddedTabReadsInItsDrivesTurn() async throws {
+    let reads = DriveReads()
+    let pane = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(),
+      sources: SourceResolver(lookups: .testing(), reads: reads))
+
+    pane.host = RecordingHost()
+    panes.append(pane)
+
+    let file = try write("a.geojson")
+    var found = stat()
+
+    XCTAssertEqual(stat(file.path, &found), 0)
+
+    let held = await HeldDrive(reads, device: FileIdentity(found).device)
+
+    pane.addTab(opening: file, startDirectory: scratch.url.path, for: nil)
+
+    let deadline = ContinuousClock.now + .seconds(10)
+
+    while reads.waiting == 0, ContinuousClock.now < deadline { await Task.yield() }
+
+    XCTAssertEqual(reads.waiting, 1)
+    XCTAssertEqual(pane.filePinsShown.count, 0)
+
+    await held.release()
+    await pane.selected.untilSettled()
+
+    XCTAssertEqual(pane.filePinsShown.map(\.label), ["a.geojson"])
+
+    while reads.held > 0, ContinuousClock.now < deadline { await Task.yield() }
+
+    XCTAssertEqual(reads.held, 0)
   }
 
   // MARK: Adding
@@ -466,7 +505,7 @@ final class MapTabsTests: XCTestCase {
     let holds = names.map { script.hold($0) }
 
     pane.host = host
-    pane.readDocument = { await script.read($0, $1) }
+    pane.readDocument = { await script.read($0, $1, $2) }
     panes.append(pane)
 
     TabReportReplayer.attach(to: host, for: pane) { XCTFail($0) }
@@ -510,7 +549,7 @@ final class MapTabsTests: XCTestCase {
     let holds = names.map { script.hold($0) }
 
     pane.host = host
-    pane.readDocument = { await script.read($0, $1) }
+    pane.readDocument = { await script.read($0, $1, $2) }
     panes.append(pane)
 
     TabReportReplayer.attach(to: host, for: pane) { XCTFail($0) }

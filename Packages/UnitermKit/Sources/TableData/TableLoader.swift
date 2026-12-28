@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import SourceAccess
+import Synchronization
 
 /// Where a table's rows come from. A file is the usual source. A nested value that a cell holds
 /// loads from memory through the same entry point, with no file behind it. A byte stream joins when
@@ -11,7 +12,7 @@ public enum TableSource: Sendable, Equatable {
   case file(URL, sheet: String? = nil)
 
   /// A file that was checked and opened for this open. Its first read reads that file, and `URL`
-  /// is its path, which every later read goes by.
+  /// is its path, at which the helper of its drive opens every later read.
   case opened(SourceFile, URL, sheet: String? = nil)
 
   /// A JSON value that a nested cell holds, shown as a table of its own. `name` stands in for a
@@ -65,16 +66,47 @@ public enum LoadEvent: Sendable {
   case snapshot(TableSnapshot, LoadProgress)
   case finished(TableSnapshot, LoadEnd, LoadProgress)
 
-  /// Which file the load reads, and whether its path holds that file now. A checked file's path may
-  /// hold another.
-  case read(FileIdentity, stillAtPath: Bool)
+  /// Which file the load reads.
+  case read(FileIdentity)
+
+  /// The path of a handed file holds another file than the one read. It may come after `finished`.
+  case pathReplaced
+}
+
+/// One load of a session, as its loader runs it: what to read, the budget it reads under, and the
+/// turn it takes on its file's drive.
+public struct TableRead: Sendable {
+  /// What the rows come from.
+  public enum Content: Sendable {
+    /// A file, with what gives it open. `checksPath` is set for a file that was handed over open,
+    /// whose path may hold another file by now.
+    case file(URL, sheet: String?, from: SourceFile, checksPath: Bool)
+
+    case embeddedJSON(name: String, bytes: [UInt8])
+  }
+
+  public let content: Content
+  public let lease: TableBudget.Lease
+  public let pageTarget: Int
+  public let kind: ReadKind
+
+  /// Gives the read its turn on a drive, and says what a path holds.
+  let sources: SourceResolver
+  let isSelected: @MainActor () -> Bool
+  let waiting: DriveWaiting?
+
+  /// The file the rows come from, or nil for a value held in memory.
+  public var url: URL? {
+    if case .file(let url, _, _, _) = content { return url }
+
+    return nil
+  }
 }
 
 /// Reads a source into a snapshot of rows, off the main thread, under a memory budget.
 ///
-/// The loader opens regular files only. A FIFO, a device, or a socket is refused after the open and
-/// before any read, and the open itself never blocks, so a stalled path cannot hold a pane. The
-/// rows go into pages of about `pageTarget` bytes. Each page reserves its cost from the lease when
+/// The loader reads regular files only. A FIFO, a device, or a socket is refused before any read.
+/// The rows go into pages of about `pageTarget` bytes. Each page reserves its cost from the lease when
 /// it seals. A page the budget refuses is dropped, and the load ends with the pages before it.
 public enum TableLoader {
   /// The size at which the row page being filled seals.
@@ -83,30 +115,84 @@ public enum TableLoader {
   /// The least time between two snapshots of a running load.
   static let snapshotInterval = Duration.milliseconds(100)
 
-  @concurrent
-  public static func load(
-    _ source: TableSource, lease: TableBudget.Lease, pageTarget: Int = defaultPageTarget,
-    emit: @escaping @Sendable (LoadEvent) -> Void
-  ) async {
-    var checked: CheckedFile?
+  /// Runs one load of a session. A value held in memory is parsed on Swift's shared threads. A
+  /// file is read on a thread of its drive, in one of the drive's places, which the load keeps until
+  /// its last chunk is parsed. The helper of the drive opens it, so nothing here goes by the path.
+  ///
+  /// The path of a handed file may hold another file by the time it is read, on another drive than
+  /// the file's. The helper is asked beside the read, once the load has its place, and the load
+  /// returns when it has answered.
+  @MainActor
+  public static func load(_ read: TableRead, emit: @escaping @Sendable (LoadEvent) -> Void) async {
+    switch read.content {
+    case .embeddedJSON(let name, let bytes):
+      await parse(embedded: bytes, name: name, for: read, emit: emit)
 
-    if case .opened(let handed, _, _) = source {
+    case .file(let url, let sheet, let file, let checksPath):
+      let lease = read.lease
+      let target = read.pageTarget
+      let pages = LoadedPages()
+      let look = PathLook()
+      let sources = read.sources
+
       do {
-        checked = try await handed.take()
-      } catch {
-        let url = handed.url
-        let reason = (error as? SourceUncheckedError)?.reason ?? error.localizedDescription
+        // A read that is stuck on its drive outlives the cancel, so its rows are let go here.
+        try await withTaskCancellationHandler {
+          try await sources.reads.read(
+            file, as: read.kind, isSelected: read.isSelected, waiting: read.waiting
+          ) { checked, turn in
+            loadBlocking(
+              .file(url, sheet: sheet), lease: lease, pageTarget: target, limits: .standard,
+              checked: checked, pages: pages, isCancelled: { turn.isCancelled }
+            ) { event in
+              emit(event)
 
-        emit(
-          .finished(
-            .empty, .failed(.unreadable(path: url.path, reason: reason)), LoadProgress()))
-        return
+              // No answer says nothing, and neither does a path that holds nothing now.
+              if checksPath, case .read(let identity) = event {
+                look.start {
+                  if let there = await sources.identity(at: url.path), there != identity {
+                    emit(.pathReplaced)
+                  }
+                }
+              }
+            }
+          }
+
+          await look.answered()
+        } onCancel: {
+          pages.drop()
+          look.cancel()
+        }
+      } catch {
+        let end: LoadEnd
+
+        switch error {
+        case is CancellationError:
+          end = .cancelled
+
+        case let error as SourceAccessError:
+          end = .failed(TableLoadError(error))
+
+        case let error as SourceUncheckedError:
+          end = .failed(.unchecked(path: url.path, reason: error.reason))
+
+        default:
+          end = .failed(.unreadable(path: url.path, reason: error.localizedDescription))
+        }
+
+        emit(.finished(.empty, end, LoadProgress()))
       }
     }
+  }
 
+  @concurrent
+  private static func parse(
+    embedded bytes: [UInt8], name: String, for read: TableRead,
+    emit: @escaping @Sendable (LoadEvent) -> Void
+  ) async {
     loadBlocking(
-      source, lease: lease, pageTarget: pageTarget, limits: .standard, checked: checked,
-      isCancelled: { Task.isCancelled }, emit: emit)
+      .embeddedJSON(name: name, bytes: bytes), lease: read.lease, pageTarget: read.pageTarget,
+      limits: .standard, isCancelled: { Task.isCancelled }, emit: emit)
   }
 
   /// The same load with the spreadsheet caps spelled out. Tests and the fuzzer shrink them to
@@ -114,14 +200,16 @@ public enum TableLoader {
   static func loadBlocking(
     _ source: TableSource, lease: TableBudget.Lease, pageTarget: Int = defaultPageTarget,
     limits: SpreadsheetLimits, checked: CheckedFile? = nil,
-    isCancelled: @escaping () -> Bool = { false }, emit: @escaping (LoadEvent) -> Void
+    pages: LoadedPages = LoadedPages(), isCancelled: @escaping @Sendable () -> Bool = { false },
+    emit: @escaping (LoadEvent) -> Void
   ) {
     var run = LoadRun(
-      lease: lease, pageTarget: pageTarget, limits: limits, isCancelled: isCancelled, emit: emit)
+      lease: lease, pageTarget: pageTarget, limits: limits, loaded: pages,
+      isCancelled: isCancelled, emit: emit)
 
     switch source {
     case .file(let url, let sheet):
-      run.load(file: url, sheet: sheet)
+      run.load(file: url, sheet: sheet, checked: checked)
 
     case .opened(_, let url, let sheet):
       run.load(file: url, sheet: sheet, checked: checked)
@@ -134,7 +222,7 @@ public enum TableLoader {
   /// The same load on the calling thread. Tests and the fuzzer call it directly.
   public static func loadBlocking(
     _ source: TableSource, lease: TableBudget.Lease, pageTarget: Int = defaultPageTarget,
-    isCancelled: @escaping () -> Bool = { false }, emit: @escaping (LoadEvent) -> Void
+    isCancelled: @escaping @Sendable () -> Bool = { false }, emit: @escaping (LoadEvent) -> Void
   ) {
     loadBlocking(
       source, lease: lease, pageTarget: pageTarget, limits: .standard, isCancelled: isCancelled,
@@ -142,14 +230,60 @@ public enum TableLoader {
   }
 }
 
+/// The look at a handed file's path, which runs beside the read and is withdrawn with the load.
+private final class PathLook: Sendable {
+  private let held = Mutex<(task: Task<Void, Never>?, isCancelled: Bool)>((nil, false))
+
+  func start(_ look: @escaping @Sendable () async -> Void) {
+    held.withLock { held in
+      if !held.isCancelled { held.task = Task { await look() } }
+    }
+  }
+
+  func answered() async {
+    await held.withLock { $0.task }?.value
+  }
+
+  func cancel() {
+    held.withLock { held in
+      held.isCancelled = true
+      held.task?.cancel()
+    }
+  }
+}
+
+/// The sealed pages of one load, which a cancel empties from outside the thread that fills them.
+/// Only the page being filled and the chunk being parsed stay with a read that is stuck. Nothing
+/// counts the pages once the load is cancelled, so a drive that never answers cannot use up the
+/// memory that other loads get.
+final class LoadedPages: Sendable {
+  private let held = Mutex<(pages: [RowPage], isDropped: Bool)>(([], false))
+
+  var all: [RowPage] { held.withLock { $0.pages } }
+
+  func append(_ page: RowPage) {
+    held.withLock { held in
+      if !held.isDropped { held.pages.append(page) }
+    }
+  }
+
+  func drop() {
+    held.withLock { $0 = ([], true) }
+  }
+}
+
 struct LoadRun {
   let lease: TableBudget.Lease
   let pageTarget: Int
   let limits: SpreadsheetLimits
-  let isCancelled: () -> Bool
+  let isCancelled: @Sendable () -> Bool
   let emit: (LoadEvent) -> Void
 
-  var pages: [RowPage] = []
+  private let loaded: LoadedPages
+
+  /// The sealed pages.
+  var pages: [RowPage] { loaded.all }
+
   var builder = RowPageBuilder()
   var progress = LoadProgress()
   var end: LoadEnd?
@@ -166,9 +300,10 @@ struct LoadRun {
   var sheet = SheetReadState()
 
   init(
-    lease: TableBudget.Lease, pageTarget: Int, limits: SpreadsheetLimits,
-    isCancelled: @escaping () -> Bool, emit: @escaping (LoadEvent) -> Void
+    lease: TableBudget.Lease, pageTarget: Int, limits: SpreadsheetLimits, loaded: LoadedPages,
+    isCancelled: @escaping @Sendable () -> Bool, emit: @escaping (LoadEvent) -> Void
   ) {
+    self.loaded = loaded
     self.lease = lease
     self.pageTarget = pageTarget
     self.limits = limits
@@ -176,7 +311,7 @@ struct LoadRun {
     self.emit = emit
   }
 
-  mutating func load(file url: URL, sheet: String?, checked: CheckedFile? = nil) {
+  mutating func load(file url: URL, sheet: String?, checked: CheckedFile?) {
     let path = url.path
     let ext = url.pathExtension.lowercased()
 
@@ -215,12 +350,7 @@ struct LoadRun {
     var status = stat()
 
     if fstat(descriptor, &status) == 0 {
-      let identity = FileIdentity(status)
-
-      // A path that holds nothing now was left, not replaced.
-      let replaced = checked != nil && FileIdentity.at(path: path).map { $0 != identity } == true
-
-      emit(.read(identity, stillAtPath: !replaced))
+      emit(.read(FileIdentity(status)))
     }
 
     switch Format.of(extension: ext) {
@@ -274,11 +404,6 @@ struct LoadRun {
     var raw: [UInt8] = []
 
     while !atEnd, end == nil {
-      if isCancelled() {
-        finish(.cancelled)
-        return
-      }
-
       raw.removeAll(keepingCapacity: true)
 
       guard let count = fill(descriptor, &chunk, into: &raw, path: path) else { return }
@@ -298,11 +423,16 @@ struct LoadRun {
     finish(.completed)
   }
 
-  /// Reads one chunk and appends it to `bytes`. Returns the count, or nil after the load has ended
-  /// with the read's error.
+  /// Reads one chunk and appends it to `bytes`. Returns the count, or nil after the load has ended,
+  /// with the read's error or because it was cancelled.
   mutating func fill(
     _ descriptor: Int32, _ chunk: inout [UInt8], into bytes: inout [UInt8], path: String
   ) -> Int? {
+    if isCancelled() {
+      finish(.cancelled)
+      return nil
+    }
+
     while true {
       // No read position moves, since a passed descriptor shares its position with every copy.
       let count = chunk.withUnsafeMutableBytes {
@@ -388,7 +518,7 @@ struct LoadRun {
 
     switch lease.reserve(page.cost) {
     case .granted:
-      pages.append(page)
+      loaded.append(page)
       builder.reset()
       return true
 

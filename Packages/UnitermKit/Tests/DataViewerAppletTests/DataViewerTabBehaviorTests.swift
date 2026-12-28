@@ -282,10 +282,10 @@ final class DataViewerTabBehaviorTests: XCTestCase {
 
   // MARK: The selected flag
 
-  /// Catches a session that competes for the load gate as selected when its tab is hidden. Every
+  /// Catches a session that competes for a drive's place as selected when its tab is hidden. Every
   /// session says whether its tab is the selected one, wherever the tab came from: a new pane, an
-  /// add, a select, a reopen with or without a select, and a restore. The gate's order under that
-  /// flag is proved in `TableLoadGateTests` and `TablePressureTests`.
+  /// add, a select, a reopen with or without a select, and a restore. The order under that flag is
+  /// proved in `TableDriveReadTests` and `DriveReadsTests`.
   func testOnlyTheSelectedTabsSessionCompetesAsSelected() async throws {
     let rig = try await rig()
     let applet = rig.applet

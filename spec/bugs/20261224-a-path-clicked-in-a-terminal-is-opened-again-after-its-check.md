@@ -50,12 +50,7 @@ What is left:
 
 ## Design Call
 
-Whether a clicked file should follow its path at all is for the user to decide. Nothing is built for it yet.
+The user decided on 2026-12-27 that a tab opened by a click follows its path like any other tab, with no rule of its own
+for a click or a link. That is what the text and map viewers do now. UTERM-090 brings the data and image viewers in line.
 
-1. A tab opened by a click follows its path like any other tab. This is what happens now.
-2. A tab opened by a click follows its path only while no link is on the way, and otherwise keeps what it read and says
-   so.
-3. A tab opened by a click never follows its path. It says when the path holds another file, and reads it only when the
-   user asks.
-
-A clicked folder needs a call of its own: the File Explorer and the terminal take a path, not an open folder.
+A clicked folder still needs a call of its own: the File Explorer and the terminal take a path, not an open folder.

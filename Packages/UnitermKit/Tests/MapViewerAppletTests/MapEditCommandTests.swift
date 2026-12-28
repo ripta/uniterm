@@ -348,9 +348,9 @@ final class MapEditCommandTests: XCTestCase {
     let reload = try scratch.write("other.geojson", GeoFixtures.collection([]))
     let gate = OpenGate()
 
-    fresh.readDocument = { url, limits in
+    fresh.readDocument = { _, _, parse in
       await gate.wait()
-      return await GeoJSONFileReader.readDocument(url, limits: limits)
+      return await parse()
     }
     fresh.replaceSource(with: reload, startDirectory: scratch.url.path)
     await gate.waitForArrival()

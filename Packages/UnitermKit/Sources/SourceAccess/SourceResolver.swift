@@ -114,8 +114,12 @@ public struct SourceLookups: Sendable {
 public struct SourceResolver: Sendable {
   private let lookups: SourceLookups
 
-  public init(lookups: SourceLookups) {
+  /// The turns that viewers' reads take, one set for the whole app.
+  public let reads: DriveReads
+
+  public init(lookups: SourceLookups, reads: DriveReads = .shared) {
     self.lookups = lookups
+    self.reads = reads
   }
 
   /// How a viewer watches the file it shows.
@@ -123,6 +127,16 @@ public struct SourceResolver: Sendable {
 
   /// How a viewer lists a folder and opens what is in it.
   public var folders: FolderAccess { lookups.folders }
+
+  /// Which file `path` holds now, with links followed, or nil when it holds none or could not be
+  /// checked.
+  public func identity(at path: String) async -> FileIdentity? {
+    guard case .there(let identity, _, _) = await lookups.look(path, SourceAsk()) else {
+      return nil
+    }
+
+    return identity
+  }
 
   /// With `followsBookmark` false, a missing path is missing, and the bookmark only says which
   /// bytes to keep.

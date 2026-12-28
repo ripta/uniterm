@@ -1,3 +1,4 @@
+import SourceTestSupport
 import XCTest
 
 @testable import TableData
@@ -49,7 +50,7 @@ final class TablePressureTests: XCTestCase {
   func testALoadStoppedByPressureWaitsAndReadsAgainAtNormal() async throws {
     let scratch = try Scratch(self)
     let budget = TableBudget(limit: 1 << 30, floor: 3_000)
-    let session = TableSession(budget: budget, pageTarget: 1_000)
+    let session = TableSession(budget: budget, sources: .testing(), pageTarget: 1_000)
 
     budget.setPressureLevel(.warning)
     session.load(.file(try numbered(rows: 3_000, in: scratch)))
@@ -87,12 +88,12 @@ final class TablePressureTests: XCTestCase {
   func testTheFallbackRuleDoesNotWait() async throws {
     let scratch = try Scratch(self)
     let budget = TableBudget(limit: 1 << 30, floor: 1 << 20, policy: .eventFallback)
-    let session = TableSession(budget: budget, pageTarget: 1_000)
+    let session = TableSession(budget: budget, sources: .testing(), pageTarget: 1_000)
     let file = try numbered(rows: 20_000, in: scratch)
 
-    session.loader = { source, lease, target, emit in
+    session.loader = { read, emit in
       budget.setPressureLevel(.warning)
-      await TableLoader.load(source, lease: lease, pageTarget: target, emit: emit)
+      await TableLoader.load(read, emit: emit)
     }
 
     session.load(.file(file))
@@ -111,7 +112,7 @@ final class TablePressureTests: XCTestCase {
   func testARestartSaysTheFileWasReplacedOnlyOnceItShowsItsRows() async throws {
     let scratch = try Scratch(self)
     let budget = TableBudget(limit: 1 << 30, floor: 3_000)
-    let session = TableSession(budget: budget, pageTarget: 1_000)
+    let session = TableSession(budget: budget, sources: .testing(), pageTarget: 1_000)
     let file = try numbered(rows: 3_000, in: scratch)
 
     budget.setPressureLevel(.warning)
@@ -146,7 +147,7 @@ final class TablePressureTests: XCTestCase {
   func testAStopAtTheCeilingNamesItAndDoesNotResume() async throws {
     let scratch = try Scratch(self)
     let budget = TableBudget(limit: 1 << 30, floor: 1_000, ceiling: 30_000)
-    let session = TableSession(budget: budget, pageTarget: 1_000)
+    let session = TableSession(budget: budget, sources: .testing(), pageTarget: 1_000)
 
     session.load(.file(try numbered(rows: 20_000, in: scratch)))
 
@@ -163,7 +164,7 @@ final class TablePressureTests: XCTestCase {
   func testASortSkippedForPressureRunsAtNormal() async throws {
     let scratch = try Scratch(self)
     let budget = TableBudget(limit: 1 << 30, floor: 0)
-    let session = TableSession(budget: budget, pageTarget: 1_000)
+    let session = TableSession(budget: budget, sources: .testing(), pageTarget: 1_000)
 
     session.load(.file(try numbered(rows: 500, in: scratch)))
     await settle(session) { session.phase == .loaded }
@@ -193,7 +194,9 @@ final class TablePressureTests: XCTestCase {
 
     for policy in [TableBudget.Policy.stateGuard, .eventFallback] {
       let budget = TableBudget(limit: 1 << 30, floor: 0, policy: policy)
-      let sessions = (0..<2).map { _ in TableSession(budget: budget, pageTarget: 1_000) }
+      let sessions = (0..<2).map { _ in
+        TableSession(budget: budget, sources: .testing(), pageTarget: 1_000)
+      }
 
       for session in sessions {
         session.load(.file(file))
@@ -220,7 +223,7 @@ final class TablePressureTests: XCTestCase {
   func testAFilterRunsUnderPressure() async throws {
     let scratch = try Scratch(self)
     let budget = TableBudget(limit: 1 << 30, floor: 0)
-    let session = TableSession(budget: budget, pageTarget: 1_000)
+    let session = TableSession(budget: budget, sources: .testing(), pageTarget: 1_000)
 
     session.load(.file(try numbered(rows: 500, in: scratch)))
     await settle(session) { session.phase == .loaded }
@@ -239,7 +242,7 @@ final class TablePressureTests: XCTestCase {
   func testASmallFileLoadsUnderPressure() async throws {
     let scratch = try Scratch(self)
     let budget = TableBudget(limit: 1 << 30, floor: 1 << 20)
-    let session = TableSession(budget: budget)
+    let session = TableSession(budget: budget, sources: .testing())
 
     budget.setPressureLevel(.critical)
     session.load(.file(try numbered(rows: 50, in: scratch)))
@@ -248,89 +251,5 @@ final class TablePressureTests: XCTestCase {
 
     XCTAssertEqual(session.snapshot.rowCount, 50)
     XCTAssertFalse(session.isWaitingForMemory)
-  }
-
-  /// Catches a session that does not hand its selected flag to the gate. A session starts
-  /// unselected. With one place held, the session marked selected starts before an older one that
-  /// is not. The gate's own ordering is proved in `TableLoadGateTests`.
-  func testTheGateStartsTheSelectedSessionFirst() async throws {
-    let scratch = try Scratch(self)
-    let budget = TableBudget(limit: 1 << 30, floor: 1 << 20, concurrentLoads: 1)
-    let hold = HeldReads(holding: ["first"])
-
-    func session(_ name: String) -> TableSession {
-      let session = TableSession(budget: budget)
-
-      session.loader = { source, lease, target, emit in
-        await hold.read(name)
-        await TableLoader.load(source, lease: lease, pageTarget: target, emit: emit)
-      }
-
-      return session
-    }
-
-    let first = session("first")
-    let hidden = session("hidden")
-    let shown = session("shown")
-
-    XCTAssertFalse(hidden.isSelected)
-
-    shown.isSelected = true
-
-    let file = try numbered(rows: 10, in: scratch)
-
-    first.load(.file(file))
-    hidden.load(.file(file))
-    shown.load(.file(file))
-
-    XCTAssertEqual(budget.loadGate.active, 1)
-    XCTAssertEqual(budget.loadGate.waiting, 2)
-
-    hold.release("first")
-
-    await settle(hidden) { hidden.phase == .loaded }
-    await settle(shown) { shown.phase == .loaded }
-
-    XCTAssertEqual(hold.order, ["first", "shown", "hidden"])
-  }
-}
-
-/// Holds the named reads open until the test releases them, and records the order every read began
-/// in. A read that is not named goes through.
-final class HeldReads: @unchecked Sendable {
-  private let lock = NSLock()
-  private let held: Set<String>
-  private var started: [String] = []
-  private var released: Set<String> = []
-  private var waiting: [String: CheckedContinuation<Void, Never>] = [:]
-
-  init(holding held: Set<String>) {
-    self.held = held
-  }
-
-  var order: [String] { lock.withLock { started } }
-
-  func read(_ name: String) async {
-    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-      let ready = lock.withLock { () -> Bool in
-        started.append(name)
-
-        if !held.contains(name) || released.contains(name) { return true }
-
-        waiting[name] = continuation
-        return false
-      }
-
-      if ready { continuation.resume() }
-    }
-  }
-
-  func release(_ name: String) {
-    let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
-      released.insert(name)
-      return waiting.removeValue(forKey: name)
-    }
-
-    continuation?.resume()
   }
 }

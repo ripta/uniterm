@@ -18,24 +18,14 @@ enum PDFLoadError: Error, Equatable, Sendable {
 }
 
 /// Loads a PDF from bytes read in full, so a file rewritten in place while it shows never feeds
-/// CoreGraphics truncated bytes. The read opens the file, accepts only a regular file, and counts
-/// the bytes against the cap.
+/// CoreGraphics truncated bytes. The read accepts only a regular file, and counts the bytes
+/// against the cap.
 enum PDFLoading {
-  @concurrent
-  static func load(path: String, limit: Int, checked: CheckedFile? = nil) async -> Result<
-    LoadedPDF, PDFLoadError
-  > {
-    loadBlocking(path: path, limit: limit, checked: checked)
-  }
-
-  static func loadBlocking(path: String, limit: Int, checked: CheckedFile? = nil) -> Result<
-    LoadedPDF, PDFLoadError
-  > {
-    let read =
-      checked.map { RegularFile.readAll($0, path: path, limit: limit) }
-      ?? RegularFile.readAll(path: path, limit: limit)
-
-    switch read {
+  /// It reads the file's drive, so it runs inside the file's turn.
+  static func load(
+    _ checked: CheckedFile, path: String, limit: Int, isCancelled: () -> Bool = { false }
+  ) -> Result<LoadedPDF, PDFLoadError> {
+    switch RegularFile.readAll(checked, path: path, limit: limit, isCancelled: isCancelled) {
     case .failure(let error):
       return .failure(.read(error))
 

@@ -1,3 +1,4 @@
+import SourceTestSupport
 import XCTest
 
 @testable import TableData
@@ -36,7 +37,8 @@ final class TableSessionTests: XCTestCase {
   /// Catches a session that never finishes, or one that shows a different count than the file holds.
   func testALoadEndsLoadedWithEveryRow() async throws {
     let scratch = try Scratch(self)
-    let session = TableSession(budget: TableBudget(limit: 1 << 30, floor: 1 << 20))
+    let session = TableSession(
+      budget: TableBudget(limit: 1 << 30, floor: 1 << 20), sources: .testing())
 
     session.load(.file(try numbered(rows: 50, in: scratch)))
 
@@ -51,7 +53,8 @@ final class TableSessionTests: XCTestCase {
   /// absent column is dropped and the filter stays.
   func testARestoredQueryWaitsForTheLoadAndDropsAnAbsentColumn() async throws {
     let scratch = try Scratch(self)
-    let session = TableSession(budget: TableBudget(limit: 1 << 30, floor: 1 << 20))
+    let session = TableSession(
+      budget: TableBudget(limit: 1 << 30, floor: 1 << 20), sources: .testing())
     let file = try numbered(rows: 30, in: scratch)
 
     session.load(
@@ -84,7 +87,7 @@ final class TableSessionTests: XCTestCase {
   func testRowsArrivingUnderASortNeverShowOutOfOrder() async throws {
     let scratch = try Scratch(self)
     let session = TableSession(
-      budget: TableBudget(limit: 1 << 30, floor: 1 << 20), pageTarget: 2_000)
+      budget: TableBudget(limit: 1 << 30, floor: 1 << 20), sources: .testing(), pageTarget: 2_000)
     let file = try numbered(rows: 60_000, in: scratch)
     var violations = 0
     var observed = 0
@@ -123,7 +126,8 @@ final class TableSessionTests: XCTestCase {
   /// writing rows into the new table.
   func testOpeningAnotherFileClearsTheQueryAndTheOldRows() async throws {
     let scratch = try Scratch(self)
-    let session = TableSession(budget: TableBudget(limit: 1 << 30, floor: 1 << 20))
+    let session = TableSession(
+      budget: TableBudget(limit: 1 << 30, floor: 1 << 20), sources: .testing())
 
     session.load(.file(try numbered(rows: 40, in: scratch, name: "a.csv")))
     _ = await until(session) { session.phase == .loaded }
@@ -146,7 +150,7 @@ final class TableSessionTests: XCTestCase {
   func testClosingFreesTheBudgetAtOnce() async throws {
     let scratch = try Scratch(self)
     let budget = TableBudget(limit: 1 << 30, floor: 1 << 20)
-    let session = TableSession(budget: budget, pageTarget: 1_000)
+    let session = TableSession(budget: budget, sources: .testing(), pageTarget: 1_000)
 
     session.load(.file(try numbered(rows: 20_000, in: scratch)))
     let reserved = await until(session) { budget.used > 0 }
@@ -162,7 +166,8 @@ final class TableSessionTests: XCTestCase {
   /// Catches a failed load that loses a stored query. A file that is missing keeps the sort and
   /// filter, so saving the layout does not lose them.
   func testAFailedLoadKeepsTheStoredQuery() async throws {
-    let session = TableSession(budget: TableBudget(limit: 1 << 30, floor: 1 << 20))
+    let session = TableSession(
+      budget: TableBudget(limit: 1 << 30, floor: 1 << 20), sources: .testing())
     let query = TableQuery(sort: SortSpec(column: .named("id"), ascending: true), filter: "x")
 
     session.fail(.missing(path: "/nope.csv"), restoring: query)
@@ -176,7 +181,7 @@ final class TableSessionTests: XCTestCase {
   func testAFileOverTheBudgetStopsAndSortsOnlyWhatItHolds() async throws {
     let scratch = try Scratch(self)
     let budget = TableBudget(limit: 6_000, floor: 0)
-    let session = TableSession(budget: budget, pageTarget: 1_000)
+    let session = TableSession(budget: budget, sources: .testing(), pageTarget: 1_000)
 
     session.load(.file(try numbered(rows: 3_000, in: scratch)))
     let stopped = await until(session) { session.phase == .stoppedAtBudget }
@@ -201,7 +206,7 @@ final class TableSessionTests: XCTestCase {
     let scratch = try Scratch(self)
     let file = try numbered(rows: 2_000, in: scratch)
     let probe = TableBudget(limit: 1 << 30, floor: 0)
-    let alone = TableSession(budget: probe, pageTarget: 1_000)
+    let alone = TableSession(budget: probe, sources: .testing(), pageTarget: 1_000)
 
     alone.load(.file(file))
 
@@ -210,7 +215,9 @@ final class TableSessionTests: XCTestCase {
 
     let cost = probe.used
     let budget = TableBudget(limit: cost + cost / 2, floor: 0)
-    let sessions = (0..<3).map { _ in TableSession(budget: budget, pageTarget: 1_000) }
+    let sessions = (0..<3).map { _ in
+      TableSession(budget: budget, sources: .testing(), pageTarget: 1_000)
+    }
 
     for session in sessions { session.load(.file(file)) }
 

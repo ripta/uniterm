@@ -530,7 +530,8 @@ final class CheckedFileViewerTests: XCTestCase {
     XCTAssertEqual(tab.session.snapshot.text(row: 0, column: 0), "checked")
 
     // Nothing watches a table's file, so the pane says it.
-    XCTAssertEqual(tab.session.replacement, .showingAsOpened)
+    // The path is looked at beside the read, so the answer may come after the rows.
+    try await until { tab.session.replacement == .showingAsOpened }
     try await until { self.saysReplaced() }
   }
 

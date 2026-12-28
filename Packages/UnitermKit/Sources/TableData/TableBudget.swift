@@ -63,30 +63,23 @@ public final class TableBudget: Sendable {
   /// The most bytes all leases may hold together past their floors, or nil for no ceiling.
   public let ceiling: Int?
 
-  /// Starts and orders the loads of the sessions that use this budget.
-  public let loadGate: TableLoadGate
-
   private let state = OSAllocatedUnfairLock(initialState: State())
 
-  public init(
-    limit: Int, floor: Int, policy: Policy = .stateGuard, ceiling: Int? = nil,
-    concurrentLoads: Int = .max, concurrentResumes: Int = 1
-  ) {
+  public init(limit: Int, floor: Int, policy: Policy = .stateGuard, ceiling: Int? = nil) {
     self.limit = limit
     self.floor = floor
     self.policy = policy
     self.ceiling = ceiling
-    loadGate = TableLoadGate(loads: concurrentLoads, resumes: concurrentResumes)
   }
 
   /// The budget the app uses. A file is bounded by a quarter of physical memory, at most 1 GiB, with
-  /// a 32 MiB floor. All files together are bounded by `sharedCeilingFraction` of physical memory,
-  /// and at most four loads read at once. The guard follows the system's pressure level.
+  /// a 32 MiB floor. All files together are bounded by `sharedCeilingFraction` of physical memory.
+  /// The guard follows the system's pressure level.
   public static let shared: TableBudget = {
     let physical = Int(clamping: ProcessInfo.processInfo.physicalMemory)
     let budget = TableBudget(
       limit: min(1 << 30, physical / 4), floor: 32 << 20, policy: .stateGuard,
-      ceiling: Int(Double(physical) * sharedCeilingFraction), concurrentLoads: 4)
+      ceiling: Int(Double(physical) * sharedCeilingFraction))
     MemoryPressureWatch.start(budget)
     return budget
   }()

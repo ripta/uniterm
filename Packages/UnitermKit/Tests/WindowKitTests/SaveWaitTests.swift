@@ -761,9 +761,9 @@ final class SaveWaitTests: XCTestCase {
 
         switch phase {
         case "read-back":
-          tab.readOnDisk = { path in
+          tab.readOnDisk = { _, read in
             await step.wait()
-            return await MapTab.readSavedFile(at: path)
+            return await read()
           }
 
         case "conflict":
@@ -949,9 +949,9 @@ final class SaveWaitTests: XCTestCase {
     let tab = map.tabs[0]
     let step = HeldStep()
     addTeardownBlock { await step.open() }
-    tab.readOnDisk = { path in
+    tab.readOnDisk = { _, read in
       await step.wait()
-      return await MapTab.readSavedFile(at: path)
+      return await read()
     }
     try Data(#"{"type":"FeatureCollection","features":[],"other":1}"#.utf8).write(to: file)
 

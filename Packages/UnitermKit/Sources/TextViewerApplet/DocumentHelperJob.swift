@@ -3,6 +3,7 @@ import Darwin
 import DocumentWire
 import Foundation
 import HelperHost
+import LookupWire
 import SourceAccess
 import TextViewerModel
 
@@ -26,6 +27,33 @@ final class OpenedDocumentFile: @unchecked Sendable {
 
   deinit {
     if owner == nil { Darwin.close(descriptor) }
+  }
+
+  /// Takes a file that closes itself, off the main thread, once nothing holds it.
+  convenience init(owning file: LookupFile, path: String, size: Int) {
+    self.init(
+      descriptor: file.withDescriptor { $0 }, path: path, size: size, owner: file)
+  }
+
+  /// The decoder's file for a checked file, made inside the file's turn.
+  static func reading(
+    _ checked: CheckedFile, path: String, limit: Int, turn: ReadTurn
+  ) throws -> OpenedDocumentFile {
+    let size = try RegularFile.info(of: checked, path: path).get().size
+
+    guard size <= limit else {
+      throw FileReadError.tooLarge(path: path, bytes: size, limit: limit)
+    }
+
+    // The decoder maps what it is handed, and then waits on a drive with no limit. So a file of
+    // another drive reaches it as a copy on this Mac.
+    if turn.isOnStartupDisk { return try adopting(checked, path: path).get() }
+
+    let copy = try LocalCopy.make(
+      of: checked.file, path: path, size: size, limit: limit,
+      isCancelled: { turn.isCancelled })
+
+    return OpenedDocumentFile(owning: copy.file, path: path, size: copy.size)
   }
 
   /// Reads from a file that was checked and opened already.

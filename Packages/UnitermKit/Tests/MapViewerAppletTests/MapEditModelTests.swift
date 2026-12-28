@@ -161,9 +161,9 @@ final class MapEditModelTests: XCTestCase {
     let gate = Gate()
     let reload = try scratch.write("other.geojson", GeoFixtures.collection([]))
 
-    applet.readDocument = { url, limits in
+    applet.readDocument = { _, _, parse in
       await gate.wait()
-      return await GeoJSONFileReader.readDocument(url, limits: limits)
+      return await parse()
     }
 
     applet.replaceSource(with: reload, startDirectory: scratch.url.path)

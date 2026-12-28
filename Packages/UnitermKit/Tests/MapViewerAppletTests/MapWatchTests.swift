@@ -185,6 +185,44 @@ final class MapWatchTests: XCTestCase {
     XCTAssertFalse(reload.isAvailable(applet))
   }
 
+  /// Catches a check that could not be done and then forgets the change the watch told of, and one
+  /// that leaves the user nothing to ask with.
+  func testACheckOwedToAReportRunsAtTheNextOneOrAtReload() async throws {
+    let file = try write("A")
+    let applet = await shown(file)
+    let reload = try XCTUnwrap(MapViewerApplet.commandSet.commands.first { $0.name == "reload" })
+
+    XCTAssertFalse(reload.isAvailable(applet))
+
+    for trigger in ["report", "reload"] {
+      let label = trigger == "report" ? "B" : "C"
+
+      applet.selected.readOnDisk = { _, _ in .unchecked(reason: "It did not answer.") }
+      _ = try write(label)
+      applet.selected.fileChangedOnDisk()
+      await applet.selected.checkingDisk?.value
+
+      XCTAssertTrue(applet.selected.owesCheck, trigger)
+      XCTAssertNotEqual(applet.filePinsShown.map(\.label), [label], trigger)
+      XCTAssertTrue(reload.isAvailable(applet), trigger)
+
+      applet.selected.readOnDisk = { _, read in await read() }
+
+      if trigger == "report" {
+        applet.selected.fileChangedOnDisk()
+      } else {
+        reload.run(applet)
+      }
+
+      await applet.selected.checkingDisk?.value
+      await applet.selected.untilSettled()
+
+      XCTAssertEqual(applet.filePinsShown.map(\.label), [label], trigger)
+      XCTAssertFalse(applet.selected.owesCheck, trigger)
+      XCTAssertFalse(reload.isAvailable(applet), trigger)
+    }
+  }
+
   /// Catches a Revert that reads an ended watch's file and leaves it unwatched.
   func testRevertBringsBackAnEndedWatch() async throws {
     let file = try write("A")

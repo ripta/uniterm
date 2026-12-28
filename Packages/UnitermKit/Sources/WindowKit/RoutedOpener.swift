@@ -119,6 +119,9 @@ public final class RoutedOpener {
 
   /// The room for checked files held between their looks and their viewers' reads.
   let checkedFiles: CheckedFileBudget
+
+  /// The turns a preparation's read takes, shared with the viewers.
+  let reads: DriveReads
   let patience: OpenPatience
   let gather: OpenPatience
   let now: @MainActor () -> TimeInterval
@@ -177,8 +180,9 @@ public final class RoutedOpener {
     sheetSleeper: @escaping SheetSleeper = RoutedOpener.sheetPoll,
     handoff: any SystemHandoff = WorkspaceHandoff(),
     confirmHandoff: @escaping HandoffConfirmer = CloseDialog.presentEnding,
-    checkedFiles: CheckedFileBudget = CheckedFileBudget()
+    checkedFiles: CheckedFileBudget = CheckedFileBudget(), reads: DriveReads = .shared
   ) {
+    self.reads = reads
     self.checkedFiles = checkedFiles
     self.windows = windows
     self.declarations = declarations

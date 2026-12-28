@@ -168,10 +168,12 @@ public struct PrepareFailure: Error, Sendable, Equatable {
 ///
 /// A type with a preparation has no plain factory, so no path can make its pane without the read.
 public struct AppletSourcePreparation {
+  /// `isCancelled` turns true once nobody wants the answer. A preparation that reads in chunks asks
+  /// between them and stops, which frees the read's place on its drive.
   public typealias Prepare =
-    @Sendable (_ file: URL, _ type: String, _ contents: CheckedFile) -> Result<
-      PreparedSource, PrepareFailure
-    >
+    @Sendable (
+      _ file: URL, _ type: String, _ contents: CheckedFile, _ isCancelled: () -> Bool
+    ) -> Result<PreparedSource, PrepareFailure>
 
   public typealias Complete = @Sendable (_ prepared: PreparedSource) -> PreparedSource
 

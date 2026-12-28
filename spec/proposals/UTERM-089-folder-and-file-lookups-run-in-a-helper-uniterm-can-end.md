@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-24
-**Updated:** 2026-12-26
+**Updated:** 2026-12-27
 
 ## Dependencies
 
@@ -239,20 +239,23 @@ next focused or asks for something, and lists again then. Until then it does not
 set up at once on a dead drive would stick in the fresh helper, and its pane would then hold that helper for as long as
 it showed the folder.
 
+Four rules narrow this:
+
+1. After a watch's second crash without 10 seconds of running in between, the folder watches are set up one at a time and
+   not all at once, so the one that ends the helper can be found.
+2. A watch is given up, with a message, when its helper ends with it alone on it on such a second or later crash. It is
+   also given up after 8 crashes that no lookup explains, which takes healthy watches with a slow crasher.
+3. The focused pane's watch is set up again by itself after uniterm ends a helper, at once or 60 seconds after it last did
+   so, and not only when the pane is next focused.
+4. While a lookup sent again after a crash is unanswered, no new watch is set up in its helper for up to 8 seconds. A
+   watch then cannot end the helper and have the lookup fail in its place.
+
 Rejected: an error with a way to try again in each pane, since one crash of the local disk's helper would mark every
 local pane. Keeping watches in uniterm, since the start of a watch can block there.
 
-Amended 2026-12-25; see Decision Log.
+Amended 2026-12-27; see Decision Log.
 
-**Decided by:** user, 2026-12-25
-**Pending override:** four parts of this differ from the decision. After a watch's second crash without 10 seconds of
-running in between, set the folder watches up one at a time and not all at once, so the one that ends the helper can be
-found. Give a watch up, with a message, when its helper ends with it alone on it on such a second or later crash, or
-after 8 crashes that no lookup explains, which takes healthy watches with a slow crasher rather than it failing alone.
-Set the focused pane's watch up again by itself after uniterm ends a helper, at once or 60 seconds after it last did so,
-and not only when the pane is next focused. While a lookup sent again after a crash is unanswered, set up no new watch
-in its helper for up to 8 seconds, so a watch cannot end the helper and have the lookup fail in its place. Recommended
-by work-queue (UTERM-089 M4, run best guess).
+**Decided by:** user, 2026-12-27
 
 ### A listing shows its rows at once, and a link takes its kind when its drive answers
 
@@ -1183,7 +1186,7 @@ Amended 2026-12-25; see Decision Log.
 
 ### M9: Viewers' reads take turns for each drive
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 
 - With reads stuck on a dead drive, a viewer opens a file from another drive at once.
 - No viewer's read runs on Swift's shared threads.
@@ -1191,6 +1194,58 @@ Amended 2026-12-25; see Decision Log.
   its call returns, so closing and opening tabs on a dead drive never passes the limit.
 - A saved tab file's read takes its turn here too.
 - Whether uniterm quits with a read stuck on a frozen SMB share is recorded.
+
+**As built:**
+
+- M9 is built in six parts. The first builds the limit: the queue that gives reads their turns. No viewer reads through
+  it yet, so a user sees no change, and no check above is met for a viewer.
+- A file's drive comes from the device number of its open file, matched with the first half of each mounted volume's
+  identifier. In a macOS 26.6.2 VM the two were equal on NFS, SMB, APFS, HFS+, ExFAT, and FAT. Only the mount point
+  `/` reports another number, the data volume's, as it also does on macOS 27.0. Both volumes are the startup disk.
+- In the same VM, each mount of an NFS export took a new device number. An APFS disk image attached again took its old
+  number, so such a mount shares the places of reads still stuck on it.
+- In the VM, with the server frozen, `fstat` of an open file blocked on NFS, mounted hard, and on SMB. The last `close`
+  of a descriptor blocked on SMB and not on NFS. `F_GETPATH` blocked on neither. Each was tried once on each mount, on
+  a file opened a few seconds before, or 75 seconds before on a second NFS mount with its attribute cache on.
+- So a reader uses the facts that the helper read as it opened the file. A checked file now carries them. A passed file
+  already closes on a queue that only closes use.
+- Reading a driver's package is not a viewer's read and stays outside M9.
+  [Reading a driver's package on a dead drive holds one of Swift's shared
+  threads](../bugs/20261227-reading-a-driver-package-on-a-dead-drive-holds-a-shared-thread.md) is filed.
+- The second part moves saved tab files, PDFs, Markdown text, RTF and Word files, and the page index of a program's PDF
+  to the queue. A later read asks a helper to open the file. Tables, maps, and images still read as before.
+- The page index also asks what kind of file it was passed inside the drive's turn, so the host no longer calls `fstat`
+  on the main thread.
+- The third part moves every table read to the queue, and the app-wide limit of four table loads is gone. Maps and
+  images still read as before.
+- A memory warning or a released lease already ended a load at its next full page. A cancel now stops it at its next
+  chunk, asked of the read's turn, since no task runs the read.
+- Measured with an optimized build in the test VM, on its local disk: a 200 MB CSV file of 6.9 million rows loaded in
+  0.8 s. With three such loads running, a small table opened after them showed after 0.84 to 0.91 s, when the first of
+  the three ended. It would have said what it waits for after half a second. A larger file or a slower drive lengthens
+  that wait in proportion.
+- Try Again in the data viewer keeps the sort, the filter, and the sheet the user has at that moment. A sheet the
+  user just picked starts with no sort and no filter.
+- A resumed load that cannot check its file keeps its rows, says why in a line above them, and offers Try Again and
+  Reload. They read again in place. The line uses a bar that the image viewer had, now shared as `NoticeBar`.
+- The helper says whether a handed-over file is still at its path. It is asked once the load has its place, beside the
+  read, so a file replaced while the load waits is noticed and no rows wait for the answer. The notice may come after
+  the rows. No answer says nothing, and a newer read or a closed tab drops it.
+- A read stuck on a drive lets go of the pages it had parsed when its load is cancelled. It keeps the page being
+  filled and the chunk being parsed, and a workbook keeps its shared strings. Nothing is counted for any of this, so a
+  dead drive cannot use up other loads' memory.
+- The fourth part moves every read of a map's file to the queue: the load, the read before a save, and the disk checks.
+  Images still read as before.
+- A read of the file answers with its bytes, missing, unreadable, could not be checked, or withdrawn. Only the file
+  system's own refusal counts as missing or unreadable.
+- A check that could not be done shows nothing by itself. Reload stays available while one is owed.
+- A save over a named pipe waited for a writer and never ended. A save now reads only a regular file.
+  [The bug](../bugs/20261226-a-save-over-a-named-pipe-never-ends.md) is fixed.
+- A refused save, and a Reload that still could not check the file, show in a `NoticeBar` above the map with Try Again.
+  A reload that could not check its file leaves the map as saved as it was, and the check stays owed.
+- A Save As that succeeds ends any save of the old file that is still under way. A later Save joined it and wrote
+  nothing.
+- Up to four files for each drive may hold their bytes while they wait for the decode gate. That is accepted.
 
 ### M10: The user's check
 
@@ -1663,6 +1718,60 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-27 (run best guess): a slideshow waits for the open under way, so it passes over no image of a slow drive.
 - 2026-12-27 (run best guess): the images of a program's run folder are found through the helpers, under a read scope of
   that folder. The folder must still be its own real path, as the walk in uniterm required.
+- 2026-12-27 (run best guess): each drive has 4 places for reads, and one of them never goes to a table load, a
+  prefetch, or a renewal. Three long table loads on a healthy drive then hold back no file that somebody opens.
+- 2026-12-27 (run best guess): a prefetch, a renewal, and a stopped load that runs again stand behind every file that
+  somebody opened, even when their tab is selected.
+- 2026-12-27 (run best guess): at most one table load that was stopped for low memory runs again at a time on each
+  drive. The limit was one for the whole app.
+- 2026-12-27 (run best guess): waiting for a place has no time limit. The tab can be closed, which withdraws the read,
+  and the read starts when a place comes free.
+- 2026-12-27 (run best guess): a file's drive is told by the device number of its open file. A device that no mounted
+  volume has, as after a forced unmount, is a drive of its own.
+- 2026-12-27 (run best guess): a file that is on another drive when it is looked up again waits in that drive's line
+  with the file held, so it cannot move twice. Looking it up again each time would need a bound, and a failure past it.
+- 2026-12-27 (run best guess): reads of controller and driver packages stay out of M9. The `uniterm` command reads a
+  controller's package in its own process. uniterm itself reads a driver's, and that is filed as a bug.
+- 2026-12-27 (run best guess): the document decoder gets a local copy of a file that is not on the startup disk. The
+  decoder maps what it is handed, and would wait on a dead drive outside any limit. The copy lasts one decode, is
+  readable by the user alone, and has no name before its first byte is written. The size limit is checked before and
+  while it is copied, and a full local disk has its own words. A startup-disk file is passed as before.
+- 2026-12-27 (run best guess): a viewer that waits for a place keeps its loading state. After half a second it also says
+  which drive it waits for, from the mount table, as one piece that every viewer shares. VoiceOver hears it once.
+- 2026-12-27 (run best guess): closing the tab, or Cancel in the banner for a saved tab file, withdraws a waiting read.
+  A saved tab file waits under the banner it has today, which does not name the drive.
+- 2026-12-27 (run best guess): a document keeps its drive's place until the decode gate admits it, and gives it up
+  before it decodes. A drive then has no more files opened or copied than its places, so the local copies are bounded
+  too. While every place of a drive is held by documents that only wait for the gate, a read that waits for that drive
+  says nothing of the drive, since no file of it is being read.
+- 2026-12-27 (run best guess): a reload that the watch starts ranks as a renewal. A reload that somebody asks for ranks
+  as a file that was opened.
+- 2026-12-27 (run best guess): a table load holds its drive's place while it parses, not only while it reads. Parsing
+  takes the file a chunk at a time, so a load that gave its place back between chunks would need a turn for each one.
+  With three long loads on a drive, a fourth table there waits until one of them ends.
+- 2026-12-27 (run best guess): the limit of four table loads for the whole app is dropped, and each drive's places are
+  the only limit. A dead drive's loads then hold back no table elsewhere. The memory ceiling still bounds what tables
+  hold together.
+- 2026-12-27 (run best guess): a load that resumes after low memory and finds that its file cannot be checked keeps the
+  rows on screen, says that loading stopped and why, and offers Try Again. It does not run again by itself, since a
+  wait with no limit and no way to ask breaks the project's rule on retries. The failure says nothing of the rows, and
+  an empty pane would lose them. With no rows yet, the failure shows with Try Again. Any other failure of a resumed
+  load shows in place of the rows, as before.
+- 2026-12-27 (run best guess): a map save whose file could not be checked is refused. It asks nothing and writes
+  nothing, keeps the edits, and says why. Save As stays, and Stop Saving withdraws a read that waits.
+- 2026-12-27 (run best guess): a disk check of a map that could not be done concludes nothing. It does not look in the
+  Trash or renew the bookmark. The check stays owed, and runs at the next watch report, Reload, keyboard arrival, or
+  save. No timer runs it. Reload is available meanwhile.
+- 2026-12-27 (run best guess): a Reload of an owed check is the user's own act. It reads at the rank of a view, at once,
+  and says which drive it waits for. When the file still cannot be checked, a bar above the map says why and offers Try
+  Again. A check that nobody asked for says nothing. A refused save shows in the same bar.
+- 2026-12-27 (run best guess): the read before a map save goes ahead of other reads in its drive's line.
+- 2026-12-27 (run best guess): the read before a save and the disk checks read a map's file whole, past the size that a
+  load accepts, since a save compares every byte. It stops at the size the file had when it was opened, and growth past
+  that means the file could not be checked. A save writes where the path's links lead, as before.
+- 2026-12-27: "Panes recover by themselves when a helper goes away" takes four rules. The user accepted the pending
+  override. Before, every watch was set up again at once after a crash, only a lookup could be given up, a pane's watch
+  came back only when it was next focused, and nothing held a new watch back while a lookup was sent again.
 
 ## References
 

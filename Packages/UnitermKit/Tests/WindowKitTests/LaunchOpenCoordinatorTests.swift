@@ -109,7 +109,7 @@ private final class OpenFixture {
 
     let preparations = [
       "tabs": AppletSourcePreparation(
-        prepare: { _, _, _ in
+        prepare: { _, _, _, _ in
           .success(
             PreparedSource(
               payload: 0,

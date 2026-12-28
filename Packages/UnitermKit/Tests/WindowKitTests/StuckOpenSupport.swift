@@ -135,7 +135,12 @@ final class SlowRead: @unchecked Sendable {
     }
   }
 
-  func read(_ file: URL) -> PreparedSource {
+  private var withdrawn: [String] = []
+
+  /// The files whose read was told, once it went on, that nobody wants it any more.
+  var toldCancelled: [String] { condition.withLock { withdrawn } }
+
+  func read(_ file: URL, isCancelled: () -> Bool) -> PreparedSource {
     condition.lock()
     defer { condition.unlock() }
 
@@ -146,6 +151,8 @@ final class SlowRead: @unchecked Sendable {
     {
       condition.wait()
     }
+
+    if isCancelled() { withdrawn.append(file.lastPathComponent) }
 
     let question =
       asks
@@ -193,6 +200,9 @@ final class StuckFixture {
   var clock: TimeInterval = 0
 
   let reading = SlowRead()
+
+  /// The turns a preparation's read takes, apart from every other test's.
+  let reads = DriveReads()
 
   /// The titles of the prepared questions that were asked.
   private(set) var asked: [String] = []
@@ -244,6 +254,15 @@ final class StuckFixture {
 
     let fake = FakeLookups(
       list: { _, _, _ in 0 },
+      info: { path, _ in
+        var found = stat()
+
+        // A file that may not be read still has a kind and a type, as the real helper reports them.
+        guard stat(path, &found) == 0, found.st_mode & S_IFMT == S_IFREG, access(path, R_OK) != 0
+        else { return .success(FakeLookups.folder(path)) }
+
+        return .success(FakeLookups.found(path, .regularFile, contentType: "public.plain-text"))
+      },
       open: { path in
         path.hasPrefix(slow.mount + "/")
           ? slow.open(path)
@@ -282,7 +301,9 @@ final class StuckFixture {
 
     let reading = reading
     let preparation = AppletSourcePreparation(
-      prepare: { file, _, _ in .success(reading.read(file)) },
+      prepare: { file, _, _, isCancelled in
+        .success(reading.read(file, isCancelled: isCancelled))
+      },
       make: { _, file, start in try factory(SourceFile(file), start) })
 
     opener = RoutedOpener(
@@ -341,7 +362,7 @@ final class StuckFixture {
       chooser: { [weak self] _ in self?.choose() }, confirmBatch: confirmBatch,
       confirmPrepared: { [weak self] question, _ in
         await self?.ask(question.title) ?? false
-      })
+      }, reads: reads)
   }
 
   private var startsAPatienceThatStays: Bool {

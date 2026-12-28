@@ -56,6 +56,24 @@ final class HelperFileLookerTests: XCTestCase {
       directory, .found(FileFacts(kind: .folder, type: "public.folder", targetExtension: "")))
   }
 
+  /// Catches a checked file that loses what the helper read of it, for which its reader would look
+  /// at the file again itself.
+  func testTheCheckedFileCarriesWhatTheHelperRead() async throws {
+    let plain = try file("notes.txt")
+
+    guard case .found(let facts) = await look(plain) else { return XCTFail("not found") }
+
+    let read = try XCTUnwrap(facts.checked?.facts)
+
+    XCTAssertEqual(read.size, 1)
+    let real = try XCTUnwrap(realpath(plain.path, nil))
+
+    defer { free(real) }
+
+    XCTAssertEqual(read.realPath, String(cString: real))
+    XCTAssertGreaterThan(read.modified.tv_sec, 0)
+  }
+
   /// Catches a link typed by its own name, where its target's type and extension are wanted.
   func testALinkTakesItsTargetsTypeAndExtension() async throws {
     let target = try file("notes.txt")

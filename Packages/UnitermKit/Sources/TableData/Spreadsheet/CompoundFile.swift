@@ -15,8 +15,12 @@ enum CompoundFile {
   private static let maxDirectorySectors = 4_096
 
   /// What the compound file at `descriptor` is.
-  static func classify(_ descriptor: Int32, fileSize: Int) -> UnsupportedSpreadsheet {
-    guard let names = streamNames(descriptor, fileSize: fileSize) else { return .legacyXLS }
+  static func classify(
+    _ descriptor: Int32, fileSize: Int, isCancelled: () -> Bool
+  ) -> UnsupportedSpreadsheet {
+    guard let names = streamNames(descriptor, fileSize: fileSize, isCancelled: isCancelled) else {
+      return .legacyXLS
+    }
 
     if names.contains("EncryptedPackage") || names.contains("EncryptionInfo") {
       return .passwordProtected
@@ -29,8 +33,11 @@ enum CompoundFile {
     return .otherOfficeFile
   }
 
-  private static func read(_ descriptor: Int32, at offset: Int, count: Int) -> [UInt8]? {
-    guard offset >= 0, count > 0 else { return nil }
+  /// Nil too once the load was cancelled, so a walk of a long chain stops at its next read.
+  private static func read(
+    _ descriptor: Int32, at offset: Int, count: Int, isCancelled: () -> Bool
+  ) -> [UInt8]? {
+    guard offset >= 0, count > 0, !isCancelled() else { return nil }
 
     var bytes = [UInt8](repeating: 0, count: count)
     var done = 0
@@ -59,8 +66,14 @@ enum CompoundFile {
   }
 
   /// The names of the directory's entries, or nil unless the walk reaches the end of the chain.
-  private static func streamNames(_ descriptor: Int32, fileSize: Int) -> Set<String>? {
-    guard let header = read(descriptor, at: 0, count: 512) else { return nil }
+  private static func streamNames(
+    _ descriptor: Int32, fileSize: Int, isCancelled: () -> Bool
+  ) -> Set<String>? {
+    func bytes(at offset: Int, count: Int) -> [UInt8]? {
+      read(descriptor, at: offset, count: count, isCancelled: isCancelled)
+    }
+
+    guard let header = bytes(at: 0, count: 512) else { return nil }
 
     let shift = u16(header, 30)
 
@@ -85,7 +98,7 @@ enum CompoundFile {
     var difatSteps = 0
 
     while fat.count < fatCount, difat != endOfChain, difatSteps < maxSectors {
-      guard let at = offset(of: difat), let sector = read(descriptor, at: at, count: sectorSize)
+      guard let at = offset(of: difat), let sector = bytes(at: at, count: sectorSize)
       else { return nil }
 
       for index in 0..<(perSector - 1) where fat.count < fatCount {
@@ -100,10 +113,10 @@ enum CompoundFile {
       let table = Int(sector) / perSector
 
       guard table < fat.count, let at = offset(of: fat[table]),
-        let bytes = read(descriptor, at: at + Int(sector) % perSector * 4, count: 4)
+        let entry = bytes(at: at + Int(sector) % perSector * 4, count: 4)
       else { return nil }
 
-      return u32(bytes, 0)
+      return u32(entry, 0)
     }
 
     var names: Set<String> = []
@@ -111,16 +124,16 @@ enum CompoundFile {
     var steps = 0
 
     while sector != endOfChain, steps < maxDirectorySectors {
-      guard let at = offset(of: sector), let bytes = read(descriptor, at: at, count: sectorSize)
+      guard let at = offset(of: sector), let directory = bytes(at: at, count: sectorSize)
       else { return nil }
 
       for entry in stride(from: 0, to: sectorSize, by: 128) {
-        let length = u16(bytes, entry + 64)
+        let length = u16(directory, entry + 64)
 
-        guard length >= 2, length <= 64, bytes[entry + 66] != 0 else { continue }
+        guard length >= 2, length <= 64, directory[entry + 66] != 0 else { continue }
 
         let units = (0..<(length / 2 - 1)).map {
-          UInt16(bytes[entry + $0 * 2]) | UInt16(bytes[entry + $0 * 2 + 1]) << 8
+          UInt16(directory[entry + $0 * 2]) | UInt16(directory[entry + $0 * 2 + 1]) << 8
         }
 
         names.insert(String(decoding: units, as: UTF16.self))

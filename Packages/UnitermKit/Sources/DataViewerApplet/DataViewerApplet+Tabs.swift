@@ -30,7 +30,7 @@ extension DataViewerApplet {
     let file = source.url
     let tab = DataTab(
       record: DataViewerDescription(startDirectory: startDirectory, path: file.path),
-      session: TableSession(budget: budget, pageTarget: pageTarget))
+      session: TableSession(budget: budget, sources: sources, pageTarget: pageTarget))
 
     tab.primary.loader = sessionLoader
     wire(tab)
@@ -102,9 +102,9 @@ extension DataViewerApplet {
     savedStateChanged()
   }
 
-  /// Tells every session whether its tab is the selected one. The load gate starts the selected
-  /// tab's load first. A session starts unselected, so a tab made while another is selected never
-  /// competes as selected.
+  /// Tells every session whether its tab is the selected one. The selected tab's load takes the next
+  /// place of its drive first. A session starts unselected, so a tab made while another is selected
+  /// never competes as selected.
   func syncSelection() {
     for tab in tabs {
       let isSelected = tab.id == store.selected
@@ -261,7 +261,7 @@ extension DataViewerApplet {
     let tab = DataTab(
       restoring: DataViewerPane.Entry(
         record: entry.record, tree: (try? JSONValue(encoding: entry.record)) ?? .object([:])),
-      session: TableSession(budget: budget, pageTarget: pageTarget))
+      session: TableSession(budget: budget, sources: sources, pageTarget: pageTarget))
 
     tab.primary.loader = sessionLoader
     tab.userStartOrigin = .user

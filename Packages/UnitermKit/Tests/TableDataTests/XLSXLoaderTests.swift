@@ -11,7 +11,8 @@ final class XLSXLoaderTests: XCTestCase {
     _ bytes: [UInt8], name: String = "book.xlsx", sheet: String? = nil,
     limits: SpreadsheetLimits = .standard,
     budget: TableBudget = TableBudget(limit: 1 << 30, floor: 1 << 20),
-    pageTarget: Int = TableLoader.defaultPageTarget, isCancelled: @escaping () -> Bool = { false },
+    pageTarget: Int = TableLoader.defaultPageTarget,
+    isCancelled: @escaping @Sendable () -> Bool = { false },
     afterLease: (TableBudget) -> Void = { _ in }
   ) throws -> Loaded {
     let scratch = try Scratch(self)
@@ -620,9 +621,8 @@ final class XLSXLoaderTests: XCTestCase {
     var limits = SpreadsheetLimits()
     limits.observeChunk = { sizes.add($0) }
 
-    let counter = Counter()
     let loaded = try load(
-      rawWorkbook(sheet: sheet), limits: limits, isCancelled: { counter.next() > 1 })
+      rawWorkbook(sheet: sheet), limits: limits, isCancelled: { sizes.total > 1 << 16 })
 
     XCTAssertEqual(loaded.end, .cancelled)
     XCTAssertGreaterThan(sizes.total, 0)
@@ -711,6 +711,55 @@ final class XLSXLoaderTests: XCTestCase {
       isCancelled: { counter.next() > 3 })
 
     XCTAssertEqual(loaded.end, .cancelled)
+  }
+
+  /// Catches a cancel that only the parser hears, which leaves a part that inflates far without
+  /// an element to be inflated to its end.
+  func testACancelStopsInflatingAPartThatHoldsNoElements() throws {
+    let gap = String(repeating: " ", count: 4 << 20)
+    let sheet = ZipPart("xl/worksheets/sheet1.xml", bytes: sheetXML(gap))
+
+    let sizes = ChunkLog()
+    var limits = SpreadsheetLimits()
+    limits.observeChunk = { sizes.add($0) }
+
+    let loaded = try load(
+      rawWorkbook(sheet: sheet), limits: limits, isCancelled: { sizes.total > 1 << 16 })
+
+    XCTAssertEqual(loaded.end, .cancelled)
+    XCTAssertLessThan(sizes.total, 1 << 20, "the part was inflated past the cancel")
+  }
+
+  /// Catches a walk of a long ZIP directory that reads on after its load was cancelled.
+  func testACancelStopsTheWalkOfAZIPDirectory() throws {
+    let bytes = ZipFixture.archive((0..<5_000).map { ZipPart("part\($0)", "x") })
+    let scratch = try Scratch(self)
+    let file = try FileHandle(forReadingFrom: scratch.write("big.xlsx", bytes))
+    defer { try? file.close() }
+
+    XCTAssertThrowsError(
+      try WorkbookPackage(
+        descriptor: file.fileDescriptor, fileSize: bytes.count, limits: .standard,
+        isCancelled: { true })
+    ) { error in
+      XCTAssertEqual(error as? SpreadsheetFailure, .cancelled)
+    }
+  }
+
+  /// Catches a walk of a compound file's sectors that reads on after its load was cancelled.
+  func testACancelStopsTheWalkOfACompoundFile() throws {
+    let bytes = CompoundFixture.bytes(streams: ["Root Entry", "EncryptedPackage"])
+    let scratch = try Scratch(self)
+    let file = try FileHandle(forReadingFrom: scratch.write("locked.xlsx", bytes))
+    defer { try? file.close() }
+
+    func kind(cancelled: Bool) -> UnsupportedSpreadsheet {
+      CompoundFile.classify(
+        file.fileDescriptor, fileSize: bytes.count, isCancelled: { cancelled })
+    }
+
+    XCTAssertEqual(kind(cancelled: false), .passwordProtected)
+    XCTAssertEqual(kind(cancelled: true), .legacyXLS)
   }
 }
 

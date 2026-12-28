@@ -1,6 +1,7 @@
 import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
+import FileWatchingTestSupport
 import Foundation
 import GeoData
 import SourceTestSupport
@@ -48,11 +49,18 @@ final class MapKeptFileTests: XCTestCase {
   }
 
   /// A tab on a saved map of two pins, the second added here, so one undo step stands.
-  private func rig() async throws -> Rig {
+  private func rig(shippedWatch: Bool = false) async throws -> Rig {
     let scratch = try GeoScratch(self)
     let file = try scratch.write("a.geojson", Self.collection("A"))
+    var lookups = SourceLookups.testing()
+
+    // Only the test reports a change, unless the watch is what it tests. A real watch can report
+    // one after the test has moved on.
+    if !shippedWatch { lookups.watching = ScriptedFileLooking() }
+
     let applet = MapViewerApplet(
-      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
+      startDirectory: nil, directories: DirectoryResolver.testing(),
+      sources: SourceResolver(lookups: lookups))
     let host = RecordingHost()
 
     applet.host = host
@@ -269,7 +277,7 @@ final class MapKeptFileTests: XCTestCase {
         try write("Back", to: rig.file)
       }
 
-      tab.readOnDisk = { path in (URL(fileURLWithPath: path), nil) }
+      tab.readOnDisk = { _, _ in .unreadable }
       await change(tab)
 
       XCTAssertEqual(tab.document, rig.saved, context)
@@ -536,7 +544,7 @@ final class MapKeptFileTests: XCTestCase {
     let hold = script.hold("a.geojson")
 
     script.notifyOnStart { _ in starts.yield() }
-    tab.readDocument = { await script.read($0, $1) }
+    tab.readDocument = { await script.read($0, $1, $2) }
     // The test delivers each change itself, so one read is held and no other starts.
     tab.watcher?.stop()
     try Data(Self.collection("Theirs").utf8).write(to: rig.file, options: .atomic)
@@ -566,7 +574,7 @@ final class MapKeptFileTests: XCTestCase {
     let hold = script.hold("a.geojson")
 
     script.notifyOnStart { _ in starts.yield() }
-    tab.readDocument = { await script.read($0, $1) }
+    tab.readDocument = { await script.read($0, $1, $2) }
     tab.watcher?.stop()
     try Data(Self.collection("Theirs").utf8).write(to: rig.file, options: .atomic)
     tab.fileChangedOnDisk()
@@ -633,7 +641,7 @@ final class MapKeptFileTests: XCTestCase {
 
     rig.applet.chooseSaveLocation = { _, _ in target }
     script.notifyOnStart { _ in starts.yield() }
-    tab.readDocument = { await script.read($0, $1) }
+    tab.readDocument = { await script.read($0, $1, $2) }
     tab.revert()
 
     var turns = started.makeAsyncIterator()
@@ -1429,8 +1437,8 @@ final class MapKeptFileTests: XCTestCase {
     let step = HeldStep()
     let taken = OSAllocatedUnfairLock(initialState: false)
 
-    tab.readDocument = { url, limits in
-      let read = await GeoJSONFileReader.readDocument(url, limits: limits)
+    tab.readDocument = { _, _, parse in
+      let read = await parse()
       let isFirst = taken.withLock { taken in
         defer { taken = true }
         return !taken
@@ -1545,9 +1553,9 @@ final class MapKeptFileTests: XCTestCase {
       await tab.checkingDisk?.value
 
       let check = HeldStep()
-      tab.readOnDisk = { path in
+      tab.readOnDisk = { _, read in
         await check.wait()
-        return await MapTab.readSavedFile(at: path)
+        return await read()
       }
       try write("Third", to: rig.file)
       tab.fileChangedOnDisk()
@@ -1657,7 +1665,7 @@ final class MapKeptFileTests: XCTestCase {
   /// Catches a watch that ends with the failed reload, so a file that comes back is never seen.
   /// The shipped watcher drives this one.
   func testTheWatchOutlivesAFailedReload() async throws {
-    let rig = try await rig()
+    let rig = try await rig(shippedWatch: true)
     let tab = rig.tab
     let back = Data(Self.collection("Back").utf8)
 
@@ -1686,12 +1694,13 @@ final class MapKeptFileTests: XCTestCase {
     when matches: @escaping @Sendable (Data?) -> Bool
   ) {
     expectation.assertForOverFulfill = false
-    tab.readOnDisk = { path in
-      let read = await MapTab.readSavedFile(at: path)
+    tab.readOnDisk = { _, read in
+      let found = await read()
+      let bytes: Data? = if case .bytes(let bytes, _) = found { bytes } else { nil }
 
-      if matches(read.bytes) { expectation.fulfill() }
+      if matches(bytes) { expectation.fulfill() }
 
-      return read
+      return found
     }
   }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import os
 
 @testable import AtomicFile
 
@@ -318,6 +319,102 @@ final class FileReplacementTests: XCTestCase {
 
       try assertKept(result, appeared: false, url, holds: "theirs")
     }
+  }
+
+  // MARK: A pipe at the name
+
+  /// The result of a write over `url`, or nil when it did not return. A write that waits on the pipe
+  /// is then let go by an open of the other end, so it ends before the test does.
+  private func writeWithoutWaiting(
+    over expected: FileReplacement.Expected, to url: URL
+  ) -> Result<Void, any Error>? {
+    let done = expectation(description: "the write returned")
+    let ended = expectation(description: "the write ended")
+    let outcome = OSAllocatedUnfairLock<Result<Void, any Error>?>(initialState: nil)
+
+    DispatchQueue.global().async {
+      let result = FileReplacement.writeSynchronously(Data("mine".utf8), to: url, over: expected)
+
+      outcome.withLock { $0 = result }
+      done.fulfill()
+      ended.fulfill()
+    }
+
+    guard XCTWaiter().wait(for: [done], timeout: 10) == .completed else {
+      let other = open(url.path, O_WRONLY | O_NONBLOCK)
+
+      if other >= 0 { close(other) }
+
+      wait(for: [ended], timeout: 10)
+
+      return nil
+    }
+
+    wait(for: [ended], timeout: 10)
+
+    return outcome.withLock { $0 }
+  }
+
+  private func isPipe(_ url: URL) -> Bool {
+    var status = stat()
+
+    return stat(url.path, &status) == 0 && status.st_mode & S_IFMT == S_IFIFO
+  }
+
+  /// Catches a save that opens a pipe to compare its bytes, and waits for a writer that never
+  /// comes. It holds the file's turn, so every later save to the path waits behind it.
+  func testAPipeDoesNotHoldTheExpectedBytes() throws {
+    let pipe = folder.appendingPathComponent("map.geojson")
+    XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+
+    let link = folder.appendingPathComponent("link.geojson")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: pipe)
+
+    for url in [pipe, link] {
+      for bytes in ["read", ""] {
+        let result = try XCTUnwrap(
+          writeWithoutWaiting(over: .bytes(Data(bytes.utf8)), to: url), "the write waited")
+
+        guard case .failure(let error) = result else { return XCTFail("replaced a pipe") }
+
+        XCTAssertEqual(error as? FileReplacement.TargetChanged, .init(appeared: false), "\(error)")
+      }
+    }
+
+    XCTAssertTrue(isPipe(pipe))
+    XCTAssertEqual(try leftovers(), [])
+  }
+
+  /// Catches the same wait for a file the caller could not read. Asking again about a pipe cannot
+  /// help, so the error is not the one that has a caller ask again.
+  func testAPipeSeenAsUnreadableIsLeftAndSaysSo() async throws {
+    let pipe = folder.appendingPathComponent("unread.geojson")
+    XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+
+    guard case .file(let stamp) = await seen(pipe) else { return XCTFail("nothing seen") }
+
+    let result = try XCTUnwrap(
+      writeWithoutWaiting(over: .unreadable(stamp), to: pipe), "the write waited")
+
+    guard case .failure(let error) = result else { return XCTFail("replaced a pipe") }
+
+    XCTAssertFalse(error is FileReplacement.TargetChanged, "\(error)")
+    XCTAssertTrue(error.localizedDescription.contains("not a file"), "\(error)")
+    XCTAssertTrue(isPipe(pipe))
+    XCTAssertEqual(try leftovers(), [])
+  }
+
+  /// Catches a file left non-blocking for its read, which fails for one that is kept elsewhere and
+  /// has to be fetched first.
+  func testAFileOpenedToCompareBlocksOnItsReads() throws {
+    let url = folder.appendingPathComponent("map.geojson")
+    try Data("read".utf8).write(to: url)
+
+    let handle = try XCTUnwrap(FileReplacement.openRegularFile(url))
+
+    defer { try? handle.close() }
+
+    XCTAssertEqual(fcntl(handle.fileDescriptor, F_GETFL) & O_NONBLOCK, 0)
   }
 
   // MARK: A folder at the name

@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 import ImageViewerModel
 import QuartzCore
 import Theme
@@ -105,7 +106,9 @@ final class ImageViewerView: NSView {
   private let retryButton = NSButton(title: "Try Again", target: nil, action: nil)
   private let buttons = NSStackView()
   private let messageStack = NSStackView()
-  private let notice = ImageNoticeBar()
+  private let notice = NoticeBar(
+    identifier: "image-viewer-notice",
+    retryButton: NSButton(title: "Try Again", target: nil, action: nil))
   /// The zoom and pan of the image on screen, or nil while there is none.
   private(set) var viewport: ZoomViewport?
 

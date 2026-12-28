@@ -199,7 +199,7 @@ public final class LookupPool: @unchecked Sendable {
   public func volume(of path: LookupPath) -> MountedVolume? {
     guard let volumes = mounts() else { return nil }
 
-    return LookupRouting.volume(of: path, in: volumes)
+    return MountTable.volume(of: path, in: volumes)
   }
 
   /// A watch that nothing runs yet. A listing or a `watch` lookup that names it starts it.

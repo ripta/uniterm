@@ -5,6 +5,8 @@ import DocumentTestSupport
 import FileWatching
 import FileWatchingTestSupport
 import PDFKit
+import SourceAccess
+import SourceTestSupport
 import StatusKit
 import XCTest
 
@@ -88,6 +90,51 @@ final class LiveReloadTests: XCTestCase {
         && applet.content.pdfView.currentPage != nil
     }
     XCTAssertTrue(landed)
+
+    applet.close()
+  }
+
+  /// Catches a reload that waits for its drive and then puts the reader back where they were when
+  /// it started, undoing what they scrolled since.
+  func testAReloadThatWaitsKeepsThePlaceScrolledToMeanwhile() async throws {
+    let scratch = try Scratch(self)
+    let pages = (1...6).map { "page \($0)" }
+    let file = try scratch.write("a.pdf", DocumentFixtures.pdf(pages: pages))
+    let reads = DriveReads()
+    let applet = Harness.applet(
+      startDirectory: scratch.url.path,
+      sources: SourceResolver(lookups: .testing(), reads: reads))
+    applet.view.frame = NSRect(x: 0, y: 0, width: 600, height: 500)
+
+    try applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    _ = await Harness.settled(applet)
+    applet.view.layoutSubtreeIfNeeded()
+
+    var found = stat()
+    XCTAssertEqual(stat(file.path, &found), 0)
+    let held = await HeldDrive(reads, device: FileIdentity(found).device)
+
+    try DocumentFixtures.pdf(pages: pages + ["page 7 added"]).write(to: file)
+    applet.reload()
+
+    let inLine = await Harness.eventually { reads.waiting == 1 }
+    XCTAssertTrue(inLine)
+
+    let document = try XCTUnwrap(applet.content.pdfView.document)
+    let page = try XCTUnwrap(document.page(at: 3))
+    applet.content.pdfView.layoutDocumentView()
+    applet.content.pdfView.go(to: PDFDestination(page: page, at: CGPoint(x: 72, y: 700)))
+
+    let moved = await Harness.eventually {
+      (try? TextViewerDescription.decode(applet.describe()).anchor?.page) == 3
+    }
+    XCTAssertTrue(moved)
+
+    await held.release()
+
+    let reloaded = await Harness.eventually { self.pdfShows(applet, "page 7 added") }
+    XCTAssertTrue(reloaded)
+    XCTAssertEqual(try TextViewerDescription.decode(applet.describe()).anchor?.page, 3)
 
     applet.close()
   }

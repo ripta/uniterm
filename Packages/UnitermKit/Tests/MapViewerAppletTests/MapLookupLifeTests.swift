@@ -3,6 +3,7 @@ import AppletTestSupport
 import DirectoryTestSupport
 import Foundation
 import GeoData
+import SourceAccess
 import SourceTestSupport
 import XCTest
 
@@ -80,6 +81,51 @@ final class MapLookupLifeTests: XCTestCase {
     XCTAssertTrue(arrived)
 
     return applet
+  }
+
+  /// Catches a check of the old file that stays in its drive's line, or concludes something of the
+  /// new one, once another file has the tab.
+  func testAnotherFileWithdrawsTheCheckReadOfTheOldOne() async throws {
+    let first = try write("a.geojson", label: "A")
+    let second = try write("b.geojson", label: "B")
+    let reads = DriveReads()
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(),
+      sources: SourceResolver(lookups: .testing(), reads: reads))
+
+    addTeardownBlock { @MainActor in applet.close() }
+    await shown(first, in: applet)
+
+    var found = stat()
+
+    XCTAssertEqual(stat(first.path, &found), 0)
+
+    let held = await HeldDrive(reads, device: FileIdentity(found).device)
+
+    applet.fileChangedOnDisk()
+    await until { reads.waiting == 1 }
+
+    applet.replaceSource(with: second, startDirectory: scratch.url.path)
+
+    // The check has ended, and only the new file's load waits.
+    await until { applet.selected.checkingDisk == nil && reads.waiting == 1 }
+
+    await held.release()
+    await applet.opening?.value
+
+    XCTAssertEqual(applet.filePinsShown.map(\.label), ["B"])
+    XCTAssertFalse(applet.selected.isDirty)
+    await until { reads.held == 0 }
+  }
+
+  private func until(
+    _ done: @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line
+  ) async {
+    let deadline = ContinuousClock.now + .seconds(10)
+
+    while !done(), ContinuousClock.now < deadline { await Task.yield() }
+
+    XCTAssertTrue(done(), "never happened", file: file, line: line)
   }
 
   /// Catches a closed tab whose check keeps a lookup, and with it a helper's place.

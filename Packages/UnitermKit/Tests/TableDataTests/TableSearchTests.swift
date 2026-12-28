@@ -1,3 +1,4 @@
+import SourceTestSupport
 import XCTest
 
 @testable import TableData
@@ -11,7 +12,8 @@ final class TableSearchTests: XCTestCase {
   private func loadedSession(_ scratch: Scratch, _ csv: String? = nil) async throws
     -> TableSession
   {
-    let session = TableSession(budget: TableBudget(limit: 1 << 30, floor: 1 << 20))
+    let session = TableSession(
+      budget: TableBudget(limit: 1 << 30, floor: 1 << 20), sources: .testing())
     session.load(.file(try scratch.write("t.csv", csv ?? text)))
 
     let done = await eventually { session.phase == .loaded }
