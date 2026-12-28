@@ -64,7 +64,15 @@ private struct ScriptedLookups: LookupOperations {
     return .success((path, false))
   }
 
-  func open(_ path: LookupPath) -> Result<Int32, LookupFailure> { .failure(.posix(ENOENT)) }
+  var onOpen: @Sendable (LookupPath) -> Result<LookupOpenedFile, LookupFailure> = { _ in
+    .failure(.posix(ENOENT))
+  }
+  var onLink: @Sendable (LookupPath) -> LookupLink? = { _ in nil }
+
+  func open(_ path: LookupPath) -> Result<LookupOpenedFile, LookupFailure> { onOpen(path) }
+  func openHeld(_ path: LookupPath) -> Result<LookupOpenedFile, LookupFailure> { onOpen(path) }
+
+  func link(on path: LookupPath) -> LookupLink? { onLink(path) }
 }
 
 private final class Steps: @unchecked Sendable {
@@ -140,6 +148,41 @@ final class LookupServerTests: XCTestCase {
 
     XCTAssertEqual(
       try channel.receive().message, .failed(request: 1, failure: .posix(ENOENT)))
+  }
+
+  /// Catches a request refused for a link answered without saying where the link is, which costs
+  /// uniterm a lookup for each name before it, or a link told of for another failure.
+  func testARequestRefusedForALinkSaysWhereTheLinkIs() throws {
+    let link = LookupLink(name: 1, target: Data("/elsewhere".utf8))
+    let asked = try XCTUnwrap(LookupPath("/a/b/c"))
+    let channel = try serve(
+      ScriptedLookups(
+        onInfo: { _ in .failure(.posix(ELOOP)) },
+        onReach: { _, _, _ in .failure(LookupReachFailure(failure: .posix(ELOOP))) },
+        onOpen: { path in .failure(.posix(path == asked ? ELOOP : EACCES)) },
+        onLink: { $0 == asked ? link : nil }))
+
+    for message: LookupAppMessage in [
+      .info(request: 1, path: asked), .open(request: 2, path: asked),
+      .reach(request: 3, folder: asked, names: []),
+    ] {
+      try channel.send(message)
+
+      guard case .linked(_, let found) = try channel.receive().message else {
+        return XCTFail("\(message)")
+      }
+
+      XCTAssertEqual(found, link)
+    }
+
+    let other = try XCTUnwrap(LookupPath("/other"))
+
+    try channel.send(.info(request: 4, path: other))
+    XCTAssertEqual(
+      try channel.receive().message, .failed(request: 4, failure: .posix(ELOOP)),
+      "no link was found")
+    try channel.send(.open(request: 5, path: other))
+    XCTAssertEqual(try channel.receive().message, .failed(request: 5, failure: .posix(EACCES)))
   }
 
   /// Catches a name repaired or cut between the socket and the file-system call, either way.

@@ -1,4 +1,5 @@
 import Foundation
+import SourceAccess
 
 /// One pane's table: the load, the rows it holds, and the sort and filter over them.
 ///
@@ -21,6 +22,17 @@ public final class TableSession {
   }
 
   public private(set) var phase = Phase.idle
+
+  /// What the table shows when another file took its path since it was opened.
+  public enum Replacement: Equatable, Sendable {
+    /// The rows are of the file that was opened, and the path holds another.
+    case showingAsOpened
+
+    /// A later read found another file at the path, and the rows are of that one.
+    case showingNew
+  }
+
+  public private(set) var replacement: Replacement?
   public private(set) var snapshot = TableSnapshot.empty
   public private(set) var progress = LoadProgress()
 
@@ -130,6 +142,12 @@ public final class TableSession {
   private var restoredQueryWaits = false
   private var generation = 0
   private var source: TableSource?
+
+  /// The file the rows were last read from.
+  private var readIdentity: FileIdentity?
+
+  /// What a restarted read said of its file, held until its rows replace the ones on screen.
+  private var restartRead: (identity: FileIdentity, stillAtPath: Bool)?
   private var searchTask: Task<Void, Never>?
   private var searchSequence = 0
   private var revealOnCompletion = false
@@ -200,9 +218,19 @@ public final class TableSession {
   public func load(_ source: TableSource, restoring restored: TableQuery? = nil) {
     reset()
 
-    self.source = source
+    switch source {
+    case .file(_, let sheet):
+      self.source = source
+      selectedSheet = sheet
 
-    if case .file(_, let sheet) = source { selectedSheet = sheet }
+    // Only the first read takes the file that was handed over. Later reads go by the path.
+    case .opened(_, let url, let sheet):
+      self.source = .file(url, sheet: sheet)
+      selectedSheet = sheet
+
+    case .embeddedJSON:
+      self.source = source
+    }
 
     query = restored ?? TableQuery()
     restoredQueryWaits = restored != nil
@@ -213,39 +241,63 @@ public final class TableSession {
     onChange?()
   }
 
-  /// Asks the budget's gate for a place, then reads. The read stops being heard once the session
+  /// Reads once the budget's gate gives a place. The read stops being heard once the session
   /// resets or starts another read.
   private func startRead(_ source: TableSource, isResume: Bool) {
     readGeneration += 1
 
-    let lease = self.lease
-    let target = pageTarget
+    guard case .opened(let handed, _, _) = source, handed.needsLook else {
+      requestRead(source, isResume: isResume)
+      return
+    }
+
     let started = readGeneration
-    let read = loader
+
+    // A file that was let go is looked at again before the gate, so a drive that does not answer
+    // holds no other table's place.
+    loadTask = Task { [weak self] in
+      await handed.lookAhead()
+
+      guard let self, readGeneration == started, !Task.isCancelled else { return }
+
+      requestRead(source, isResume: isResume)
+    }
+  }
+
+  private func requestRead(_ source: TableSource, isResume: Bool) {
+    let started = readGeneration
 
     ticket = budget.loadGate.request(
       isResume: isResume, isSelected: { [weak self] in self?.isSelected ?? false },
       start: { [weak self] in
         guard let self, self.readGeneration == started else { return }
 
-        let (stream, continuation) = AsyncStream.makeStream(of: LoadEvent.self)
-
-        self.loadTask = Task { [weak self] in
-          let producer = Task {
-            await read(source, lease, target, { continuation.yield($0) })
-            continuation.finish()
-          }
-
-          await withTaskCancellationHandler {
-            for await event in stream {
-              guard let self, self.readGeneration == started else { break }
-              self.receive(event)
-            }
-          } onCancel: {
-            producer.cancel()
-          }
-        }
+        run(source)
       })
+  }
+
+  private func run(_ source: TableSource) {
+    let lease = self.lease
+    let target = pageTarget
+    let started = readGeneration
+    let read = loader
+    let (stream, continuation) = AsyncStream.makeStream(of: LoadEvent.self)
+
+    loadTask = Task { [weak self] in
+      let producer = Task {
+        await read(source, lease, target, { continuation.yield($0) })
+        continuation.finish()
+      }
+
+      await withTaskCancellationHandler {
+        for await event in stream {
+          guard let self, self.readGeneration == started else { break }
+          self.receive(event)
+        }
+      } onCancel: {
+        producer.cancel()
+      }
+    }
   }
 
   private func finishTicket() {
@@ -295,11 +347,16 @@ public final class TableSession {
     retiredLease = nil
     stopReason = nil
     phase = .loading
+
+    // Said with the change that shows the new rows.
+    if let restartRead { _ = note(restartRead.identity, stillAtPath: restartRead.stillAtPath) }
+    restartRead = nil
   }
 
   /// Puts the stopped rows' lease back after a restarted read did not pass them, and waits again.
   private func abandonRestart() {
     isRestarting = false
+    restartRead = nil
 
     if let retiredLease {
       lease = retiredLease
@@ -324,10 +381,14 @@ public final class TableSession {
     }
 
     let listed = sheets
+    let read = readIdentity
+    let replaced = replacement
 
     load(.file(url, sheet: name))
 
     sheets = listed
+    readIdentity = read
+    replacement = replaced
     onChange?()
   }
 
@@ -504,6 +565,9 @@ public final class TableSession {
     sheets = []
     selectedSheet = nil
     source = nil
+    readIdentity = nil
+    restartRead = nil
+    replacement = nil
     selection = .all(count: 0)
     sortSkipReason = nil
 
@@ -512,8 +576,31 @@ public final class TableSession {
     restartSearch(keepingPlace: false)
   }
 
+  /// Records which file the rows are of. True when that changes what the table says of it.
+  private func note(_ identity: FileIdentity, stillAtPath: Bool) -> Bool {
+    let before = replacement
+
+    if let readIdentity, readIdentity != identity {
+      replacement = .showingNew
+    } else if !stillAtPath {
+      replacement = .showingAsOpened
+    }
+
+    readIdentity = identity
+
+    return replacement != before
+  }
+
   private func receive(_ event: LoadEvent) {
     switch event {
+    case .read(let identity, let stillAtPath):
+      // The rows on screen are still the stopped read's, and may never be replaced.
+      if isRestarting {
+        restartRead = (identity, stillAtPath)
+      } else if note(identity, stillAtPath: stillAtPath) {
+        onChange?()
+      }
+
     case .snapshot(let next, let latest):
       if isRestarting {
         guard next.rowCount > snapshot.rowCount else { return }

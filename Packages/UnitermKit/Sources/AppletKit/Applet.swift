@@ -203,10 +203,18 @@ public protocol AppletHost: AnyObject {
   /// Reports that a session ended in the given tab. The host removes the session root.
   func applet(_ applet: any Applet, sessionEnded tab: AppletTabID, pid: pid_t, started: Int)
 
-  /// The user clicked a path in the pane, and the pane checked that the path is the file it
-  /// showed. The host walks outward from this pane to the nearest pane that opens the file, as it
-  /// does for the user's File > Open, and opens it in a new pane beside this one when none does.
+  /// The user asked to open a file the pane lists. The host walks outward from this pane to the
+  /// nearest pane that opens the file, as it does for the user's File > Open, and opens it in a new
+  /// pane beside this one when none does.
   func applet(_ applet: any Applet, open file: URL)
+
+  /// The user clicked a path the pane showed as text. The host checks through a lookup helper that the
+  /// path is still the file or folder it names, with no link on the way, and opens what that check
+  /// opened. It then walks as `open` does.
+  ///
+  /// The call returns once the open is settled or given up, which includes a wait the user can
+  /// cancel.
+  func applet(_ applet: any Applet, openShown shown: ShownPath) async
 
   /// The user dropped files on the pane, outside anything in it that takes a drop itself. The host
   /// opens them as one batch from this pane, as it does a drop on the Dock icon, so each walks to
@@ -229,9 +237,18 @@ public protocol AppletHost: AnyObject {
   /// and the failure is over. A notice replaces the one the pane showed. Nil clears it. The status
   /// bar's warning is posted apart from this call and stays as the record.
   func applet(_ applet: any Applet, loadFailure notice: LoadFailureNotice?)
+
+  /// Takes over the files the user dropped or picked for this pane, which adds a tab for each. The
+  /// host has each one checked and opened away from uniterm's threads, shows the wait with a way to
+  /// cancel it, and then adds the tab. The task returns once every file has its tab or was given up.
+  /// Nil when the host does not take them over, and the applet then adds the tabs itself.
+  func applet(_ applet: any Applet, openInPane files: [URL]) -> Task<Void, Never>?
 }
 
 extension AppletHost {
+  /// A host with no lookup helpers leaves the adds to the applet.
+  public func applet(_ applet: any Applet, openInPane files: [URL]) -> Task<Void, Never>? { nil }
+
   /// Asks a question that nothing can end but the user's answer.
   public func applet(_ applet: any Applet, confirm request: AppletConfirmation) async -> Bool {
     await self.applet(applet, confirm: request, lifetime: nil)
@@ -244,6 +261,11 @@ extension AppletHost {
 
   /// A host that has no way to open files says so, so a click never fails silently.
   public func applet(_ applet: any Applet, open file: URL) {
+    self.applet(applet, post: .warning, text: "uniterm cannot open files from this pane.")
+  }
+
+  /// A host that has no way to open files says so, so a click never fails silently.
+  public func applet(_ applet: any Applet, openShown shown: ShownPath) async {
     self.applet(applet, post: .warning, text: "uniterm cannot open files from this pane.")
   }
 

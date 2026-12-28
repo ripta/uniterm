@@ -21,6 +21,11 @@ public enum RegularFile {
     public let size: Int
     public let modified: timespec
 
+    package init(size: Int, modified: timespec) {
+      self.size = size
+      self.modified = modified
+    }
+
     public static func == (lhs: Info, rhs: Info) -> Bool {
       lhs.size == rhs.size && lhs.modified.tv_sec == rhs.modified.tv_sec
         && lhs.modified.tv_nsec == rhs.modified.tv_nsec
@@ -59,6 +64,38 @@ public enum RegularFile {
     return .success(Info(size: Int(info.st_size), modified: info.st_mtimespec))
   }
 
+  /// What `fstat` says of a checked file. The descriptor stays the file's own.
+  public static func info(of checked: CheckedFile, path: String) -> Result<Info, SourceAccessError>
+  {
+    checked.file.withDescriptor { descriptor in
+      var info = stat()
+
+      guard fstat(descriptor, &info) == 0 else { return .failure(.posix(errno, path: path)) }
+
+      guard info.st_mode & S_IFMT == S_IFREG else {
+        return .failure(
+          .notARegularFile(path: path, kind: SourceAccessError.kind(of: info.st_mode)))
+      }
+
+      return .success(Info(size: Int(info.st_size), modified: info.st_mtimespec))
+    }
+  }
+
+  /// Reads a checked file whole, under the same limit as a read by path.
+  public static func readAll(_ checked: CheckedFile, path: String, limit: Int) -> Result<
+    Data, FileReadError
+  > {
+    switch info(of: checked, path: path) {
+    case .failure(let error):
+      return .failure(.access(error))
+
+    case .success(let info):
+      return checked.file.withDescriptor {
+        read(descriptor: $0, path: path, size: info.size, limit: limit)
+      }
+    }
+  }
+
   /// Opens `path` and reads it whole. A file whose size passes `limit` is refused before it is
   /// read. The bytes actually read are counted against the limit too, since a file can grow, and a
   /// size from `fstat` can be wrong.
@@ -74,8 +111,9 @@ public enum RegularFile {
     }
   }
 
-  /// Reads an opened regular file to its end, counting the bytes against `limit`. It reads at most
-  /// `limit` plus one byte, so a file that grew or whose size lied costs no more than that.
+  /// Reads an opened regular file from its start to its end, counting the bytes against `limit`. It
+  /// reads at most `limit` plus one byte, so a file that grew or whose size lied costs no more than
+  /// that. It moves no read position, since a passed descriptor shares its position with every copy.
   public static func read(descriptor: Int32, path: String, size: Int, limit: Int) -> Result<
     Data, FileReadError
   > {
@@ -91,7 +129,9 @@ public enum RegularFile {
       // a limit of `Int.max`.
       let wanted = min(chunk.count - 1, limit - data.count) + 1
 
-      let count = chunk.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, wanted) }
+      let count = chunk.withUnsafeMutableBytes {
+        pread(descriptor, $0.baseAddress, wanted, off_t(data.count))
+      }
 
       if count < 0 {
         if errno == EINTR { continue }

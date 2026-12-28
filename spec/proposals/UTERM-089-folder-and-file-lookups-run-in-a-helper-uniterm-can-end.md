@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-24
-**Updated:** 2026-12-25
+**Updated:** 2026-12-26
 
 ## Dependencies
 
@@ -97,6 +97,29 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
   sent again keeps no watch out. A healthy lookup that answers within that time is not failed for a watch that ends the
   helper. One that takes longer can have watches beside it at each crash, and then fails at its eighth. Run best guess,
   2026-12-25, which the user has not ruled on.
+- ADR-05 P4: uniterm checks a file that a helper passed it with `fstat`, and closes it, on queues that nothing waits
+  on. Each drive has one queue for checks and one for closes, and one more queue closes the descriptors that no reply
+  named a drive for. A check or a close that a dead drive holds keeps its thread after its tab has gone, with nothing
+  that shows it. So one dead drive holds at most one thread in a check, one in a close, and one in the shared queue.
+  Later files of that drive wait behind them, open, and so their opens are not answered until the check returns. A
+  withdrawn open whose check hangs ends its helper as stuck only once nobody waits on that drive, and another helper
+  then answers the drive's later lookups. While another lookup waits there, the helper stays, and the withdrawn call
+  keeps its place. The thread that reads a helper's replies touches no passed file, so a hung check never hides a
+  helper's end. Run best guess, 2026-12-25, which the user has not ruled on.
+
+- ADR-15 P2: a script's `reload` of a tab whose file could not be checked keeps to the wait before a new helper, where
+  the user's own Reload skips it. The reason is the "Retries" section of `CLAUDE.md`, which lets only a user's own Try
+  Again start at once. Run best guess, 2026-12-26, which the user has not ruled on.
+- ADR-15 P1: a failed `open-file` call goes back to the program, and offers no Try Again in the banner, where the user's
+  failed open offers one. Run best guess, 2026-12-26, which the user has not ruled on.
+- ADR-07 P1: saved tab files on one drive are read in turn, so a stuck read holds back the later ones on that drive, in
+  every window. It holds one thread of that drive's queue and no shared thread. Each waiting file shows in the banner
+  with Cancel, which takes it out of the line before its read starts. Nothing bounds how long the stuck read lasts. M9
+  gives this read its turn within the drive's limit on viewers' reads. Run best guess, 2026-12-26, which the user has not
+  ruled on.
+- ADR-07 P1: a lookup that keeps crashing its drive's helper delays every other lookup on that drive by the growing wait
+  before each new helper. The longest wait is 8 seconds. Other drives do not wait. Run best guess, 2026-12-26, which the
+  user has not ruled on.
 
 ## Design Decisions (Settled)
 
@@ -641,7 +664,7 @@ Amended 2026-12-25; see Decision Log.
 
 ### M6: Opening files
 
-**Status:** IN PROGRESS
+**Status:** DONE
 
 - Looking up files on a dead drive does not delay a file from another drive, and holds none of Swift's shared threads.
   The viewers' own reads are not covered here.
@@ -663,7 +686,113 @@ Amended 2026-12-25; see Decision Log.
 
 **As built:**
 
-- So far only the wait before a new helper is built. Its check is the one on repeated crashes. No other check is met.
+- M6 was built in five parts: the wait before a new helper, the groundwork for opening files in the helper, routing,
+  the viewers' first read, and the opens that still went by path. Routing is the lookup that picks a file's applet,
+  batches, and the waiting notice.
+- Every open now looks at its path through the helper, and one way of routing is left. A program's `open-file`,
+  applet commands that name paths, and exec driver reads under a read scope walk the path through the helper. A path
+  clicked in a terminal and a saved tab file do too.
+- Where the checks are not met as written:
+  - "A path clicked in a terminal ... parks no thread in uniterm" is not met. Its lookup parks none. The viewer's own
+    read, and the two looks it makes before its first read, can still park one. M8 and M9 cover those.
+  - "A name outside a read scope is never looked up, by the helper or by uniterm" is not met for the home folder, as
+    the second point below says.
+  - The test that records every lookup sees what goes to the helpers. It would not see a lookup that uniterm made
+    itself. The code of the walk calls no file function, and no check holds it to that.
+  - A clicked folder, or a folder a program opens, is checked, and then listed or started in by its path. So it can be
+    another folder by then.
+  - The home folder: uniterm asks a helper about it, with its links followed, to know what the protected places cover.
+    No path a program gave is in that lookup, and it can lie outside the scope.
+- The text, image, data, and map viewers make their first read from the file the helper opened, also when its path
+  holds another file by then, or none. A saved tab file is prepared from that file too. That covers a program's
+  `open-file` and a path clicked in a terminal. It covers the first read only. After a swap, the text and map viewers
+  show the checked file, then see another file at the path and load it, so a link's target can still end up on screen.
+  The bug "A path clicked in a terminal is opened again after its check" stays open with the choices.
+- Every later read goes by the path. That covers a reload, a restore, a step to the next image, and another sheet of a
+  workbook. What each viewer does when the path holds another file than the one it first read:
+  - The text viewer compares the path with the file it read once its watch is on, and shows the new file as it does any
+    change.
+  - The map viewer does the same, by its rules for a change on disk. A save still compares the file's bytes with the
+    ones the pins came from, so it writes over no file the tab never showed.
+  - The data viewer watches nothing. Its status line says that the file was replaced and that the table shows it as it
+    was opened. Another sheet of a workbook is read from the new file, and the line then says so.
+  - The image viewer watches no file either. It posts one message that the file was replaced as it opened. A later
+    replacement goes unnoticed until the image is read again, as before.
+- A batch holds at most 64 checked files between their look and their viewer's read. A file past that is let go, and
+  looked at again when its viewer reads. It is then read from what the second look opened, under the applet the first
+  one picked.
+- The text, data, and map viewers make that second look before the tab waits its turn to read, so a drive that does
+  not answer holds no other file's turn. What it opens is kept while there is a place among the 64. Past that it is
+  let go, and the viewer looks once more at its turn. A drive that stops answering between those two looks still holds
+  that turn.
+- A second look that gets no answer shows in the viewer with its reason and Try Again. The user's Try Again or Reload
+  asks a helper at once. A script's `reload` of a text tab asks again too, and keeps to the wait before a new helper.
+  No banner lists it. The data and map viewers gain a Reload command in the View menu, on Cmd-R, which is on only while
+  the pane offers Try Again. The text viewer's Reload does the same. The image viewer's button says Try Again,
+  and Reload Folder does the same there. A map says the reason on the pane also while its tiles load, since a map with
+  nothing on it reads as an empty file.
+- Pins added to a map after its failed second look are unsaved work. Its Try Again asks the discard question before it
+  drops them. A no keeps the pins, and Try Again stays.
+- Another file that takes over a tab, loaded aside or sent by a program, is the only one the tab asks for again. The
+  old file gives back its place among the 64.
+- A map that a save wrote, to its own file or another, drops what it said about the file it could not check, and the
+  offer to ask for it again.
+- A second look has no half-second notice and no Cancel. Closing its tab withdraws the lookup at once. Only the
+  helper's own call stays out, until the drive answers or the pool gives the helper up.
+- A drop on a viewer's pane, a viewer's Open in This Pane, and its Open button look through the helper, and wait and
+  fail in the window's banner as a routed file does. A file that opens takes the tab's selection by the same rule on
+  focus. A pane closed during the wait takes nothing. Try Again after its pane closed opens the file as File > Open
+  would. A file the helper may not open gets a tab that says why.
+- A table that stopped for low memory says that its file was replaced only once it shows the new file's rows.
+- A batch of several hundred files opens in the data viewer with its default limit of 256 open files. The text, map,
+  and image viewers keep descriptors of their own for each tab, to watch or to hold the image, as before. This change
+  adds none to a tab, and no batch of them that large was tried.
+- The looks of a batch run at once. Files that answer within half a second open in the order asked. A later file opens
+  when it answers, so later files open in the order their answers arrive, one at a time. A file that does not answer
+  delays no other.
+- The question about a batch over 10 files counts the files still being looked at, and says how many there are. A No
+  cancels their looks, and a Yes is not asked again as they answer.
+- The user has moved on once a key was pressed, or the pane, field, or window with the keyboard is another one, since
+  the open was asked for. All of that is recorded as the open is asked for. A pane that replaces its own view counts
+  too, so a doubt goes toward leaving the keyboard alone. The answer to a question that was shown does not count.
+- A file that opens late takes the focus only when nothing of its open had opened and the user has not moved on. A file
+  that is read before its pane opens takes none once the user moved on, however quickly its look answered. A file that
+  answers within half a second and needs no read takes the focus as any open does.
+- A late file that does not take the focus leaves the first responder where it is. It joins a viewer or the File
+  Explorer as a tab that is not selected, or opens in a new pane, or in a new window behind the key one. A window closed
+  while a file was looked at gets nothing, and the file goes where an open made then would go.
+- A late Open With does not show its chooser to a user who moved on. The banner says the file is ready and offers Open
+  With.
+- A prepared file's question, such as a saved tab file's, is not shown to a user who moved on. It is decided after the
+  file is read. The banner says the file is ready and offers Open, which asks the question.
+- A window that opens behind the one being typed in is named in that window's status bar.
+- A window too short for both the banner and its panes grows while the banner shows, as far as the screen allows. It
+  grows downward, and upward where the screen ends below it. Once the banner goes it takes its old frame again. A window
+  the user only moved keeps its top edge where they put it and gets its old height back. A resized window is left as it
+  is. A saved layout and the place of a new window use the frame without the added room. A full-screen window, or one
+  already as tall as the screen, cannot grow, so its panes overflow by the banner's height until it goes.
+- A look that has not answered after half a second shows in a banner above the panes of the window that would take the
+  file. The banner has space of its own, so it hides nothing, and a terminal is resized once when it appears and once
+  when it goes. One banner and one Cancel cover every waiting file of the window. Closing the window cancels them. A
+  batch's files join it as one change, with one VoiceOver announcement. With no window, one opens with a launcher to
+  hold the banner. The launcher is closed when the file's pane lands beside it, and the window is closed when its files
+  are canceled or dismissed, unless the user typed in the launcher or moved or resized the window. A layout saved while
+  it waits holds that window.
+- A file that could not be checked stays in the banner with the reason, Try Again, and Dismiss. Try Again repeats the
+  open that failed: the failed files of a batch as one batch, with the same placement and the same rule on focus, and
+  Open With with its chooser. Failures of files that waited and that arrive within half a second post one status
+  message. Try Again does not wait for a new helper. When no helper can start, the reason asks for a relaunch. A file
+  that may not be read is still
+  routed by its facts, and its viewer says why it cannot show it, as before.
+- A program's open of files with no prompt counts against the queue's limit of waiting opens while any of its files is
+  still being looked at. `uniterm open` already answers when its open is queued, so no caller waits for a canceled one.
+- A question that follows the user's own Open With choice waits in the banner when the user moved on after the choice,
+  while the file was read. The chooser between applets that claim a type equally can also come up over what the user
+  types. The app does not pass one to routing today.
+- The regression test for the dead drive could not run on the old code, since the types it uses did not exist. So it
+  pins the fix.
+- Each drive runs 8 lookups at a time, and further ones wait their turn in the pool. At most 32 checks of passed files
+  wait for a drive. A file past that is let go unchecked, and its open says the drive is not answering.
 - Each drive counts the crashes of its helpers. The first has no wait. The second waits 0.5 seconds, and each further one
   doubles that, up to 8 seconds. The count starts again once a helper has run for 10 seconds after its first reply
   without a crash. So a lookup that fails at its eighth crash has waited 23.5 seconds in all for new helpers, when the
@@ -686,6 +815,66 @@ Amended 2026-12-25; see Decision Log.
 - A helper that runs for 10 seconds or more before each crash starts the count again every time, so it never waits. That
   costs at most one helper process every 10 seconds for such a drive. The limit of 8 crashes still ends the lookup or
   the watch that causes it, but nothing slows a crash that no lookup or watch causes.
+- The reply to an open carries the file's facts, read from the descriptor it passes: kind, size, dates, content type,
+  real path, and whether its volume tells case apart. The content type is asked by the path that was opened, and left
+  out when that path no longer names the same file. A regular file is passed. A folder is answered with its facts and
+  no descriptor, unless the request asks to hold it. A plain open of a folder is for search, which asks no right to
+  read it, and has no real path when it may not be searched. A held folder is opened for reading, for a scoped open
+  that lists it. What is a FIFO, a socket, or a device when the helper looks at its name is not opened. A name swapped
+  for one between the look and the open is opened without blocking, then refused. The message version is 7.
+- uniterm takes a passed file only when it is a regular file, or a held folder, on the drive and with the inode that the
+  reply names. Size
+  and dates are not compared, since a file that is being written changes them. Any other descriptor, a missing one, or
+  one beside another message ends the connection. Each descriptor is taken with its own message, so many opens in a row
+  need no pacing under the limit of 4 unclaimed files.
+- The check runs on a queue of the drive's own, and not on the thread that reads the helper's replies. A reply with a
+  file is delivered once its file passes, so it can follow replies sent after it. A check that hangs holds back the
+  later replies that pass a file of the same drive. It holds back no other reply, nor the helper's end.
+- A passed file closes on a queue that only closes use, one for each drive. A refused file closes on the queue of the
+  drive its reply names. A descriptor that no reply names a drive for goes to one shared queue. Such a descriptor comes
+  from a helper that misbehaves, or from a connection that ends before its reply is read. So a drive that stops
+  answering holds at most one thread in a check, one in a close, and the shared queue's one. Past that bound, its later
+  files stay open until the stuck call returns, and so do the shared queue's later descriptors, whatever their drive.
+  No file of another drive that a reply named waits.
+- Whether opening a file that is only in the cloud starts its download, or only a read does, is not known. The SDK's
+  headers and man pages do not say. `open(2)` documents only that a folder on the path that is not downloaded can fail
+  with `EDEADLK`, when the process's I/O policy forbids downloading it. uniterm's viewers open such a file for
+  reading today too, and then read it. The difference is that the helper now makes the open. The viewers' open paths
+  should not assume that an open is quick for such a file.
+- A passed file is read at an offset, so two readers share no file position. Whoever hands the descriptor to other code
+  must read it the same way.
+- A request that fails because of a link on its path is answered with the link's place among the path's names and what
+  the link holds, and uniterm goes straight there. The helper looks at the names in order, follows none, skips mount
+  points, and stops at the first link. It gives no place for a path that holds `..`, passes an automount, or crosses a
+  mount inside another, and uniterm then steps the path as before. In the VM, a drag of 500 links to targets 12 names
+  deep behind another link took 291 milliseconds in the middle before this and takes 123 now. With every core busy it
+  took 432, past half a second in 3 of 50 drags, and takes 192, past it in none.
+- A lookup can be asked to follow no link. It reports the first link and what it holds, and sends no path but the one
+  asked about and its beginnings. It refuses `..` and bookmarks. Scoped opens and clicked paths use it.
+- A scoped open asks about one name at a time, after the scope allows it. It approves a link's target before anything
+  looks at it, and never sends a target whole. After the final open it compares the real path with the approved one.
+  The scope's folders that the path needs are asked about first, with their links followed.
+- A lookup that could not be completed is `could not be checked`, never `not in the scope`. It names no place outside
+  the scope, since only names inside the scope and the scope's own folders are asked about. A path outside the scope can
+  get it too, when a folder of the scope does not answer or the walk limit is reached, whatever is at the path. A walk past the limit of 4
+  for a connection or a driver says that too.
+- A program's open that takes more than half a second shows in the window's banner with Cancel. A failed `open-file`
+  call offers no Try Again, since the program gets the error. `uniterm open` and an allowed Launch Services sender have
+  no call waiting, so their failures show in the banner with Try Again. A command that names a path shows as an
+  `open-file` call does. The window keeps the task of each such call, and cancels it when the connection closes or its
+  authority ends.
+- A question that follows a read of a program's open waits in the banner once the user has moved on since the program
+  asked, and an `open-file` call waits with it. Every question of one open takes its turn, so no two are up at once. No
+  file of the open is placed while one is up, since a window with a sheet takes no new pane.
+- A read that takes longer than a look may, such as a tab file's, waits in the banner where Cancel ends the wait. Reads
+  of passed files run on one queue for each drive. A call stuck in such a read cannot be ended, and later reads of that
+  drive wait behind it.
+- A clicked path must be the file or folder itself: no link on the way, and the opened file's real path equals the
+  shown one, apart from the `/private` aliases.
+- The tests of the scoped open record what uniterm sends its helpers. The helper's own looks in that mode are covered
+  by the tests of following no link. The clicked-path test and the Open With test fail with their protection removed.
+  The other new tests pin the fix, since the types they use did not exist. Each protection was removed once, and a test
+  failed.
 
 ### M7: Folder checks for terminals and other applets
 
@@ -933,6 +1122,107 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-25: Pending override answered by the user, on M5's first check. It said "A drag waits no longer than it does
   today." The user accepted that a healthy drag of many links takes longer. A drag of 500 links takes about 55
   milliseconds. M6 still has the check on a target whose path goes through another link.
+- 2026-12-25 (run best guess): the helper answers an open of a folder with its facts alone, and does not open what
+  its look finds to be a FIFO, a socket, or a device. Opening one can wait or act on the device. A folder that turns
+  into a regular file between the look and the open is refused, to be asked again. A regular file that turns into a
+  folder is answered as a folder.
+- 2026-12-25 (run best guess): a folder is opened for search. An open for events only asks the right to read, so a
+  folder that may only be searched had no real path.
+- 2026-12-25 (run best guess): a passed file is checked on a queue for its drive. On the thread that reads replies, a
+  check that hung kept uniterm from learning that an ended helper had exited, so no new helper started for that drive.
+  Checking at the first read instead would let a viewer meet a wrong file, and would not end the connection.
+- 2026-12-25 (run best guess): a passed file is matched to its reply by kind, drive, and inode. A match on size or dates
+  would refuse a file that is being written.
+- 2026-12-25 (run best guess): passed files close on one queue for each drive. A single queue would let one dead drive
+  keep every other drive's files open, and a thread for each file would let it hold threads without bound.
+- 2026-12-25 (run best guess): any request that names a path and fails for a link says where that link is, and not only
+  an open. The pool follows links for every kind of lookup.
+- 2026-12-25 (run best guess): a lookup that follows no link treats every name of the path it was given as approved. A
+  link's place is always within that path, so finding it looks at nothing unapproved. `..` would take a name lexically
+  past one that nothing looked at, and the system follows links while it resolves a bookmark, so both are refused.
+- 2026-12-25 (run best guess): files that answer within half a second open in the order asked, and later ones in the
+  order they answer. Holding later files for a stuck one would let one dead drive delay a healthy file.
+- 2026-12-25 (run best guess): the question about a large batch counts the files still being looked at. Asking again as
+  each answers would ask many times for one open.
+- 2026-12-25 (run best guess): a late file takes the focus only when the user did nothing since asking. Taking it from
+  someone typing would send their keys to another pane.
+- 2026-12-25 (run best guess): a window has one banner with one Cancel, however many files wait. It has space of its own
+  above the panes. A first choice laid it over them, to avoid resizing a terminal twice. Review showed that it then hid
+  a fresh terminal's prompt, tab bars, and a pane's own banner with its buttons for as long as a drive was dead. Hiding
+  a prompt or a button is worse than a resize, which any change to the window's size causes.
+- 2026-12-25 (run best guess): a late file that may not take the focus joins a pane as a tab that is not selected. A
+  selected one would replace what the user looks at or types in.
+- 2026-12-25 (run best guess): a late Open With waits in the banner for a user who moved on. A sheet would come up over
+  their typing, and Return would answer it.
+- 2026-12-25 (run best guess): one rule decides that the user moved on, for a late file and for one that had to be
+  read: a key press, or another pane, field, or window. A read has no time limit, and Return would answer a sheet.
+- 2026-12-25 (run best guess): a window too short for the banner grows while it shows. Laying the banner over the panes
+  would hide a prompt, and leaving the window would cut off the last pane.
+- 2026-12-25 (run best guess): a grown window the user only moved gets its height back where it is. Keeping it tall
+  would leave a change the user did not make, and the old frame would undo their move.
+- 2026-12-25 (run best guess): a window opened behind the key one is named in the key window's status bar. Nothing else
+  shows that it opened.
+- 2026-12-25 (run best guess): a file whose window closed goes where an open made then would go, or into a new window
+  for a program's `open-file`. Dropping it would lose an open the user asked for.
+- 2026-12-25 (run best guess): with no window, one opens with a launcher to hold the banner. The launcher goes when the
+  file's pane lands, and the window goes when its files are canceled or dismissed. Either stays once the user typed in
+  the launcher or moved or resized the window.
+- 2026-12-25 (run best guess): a file that may not be read is routed by the facts of its path, so its viewer says why,
+  as before the helper.
+- 2026-12-25 (run best guess): routing lets the helper's open file go at once. No viewer reads it yet, and keeping it
+  would hold a descriptor for each file of a batch.
+- 2026-12-25 (run best guess): at most 32 checks of passed files wait for a drive, and a file past that is let go
+  unchecked. With no limit, each file that waits behind a hung check holds a descriptor.
+- 2026-12-25 (run best guess): the viewers now read the helper's open file, which replaces the entry above on letting
+  it go at once. A batch holds at most 64 such files, well under the limit of 256, which panes, watches, and helpers
+  share. A file past that is looked at again at its turn. Holding every file would run out of descriptors, and reading
+  the path would show a file nobody checked.
+- 2026-12-25 (run best guess): only a viewer's first read takes the checked file. Later reads go by path until M8 and
+  M9 move them, so each viewer compares or says what it can when the path holds another file.
+- 2026-12-25 (run best guess): an open from inside a pane waits in the window's banner, not in a notice of the pane. The
+  file has no tab yet, and one banner keeps one Cancel for every waiting file of the window.
+- 2026-12-25 (run best guess): a file from inside a pane that could not be checked gets no tab. The banner keeps it
+  with Try Again, as for a routed file.
+- 2026-12-25 (run best guess): a pane closed while its file waited takes nothing. Opening the file somewhere else would
+  put up a pane the user did not ask for. Try Again is a fresh request, so it does open the file.
+- 2026-12-26 (run best guess): the second look of a text, table, or map file runs before the viewer's load queue. A
+  file it opens is kept only within the limit of 64, so a file past it is looked at once more at its turn. Holding it
+  anyway would open a file for every waiting tab of a large batch.
+- 2026-12-26 (run best guess): a viewer that could not look at its file again offers Try Again on its pane, and Reload
+  in the View menu is the same action. In the data and map viewers Reload is on only then. A general Reload there was
+  not asked for.
+- 2026-12-26 (run best guess): a script's `reload` asks again for a file that could not be checked, and keeps to the
+  wait before a new helper, as does a retry uniterm makes on its own. Only a user skips the wait, so a script cannot
+  start helpers on a drive that crashes them as fast as it asks.
+- 2026-12-26 (run best guess): a walk past a caller's limit is answered "could not be checked", not as a path outside the
+  scope. The path may be inside it, so the other answer would be false.
+- 2026-12-26 (run best guess): an `open-file` call that waits has Cancel in the banner and no Try Again. The program
+  gets the error and can ask again.
+- 2026-12-26 (run best guess): a window set with no scoped opener refuses every scoped open, so a missing wire cannot
+  open a path without the helper.
+- 2026-12-26 (run best guess): a folder that a scoped open ends on is passed open by a second open message, since a
+  command that lists its images needs the folder the check judged. Every other folder is answered with no descriptor.
+- 2026-12-26 (run best guess): a volume whose case rule the helper cannot read counts as telling case apart, which
+  covers less.
+- 2026-12-26 (run best guess): a scoped open asks first about the scope folders under which the path is written, and
+  about the others only when that does not allow it. A dead drive that holds one folder then delays no path under
+  another.
+- 2026-12-26 (run best guess): the question after an Open With choice counts the user as moved on from the choice, not
+  from the menu command, since the choice is their latest word on the open.
+- 2026-12-26 (run best guess): a tab that closes withdraws the look of a path clicked in it, and nothing opens.
+- 2026-12-26 (run best guess): an exec driver's waiting lookups are cancelled when its authority or its pane ends.
+
+- 2026-12-26 (run best guess): the check "parks no thread" is not met for a clicked path past its lookup, since the
+  viewer's own read and looks can park one until M8 and M9. The check's text stands as accepted. The user has not ruled
+  on this.
+- 2026-12-26 (run best guess): the home folder is looked up, by a helper, to know what the protected places cover, also
+  when it lies outside a read scope. The check "A name outside a read scope is never looked up" stands as accepted, and
+  is not met for that one folder. The user has not ruled on this.
+- 2026-12-26 (run best guess): a command that names a path waits in the banner with Cancel, as a program's open does,
+  since its walk can wait on a drive.
+- 2026-12-26 (run best guess): a program's question that comes after the user moved on waits in the banner, and the call
+  waits for the answer. Refusing the call and opening later would check the program's authority at a time it no longer
+  asks.
 
 ## References
 

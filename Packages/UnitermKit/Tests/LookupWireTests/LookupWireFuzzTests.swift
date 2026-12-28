@@ -53,6 +53,14 @@ final class LookupWireFuzzTests: XCTestCase {
       LookupHelperMessage.resolved(request: 3, path: path, isStale: false).frame(),
       LookupHelperMessage.failed(request: 4, failure: .posix(2)).frame(),
       LookupHelperMessage.withdrawn(request: 5).frame(),
+      LookupAppMessage.open(request: 7, path: path).frame(),
+      LookupAppMessage.openHeld(request: 7, path: path).frame(),
+      LookupHelperMessage.opened(
+        request: 7, facts: LookupOpenedFacts(info: info, realPath: path)
+      ).frame(),
+      LookupHelperMessage.linked(
+        request: 8, link: LookupLink(name: 2, target: Data("../a".utf8))
+      ).frame(),
       LookupAppMessage.reach(request: 6, folder: path, names: [Data("a".utf8), Data([0xFF])])
         .frame(),
       LookupHelperMessage.reached(request: 6, elsewhere: [1, 3]).frame(),

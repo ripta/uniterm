@@ -29,8 +29,13 @@ public enum LookupHelperMessage: Equatable, Sendable {
   case bookmark(request: UInt64, bookmark: Data)
   case resolved(request: UInt64, path: LookupPath, isStale: Bool)
 
-  /// The open file comes beside this message, one descriptor for each.
-  case opened(request: UInt64)
+  /// The answer to `open` and `openHeld`. A regular file comes open beside this message, one
+  /// descriptor for each. A folder comes with its facts and, for `openHeld` alone, open too.
+  case opened(request: UInt64, facts: LookupOpenedFacts)
+
+  /// The request's last message when its path was not looked up, because a link stands on it. It
+  /// says which link, so uniterm goes on from there.
+  case linked(request: UInt64, link: LookupLink)
 
   /// The request's last message when it could not be answered.
   case failed(request: UInt64, failure: LookupFailure)
@@ -63,6 +68,7 @@ public enum LookupHelperMessage: Equatable, Sendable {
     case .folder: return 13
     case .reached: return 14
     case .unreached: return 15
+    case .linked: return 16
     }
   }
 
@@ -96,8 +102,23 @@ public enum LookupHelperMessage: Equatable, Sendable {
       if let realPath { body.put(path: realPath) }
 
     case .listed(let request), .watching(let request), .changed(let request),
-      .opened(let request), .withdrawn(let request):
+      .withdrawn(let request):
       body.put(request)
+
+    case .opened(let request, let facts):
+      body.put(request)
+      body.put(info: facts.info)
+      body.put(UInt8(facts.realPath == nil ? 0 : 1))
+
+      if let realPath = facts.realPath { body.put(path: realPath) }
+
+      body.put(UInt8(facts.isCaseSensitive ? 1 : 0))
+      body.put(UInt8(facts.passesFolder ? 1 : 0))
+
+    case .linked(let request, let link):
+      body.put(request)
+      body.put(UInt16(truncatingIfNeeded: link.name))
+      body.put(bytes: link.target)
 
     case .bookmark(let request, let bookmark):
       body.put(request)
@@ -186,7 +207,27 @@ public enum LookupHelperMessage: Equatable, Sendable {
         request: try reader.u64(), path: try reader.path(), isStale: try reader.flag())
 
     case 10:
-      message = .opened(request: try reader.u64())
+      let request = try reader.u64()
+      let info = try reader.info()
+
+      guard info.kind == .regularFile || info.kind == .folder else {
+        throw WireError.badValue("an opened file that is neither a file nor a folder")
+      }
+
+      let realPath = try reader.flag() ? try reader.path() : nil
+
+      let isCaseSensitive = try reader.flag()
+      let passesFolder = try reader.flag()
+
+      guard !passesFolder || info.kind == .folder else {
+        throw WireError.badValue("a passed folder that is not a folder")
+      }
+
+      message = .opened(
+        request: request,
+        facts: LookupOpenedFacts(
+          info: info, realPath: realPath, isCaseSensitive: isCaseSensitive,
+          passesFolder: passesFolder))
 
     case 11:
       message = .failed(request: try reader.u64(), failure: try reader.failure())
@@ -227,6 +268,17 @@ public enum LookupHelperMessage: Equatable, Sendable {
       }
 
       message = .unreached(request: request, row: row, failure: try reader.failure())
+
+    case 16:
+      let request = try reader.u64()
+      let name = Int(try reader.u16())
+      let target = try reader.bytes(limit: LookupProtocol.maxPathBytes)
+
+      guard !target.isEmpty, !target.contains(0) else {
+        throw WireError.badValue("a link that leads nowhere")
+      }
+
+      message = .linked(request: request, link: LookupLink(name: name, target: target))
 
     default:
       throw WireError.unknownType(type)

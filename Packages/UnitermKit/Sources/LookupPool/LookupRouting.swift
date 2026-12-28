@@ -54,44 +54,12 @@ enum LookupRouting {
     volume(of: path, in: volumes).map { LookupDriveKey(volume: $0) }
   }
 
-  /// Whether a path passes through more than one mount beside the startup disk's own, so that
-  /// reaching what it names goes through a drive other than the one that holds it.
-  static func passesNestedMounts(_ path: LookupPath, in volumes: [MountedVolume]) -> Bool {
-    let names = MountPaths.unprefixed(MountPaths.components(path.bytes))
-    var passed: Set<[Data]> = []
-
-    for volume in volumes {
-      let mount = MountPaths.unprefixed(MountPaths.components(volume.mountPoint))
-
-      guard !mount.isEmpty, mount.count <= names.count,
-        zip(mount, names).allSatisfy({ MountPaths.sameName($0, $1) })
-      else { continue }
-
-      passed.insert(mount)
-    }
-
-    return passed.count > 1
-  }
-
-  /// Whether a path goes on under a mount that mounts shares as they are looked up. Looked up
-  /// whole, it would take that mount's helper into a share the table does not list yet.
-  static func passesAutomount(_ path: LookupPath, in volumes: [MountedVolume]) -> Bool {
-    let names = MountPaths.unprefixed(MountPaths.components(path.bytes))
-
-    return volumes.contains { volume in
-      let mount = MountPaths.unprefixed(MountPaths.components(volume.mountPoint))
-
-      return isAutomount(volume) && mount.count < names.count
-        && zip(mount, names).allSatisfy({ MountPaths.sameName($0, $1) })
-    }
-  }
-
   /// Whether the drive that holds a path is an automount with names still to go under it, so the
   /// share the path leads into is not mounted yet.
   static func awaitsAutomount(_ path: LookupPath, in volumes: [MountedVolume]) -> Bool {
     guard let held = volume(of: path, in: volumes), isAutomount(held) else { return false }
 
-    return passesAutomount(path, in: volumes)
+    return MountPaths.passesAutomount(path.bytes, volumes: volumes)
   }
 
   private static func isAutomount(_ volume: MountedVolume) -> Bool {

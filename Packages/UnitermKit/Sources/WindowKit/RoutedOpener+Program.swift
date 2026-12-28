@@ -30,13 +30,13 @@ extension RoutedOpener {
   ///
   /// A saved per-type choice holds, as it does for the user's open.
   ///
-  /// `kind` is what the scoped open already found, so the router does not look at the path again.
+  /// `facts` are what the scoped open already found, so nothing looks at the path again.
   ///
   /// A named pane that does not take the file never falls through to a new pane.
   func programFileRoute(
-    _ file: URL, kind: FileKind, into named: RouteAnchor?
-  ) async -> ProgramFileRoute {
-    switch await fileRouter(kind: kind).decisions(for: [file])[0] {
+    _ file: URL, facts: FileFacts, into named: RouteAnchor?
+  ) -> ProgramFileRoute {
+    switch fileRouter().decide(file, facts: facts) {
     case .refused(_, let refusal):
       return .refused(refusal.message(for: file))
 

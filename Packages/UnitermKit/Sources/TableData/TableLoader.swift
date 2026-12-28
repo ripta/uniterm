@@ -10,6 +10,10 @@ public enum TableSource: Sendable, Equatable {
   /// it is nil or the workbook has no sheet of that name. Other formats ignore it.
   case file(URL, sheet: String? = nil)
 
+  /// A file that was checked and opened for this open. Its first read reads that file, and `URL`
+  /// is its path, which every later read goes by.
+  case opened(SourceFile, URL, sheet: String? = nil)
+
   /// A JSON value that a nested cell holds, shown as a table of its own. `name` stands in for a
   /// path in messages.
   case embeddedJSON(name: String, bytes: [UInt8])
@@ -60,6 +64,10 @@ public enum LoadEnd: Sendable, Equatable {
 public enum LoadEvent: Sendable {
   case snapshot(TableSnapshot, LoadProgress)
   case finished(TableSnapshot, LoadEnd, LoadProgress)
+
+  /// Which file the load reads, and whether its path holds that file now. A checked file's path may
+  /// hold another.
+  case read(FileIdentity, stillAtPath: Bool)
 }
 
 /// Reads a source into a snapshot of rows, off the main thread, under a memory budget.
@@ -80,16 +88,33 @@ public enum TableLoader {
     _ source: TableSource, lease: TableBudget.Lease, pageTarget: Int = defaultPageTarget,
     emit: @escaping @Sendable (LoadEvent) -> Void
   ) async {
+    var checked: CheckedFile?
+
+    if case .opened(let handed, _, _) = source {
+      do {
+        checked = try await handed.take()
+      } catch {
+        let url = handed.url
+        let reason = (error as? SourceUncheckedError)?.reason ?? error.localizedDescription
+
+        emit(
+          .finished(
+            .empty, .failed(.unreadable(path: url.path, reason: reason)), LoadProgress()))
+        return
+      }
+    }
+
     loadBlocking(
-      source, lease: lease, pageTarget: pageTarget, isCancelled: { Task.isCancelled }, emit: emit)
+      source, lease: lease, pageTarget: pageTarget, limits: .standard, checked: checked,
+      isCancelled: { Task.isCancelled }, emit: emit)
   }
 
   /// The same load with the spreadsheet caps spelled out. Tests and the fuzzer shrink them to
   /// reach a cap with a small file.
   static func loadBlocking(
     _ source: TableSource, lease: TableBudget.Lease, pageTarget: Int = defaultPageTarget,
-    limits: SpreadsheetLimits, isCancelled: @escaping () -> Bool = { false },
-    emit: @escaping (LoadEvent) -> Void
+    limits: SpreadsheetLimits, checked: CheckedFile? = nil,
+    isCancelled: @escaping () -> Bool = { false }, emit: @escaping (LoadEvent) -> Void
   ) {
     var run = LoadRun(
       lease: lease, pageTarget: pageTarget, limits: limits, isCancelled: isCancelled, emit: emit)
@@ -97,6 +122,9 @@ public enum TableLoader {
     switch source {
     case .file(let url, let sheet):
       run.load(file: url, sheet: sheet)
+
+    case .opened(_, let url, let sheet):
+      run.load(file: url, sheet: sheet, checked: checked)
 
     case .embeddedJSON(let name, let bytes):
       run.load(embedded: bytes, name: name)
@@ -131,6 +159,9 @@ struct LoadRun {
   private var firstRow = true
   private var lastSnapshot = ContinuousClock.now
 
+  /// How far into the file `fill` has read.
+  private var offset = 0
+
   var json = JSONReadState()
   var sheet = SheetReadState()
 
@@ -145,24 +176,52 @@ struct LoadRun {
     self.emit = emit
   }
 
-  mutating func load(file url: URL, sheet: String?) {
+  mutating func load(file url: URL, sheet: String?, checked: CheckedFile? = nil) {
     let path = url.path
     let ext = url.pathExtension.lowercased()
 
     let descriptor: Int32
     let info: RegularFile.Info
 
-    switch RegularFile.open(path: path) {
-    case .failure(let error):
-      finish(.failed(TableLoadError(error)))
-      return
+    if let checked {
+      switch RegularFile.info(of: checked, path: path) {
+      case .failure(let error):
+        finish(.failed(TableLoadError(error)))
+        return
 
-    case .success(let opened):
-      descriptor = opened.descriptor
-      info = opened.info
+      case .success(let found):
+        descriptor = checked.file.withDescriptor { $0 }
+        info = found
+      }
+    } else {
+      switch RegularFile.open(path: path) {
+      case .failure(let error):
+        finish(.failed(TableLoadError(error)))
+        return
+
+      case .success(let opened):
+        descriptor = opened.descriptor
+        info = opened.info
+      }
     }
 
-    defer { close(descriptor) }
+    // A checked file's descriptor is its own to close, off the threads that read.
+    defer {
+      if checked == nil { close(descriptor) }
+    }
+
+    defer { withExtendedLifetime(checked) {} }
+
+    var status = stat()
+
+    if fstat(descriptor, &status) == 0 {
+      let identity = FileIdentity(status)
+
+      // A path that holds nothing now was left, not replaced.
+      let replaced = checked != nil && FileIdentity.at(path: path).map { $0 != identity } == true
+
+      emit(.read(identity, stillAtPath: !replaced))
+    }
 
     switch Format.of(extension: ext) {
     case .unsupported(let description):
@@ -245,7 +304,10 @@ struct LoadRun {
     _ descriptor: Int32, _ chunk: inout [UInt8], into bytes: inout [UInt8], path: String
   ) -> Int? {
     while true {
-      let count = chunk.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
+      // No read position moves, since a passed descriptor shares its position with every copy.
+      let count = chunk.withUnsafeMutableBytes {
+        pread(descriptor, $0.baseAddress, $0.count, off_t(offset))
+      }
 
       if count < 0 {
         if errno == EINTR { continue }
@@ -255,6 +317,7 @@ struct LoadRun {
       }
 
       bytes.append(contentsOf: chunk[0..<count])
+      offset += count
       progress.bytesRead += count
       return count
     }

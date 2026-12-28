@@ -162,6 +162,7 @@ final class DropThroughTextView: NSTextView {
 final class TextViewerView: NSView {
   var onOpen: (() -> Void)?
   var onReload: (() -> Void)?
+  var onTryAgain: (() -> Void)?
 
   /// Gets the dropped files. Returns false to refuse them.
   var onDrop: (([URL]) -> Bool)?
@@ -179,9 +180,17 @@ final class TextViewerView: NSView {
   private let messageLabel = NSTextField(wrappingLabelWithString: "")
   private let openButton = NSButton(title: "Open\u{2026}", target: nil, action: nil)
   private let reloadButton = NSButton(title: "Reload", target: nil, action: nil)
+  private lazy var tryAgainButton = PaneActionButton(
+    title: "Try Again", identifier: "text-viewer-try-again"
+  ) { [weak self] in self?.onTryAgain?() }
   private(set) var markdownView: MarkdownView?
   private let messageStack = NSStackView()
   private(set) var body = TextViewerBody.message("", offersOpen: false, offersReload: false)
+
+  /// Offers Try Again under the message shown now. The next body takes the offer away.
+  func offerTryAgain() {
+    tryAgainButton.isHidden = false
+  }
 
   let findBar = FindBarView()
   let sidebar = ContentsSidebarView()
@@ -284,6 +293,8 @@ final class TextViewerView: NSView {
     messageStack.addArrangedSubview(messageLabel)
     messageStack.addArrangedSubview(openButton)
     messageStack.addArrangedSubview(reloadButton)
+    messageStack.addArrangedSubview(tryAgainButton)
+    tryAgainButton.isHidden = true
 
     bodyHost.translatesAutoresizingMaskIntoConstraints = false
     bodyHost.addSubview(pdfView)
@@ -403,6 +414,7 @@ final class TextViewerView: NSView {
     ])
 
     self.body = body
+    tryAgainButton.isHidden = true
 
     pdfView.isHidden = body != .pdf
     scrollView.isHidden = body != .text

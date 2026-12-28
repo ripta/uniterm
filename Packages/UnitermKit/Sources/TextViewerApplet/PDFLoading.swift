@@ -22,12 +22,20 @@ enum PDFLoadError: Error, Equatable, Sendable {
 /// the bytes against the cap.
 enum PDFLoading {
   @concurrent
-  static func load(path: String, limit: Int) async -> Result<LoadedPDF, PDFLoadError> {
-    loadBlocking(path: path, limit: limit)
+  static func load(path: String, limit: Int, checked: CheckedFile? = nil) async -> Result<
+    LoadedPDF, PDFLoadError
+  > {
+    loadBlocking(path: path, limit: limit, checked: checked)
   }
 
-  static func loadBlocking(path: String, limit: Int) -> Result<LoadedPDF, PDFLoadError> {
-    switch RegularFile.readAll(path: path, limit: limit) {
+  static func loadBlocking(path: String, limit: Int, checked: CheckedFile? = nil) -> Result<
+    LoadedPDF, PDFLoadError
+  > {
+    let read =
+      checked.map { RegularFile.readAll($0, path: path, limit: limit) }
+      ?? RegularFile.readAll(path: path, limit: limit)
+
+    switch read {
     case .failure(let error):
       return .failure(.read(error))
 

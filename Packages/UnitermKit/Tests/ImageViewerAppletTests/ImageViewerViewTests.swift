@@ -46,6 +46,21 @@ final class ImageViewerViewTests: XCTestCase {
     ImageFixtures.bitmap(width: size, height: size) { _, _ in pixel }
   }
 
+  /// Catches a button that names the action otherwise than the rest of the app does.
+  func testTheButtonThatAsksAgainSaysTryAgain() throws {
+    let view = ImageViewerView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+    view.show(message: PaneMessage(text: "It failed.", offersOpen: false, offersRetry: true))
+
+    func buttons(in parent: NSView) -> [NSButton] {
+      ((parent as? NSButton).map { [$0] } ?? []) + parent.subviews.flatMap { buttons(in: $0) }
+    }
+
+    let button = try XCTUnwrap(
+      buttons(in: view).first { $0.accessibilityIdentifier() == "image-viewer-retry" })
+
+    XCTAssertEqual(button.title, "Try Again")
+  }
+
   /// Catches a tile drawn in the wrong corner. The 400 by 400 backdrop is blue. At actual size in a
   /// 200 by 200 pane the middle of the image shows, and a red tile that covers the image's top left
   /// quadrant shows in the top left of the pane. The bottom right keeps the backdrop.

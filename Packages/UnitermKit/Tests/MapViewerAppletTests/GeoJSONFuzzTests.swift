@@ -66,7 +66,7 @@ final class GeoJSONFuzzTests: XCTestCase {
           XCTAssertFalse(text.isEmpty, context)
           XCTAssertFalse(text.lowercased().contains("corrupt"), context)
 
-        case .access:
+        case .access, .unchecked:
           XCTFail("a regular file failed to open: \(error), \(context)")
         }
       }

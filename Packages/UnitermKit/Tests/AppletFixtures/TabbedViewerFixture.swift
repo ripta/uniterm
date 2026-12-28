@@ -94,12 +94,26 @@ import SourceAccess
     }
 
     @discardableResult
-    public func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?)
+    public func addTab(
+      opening source: SourceFile, startDirectory: String, for caller: AppletCaller?
+    )
       -> AppletTabID
     {
+      let file = source.url
       let id = insertTab(file: file.path, id: .make())
 
       owners.set(caller, for: id)
+
+      return id
+    }
+
+    public func addTab(behind source: SourceFile, startDirectory: String) -> AppletTabID {
+      let file = source.url
+      let selected = store.selected
+      let id = insertTab(file: file.path, id: .make())
+
+      store.selected = selected
+      report()
 
       return id
     }

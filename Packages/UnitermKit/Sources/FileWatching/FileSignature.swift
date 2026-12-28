@@ -28,6 +28,12 @@ public struct FileSignature: Equatable, Sendable {
       nanoseconds: info.st_mtimespec.tv_nsec)
   }
 
+  /// True when the path holds the file of this device and inode. The device is the unsigned 32 bits
+  /// of the system's number.
+  public func isFile(device: UInt64, inode: UInt64) -> Bool {
+    exists && UInt64(UInt32(truncatingIfNeeded: self.device)) == device && self.inode == inode
+  }
+
   /// True when `other` names a different file than this one does.
   func isSameFile(as other: FileSignature) -> Bool {
     exists == other.exists && device == other.device && inode == other.inode

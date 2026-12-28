@@ -48,6 +48,7 @@ final class LookupOperationsTests: XCTestCase {
     XCTAssertEqual(
       operations.list(linkedFolder, opened: { _ in true }, wanted: { true }) { _ in }, loop)
     XCTAssertEqual(operations.open(linkedFile).failure, loop)
+    XCTAssertEqual(operations.open(linkedFolder).failure, loop)
     XCTAssertEqual(operations.open(through).failure, loop)
     XCTAssertEqual(operations.watch(.file, linkedFile) {}.failure, loop)
     XCTAssertEqual(operations.makeBookmark(through).failure, loop)
@@ -81,6 +82,212 @@ private struct Listed {
 }
 
 extension LookupOperationsTests {
+  /// Catches facts that are not the opened file's own, or a real path that is not where it is.
+  func testAnOpenedFileComesWithItsOwnFacts() throws {
+    let asked = try path(folder + "/inner/notes.txt")
+    let opened = try operations.open(asked).get()
+    let descriptor = try XCTUnwrap(opened.descriptor)
+    var found = stat()
+
+    defer { close(descriptor) }
+
+    XCTAssertEqual(fstat(descriptor, &found), 0)
+    XCTAssertEqual(opened.facts.info, try operations.info(asked).get())
+    XCTAssertEqual(opened.facts.info.inode, found.st_ino)
+    XCTAssertEqual(opened.facts.info.contentType, "public.plain-text")
+    XCTAssertEqual(opened.facts.realPath, asked)
+    XCTAssertEqual(fcntl(descriptor, F_GETFL) & (O_ACCMODE | O_NONBLOCK), O_RDONLY)
+  }
+
+  /// Catches a folder passed open, refused, or unanswered for want of a right to read it.
+  func testAFolderIsAnsweredWithItsFactsAndNoDescriptor() throws {
+    let asked = try path(folder + "/inner")
+
+    for mode: mode_t in [0o700, 0o100, 0] {
+      XCTAssertEqual(chmod(asked.text ?? "", mode), 0)
+
+      let opened = try operations.open(asked).get()
+
+      XCTAssertNil(opened.descriptor, "\(mode)")
+      XCTAssertEqual(opened.facts.info.kind, .folder, "\(mode)")
+      XCTAssertEqual(opened.facts.info.contentType, "public.folder", "\(mode)")
+      // Search permission is all a folder's open asks, so one that may only be searched has its
+      // path. One that may not be opened at all has none.
+      XCTAssertEqual(opened.facts.realPath, mode == 0 ? nil : asked, "\(mode)")
+    }
+
+    XCTAssertEqual(chmod(asked.text ?? "", 0o700), 0)
+  }
+
+  /// Catches a held folder passed without its descriptor, or opened through a link that stands
+  /// where the folder was.
+  func testAHeldFolderComesWithItsDescriptorAndALinkToOneDoesNot() throws {
+    let asked = try path(folder + "/inner")
+    let opened = try operations.openHeld(asked).get()
+    let descriptor = try XCTUnwrap(opened.descriptor)
+    var found = stat()
+
+    defer { close(descriptor) }
+
+    XCTAssertTrue(opened.facts.passesFolder)
+    XCTAssertEqual(fstat(descriptor, &found), 0)
+    XCTAssertEqual(found.st_mode & S_IFMT, S_IFDIR)
+    XCTAssertEqual(found.st_ino, opened.facts.info.inode)
+    XCTAssertEqual(opened.facts.realPath, asked)
+
+    XCTAssertEqual(symlink(folder + "/inner", folder + "/alias"), 0)
+    XCTAssertEqual(operations.openHeld(try path(folder + "/alias")).failure, .posix(ELOOP))
+  }
+
+  /// Catches a folder that turned into a file handed on, or called missing, and a file that turned
+  /// into a folder refused. The look is told the other kind, as if the name was swapped after it.
+  func testANameThatChangesBetweenFileAndFolderUnderTheOpen() throws {
+    var operations = SystemLookups()
+    let file = folder + "/inner/notes.txt"
+    let inner = folder + "/inner"
+
+    operations.status = { descriptor, _, found, flags in
+      fstatat(descriptor, inner, found, flags)
+    }
+
+    XCTAssertEqual(operations.open(try path(file)).failure, .posix(EAGAIN))
+
+    operations.status = { descriptor, _, found, flags in
+      fstatat(descriptor, file, found, flags)
+    }
+
+    let opened = try operations.open(try path(inner)).get()
+
+    XCTAssertEqual(opened.facts.info.kind, .folder)
+    XCTAssertNil(opened.descriptor)
+  }
+
+  /// Catches a FIFO, a device, or a socket opened although the look at its name said what it is.
+  func testOnlyARegularFileIsOpened() throws {
+    XCTAssertEqual(mkfifo(folder + "/pipe", 0o600), 0)
+    try makeSocket(folder + "/socket")
+
+    // An open of a socket fails with a code of its own, so the answer shows that none was made.
+    for (asked, kind) in [
+      (folder + "/pipe", LookupKind.fifo), ("/dev/null", .characterDevice),
+      (folder + "/socket", .socket),
+    ] {
+      XCTAssertEqual(
+        operations.open(try path(asked)).failure, .notRegularFile(kind), asked)
+    }
+  }
+
+  /// Catches a name that turns into a FIFO between the look and the open waiting for a writer, or
+  /// passed on.
+  func testANameThatBecomesAFIFOUnderTheOpenIsRefusedWithoutWaiting() throws {
+    var operations = SystemLookups()
+    let pipe = folder + "/pipe"
+
+    XCTAssertEqual(mkfifo(pipe, 0o600), 0)
+
+    let file = folder + "/inner/notes.txt"
+
+    operations.status = { descriptor, _, found, flags in
+      fstatat(descriptor, file, found, flags)
+    }
+
+    XCTAssertEqual(operations.open(try path(pipe)).failure, .notRegularFile(.fifo))
+  }
+
+  /// Catches facts read by the name, which another file has taken since the look at it.
+  func testTheFactsAreThoseOfTheFileThatWasOpened() throws {
+    var operations = SystemLookups()
+    let asked = folder + "/inner/notes.txt"
+    let other = folder + "/inner/other"
+
+    XCTAssertTrue(
+      FileManager.default.createFile(atPath: other, contents: Data("longer than it was".utf8)))
+
+    operations.status = { descriptor, name, found, flags in
+      let looked = fstatat(descriptor, name, found, flags)
+
+      XCTAssertEqual(rename(other, asked), 0)
+
+      return looked
+    }
+
+    let opened = try operations.open(try path(asked)).get()
+    let descriptor = try XCTUnwrap(opened.descriptor)
+
+    defer { close(descriptor) }
+
+    XCTAssertEqual(opened.facts.info.size, 18)
+  }
+
+  private func link(_ text: String, with operations: SystemLookups = SystemLookups()) throws
+    -> LookupLink?
+  {
+    operations.link(on: try path(folder + text))
+  }
+
+  /// Where the names of `folder` end, so a test can count from there.
+  private var depth: Int {
+    MountPaths.components(Data(folder.utf8)).count
+  }
+
+  /// Catches a link said to be somewhere else, or one looked past.
+  func testTheFirstLinkOfAPathIsToldByItsPlace() throws {
+    XCTAssertEqual(
+      try link("/to-folder/notes.txt"), LookupLink(name: depth, target: Data("inner".utf8)))
+    XCTAssertEqual(
+      try link("/to-file"), LookupLink(name: depth, target: Data("inner/notes.txt".utf8)))
+    XCTAssertEqual(symlink("x", folder + "/inner/again"), 0)
+    XCTAssertEqual(
+      try link("/to-folder/again/y"), LookupLink(name: depth, target: Data("inner".utf8)))
+    XCTAssertNil(try link("/inner/notes.txt"))
+    XCTAssertNil(try link("/gone/x"))
+    XCTAssertNil(try link("/inner/../to-file"))
+  }
+
+  /// Catches a search that follows a link, looks past the first one, looks at a mount point, or
+  /// goes on into a second drive.
+  func testTheSearchForALinkFollowsNothingAndTouchesNoMountPoint() throws {
+    var operations = SystemLookups()
+    let looked = Mutex<[(path: String, follows: Bool)]>([])
+    let mounted = Data((folder + "/inner").utf8)
+    let volume = MountedVolume(
+      mountPoint: mounted, source: Data("server:/x".utf8), fileSystemType: "nfs", identifier: 9,
+      isLocal: false)
+
+    operations.mounts = { [volume] }
+    operations.status = { descriptor, name, found, flags in
+      let follows = flags & AT_SYMLINK_NOFOLLOW == 0 || flags & AT_SYMLINK_NOFOLLOW_ANY == 0
+      looked.withLock { $0.append((String(cString: name), follows)) }
+
+      return fstatat(descriptor, name, found, flags)
+    }
+
+    XCTAssertEqual(symlink("x", folder + "/inner/again"), 0)
+    XCTAssertEqual(
+      try link("/inner/again/further", with: operations),
+      LookupLink(name: depth + 1, target: Data("x".utf8)))
+
+    let seen = looked.withLock { $0 }
+
+    XCTAssertEqual(seen.last?.path, folder + "/inner/again")
+    XCTAssertFalse(seen.contains { $0.path == folder + "/inner" || $0.follows })
+
+    let second = MountedVolume(
+      mountPoint: Data((folder + "/inner/deeper").utf8), source: Data("server:/y".utf8),
+      fileSystemType: "nfs", identifier: 10, isLocal: false)
+    let automount = MountedVolume(
+      mountPoint: mounted, source: Data("map".utf8), fileSystemType: "autofs", identifier: 11,
+      isLocal: true)
+
+    for table in [[volume, second], [automount]] {
+      looked.withLock { $0 = [] }
+      operations.mounts = { table }
+
+      XCTAssertNil(try link("/inner/deeper/again", with: operations))
+      XCTAssertEqual(looked.withLock { $0.count }, 0)
+    }
+  }
+
   private func list(_ text: String, with operations: SystemLookups = SystemLookups()) throws
     -> Listed
   {

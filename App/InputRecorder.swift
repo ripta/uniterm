@@ -2,7 +2,8 @@
   import AppKit
   import OSLog
 
-  /// An `NSApplication` subclass that records each input event it takes off the queue.
+  /// An `NSApplication` subclass that records each input event it takes off the queue. It also drops
+  /// the keys macOS delivers twice during a UI test. See `ReplayedKeyFilter`.
   ///
   /// The debug launch makes this the shared instance by referencing it before anything reads
   /// `NSApplication.shared`. A control's nested tracking loop, such as a title-bar button's,
@@ -21,7 +22,7 @@
   final class RecordingApplication: UnitermApplication {
     private let logger = Logger(subsystem: "dev.uniterm.app", category: "input-recording")
     private let keyWindowRecorder = KeyWindowRecorder()
-    private let repeatRecorder = RepeatedKeyRecorder()
+    private let replayFilter = ReplayedKeyFilter()
     private var started = false
 
     /// Makes this class the shared application and starts recording, when a UI test launch sets
@@ -47,24 +48,25 @@
       inMode mode: RunLoop.Mode,
       dequeue: Bool
     ) -> NSEvent? {
-      let event = super.nextEvent(matching: mask, until: expiration, inMode: mode, dequeue: dequeue)
+      while true {
+        let event = super.nextEvent(
+          matching: mask, until: expiration, inMode: mode, dequeue: dequeue)
 
-      if started, dequeue, let event, Self.isRecorded(event.type) {
+        guard started, dequeue, let event, Self.isRecorded(event.type) else { return event }
+
         record(event)
 
-        if Self.isKey(event.type), Self.isFromXCTest(event) {
-          repeatRecorder.took(event, mode: mode, mask: mask)
+        if Self.isKey(event.type), Self.isFromXCTest(event), replayFilter.isReplay(event) {
+          continue
         }
-      }
 
-      return event
+        return event
+      }
     }
 
-    /// An event put back on the queue comes off it again with the same number, so a post is one way
-    /// a key can be taken twice.
     override func postEvent(_ event: NSEvent, atStart: Bool) {
       if started, Self.isKey(event.type), Self.isFromXCTest(event) {
-        repeatRecorder.posted(event, atStart: atStart)
+        replayFilter.post(event)
       }
 
       super.postEvent(event, atStart: atStart)
@@ -222,78 +224,60 @@
     }
   }
 
-  /// Records how a key event from XCTest came off the queue twice.
+  /// Finds the key events macOS delivers a second time during a UI test, so the app can drop them.
   ///
-  /// The two takes share the event's number and timestamp, so the plain records cannot say where the
-  /// second came from. A post of the event between them means something in uniterm's process put it
-  /// back, as AppKit's menu loop does with the keys it held. A posted event comes off the queue as a
-  /// new object, so the object's identity says nothing.
+  /// XCTest's events pass through `AutomationModeUI`, a macOS process. macOS ends it each time it
+  /// passes its memory limit, several times in a long run. Keys it held then reach the app again,
+  /// with the same number and timestamp, and a doubled letter breaks the command a test types.
   ///
-  /// Only a repeat or a post writes to the log. A line for every key would add to the volume that
-  /// gets the app's log quarantined.
+  /// AppKit also puts keys back itself, as a menu does with the ones it held. Those go through
+  /// `postEvent`, and they still count.
   @MainActor
-  final class RepeatedKeyRecorder {
-    private struct Take {
+  final class ReplayedKeyFilter {
+    private struct Key: Equatable {
       let number: Int64
       let type: NSEvent.EventType
-      let mode: RunLoop.Mode
-      let mask: NSEvent.EventTypeMask
-      let stack: [NSNumber]
+      let timestamp: TimeInterval
+
+      init(_ event: NSEvent) {
+        number = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
+        type = event.type
+        timestamp = event.timestamp
+      }
     }
 
-    /// The most key events seen between two takes of one is about 12.
-    private static let kept = 32
+    /// A helper frozen for 0.2 s before its end replayed 14 events.
+    private static let kept = 64
 
     private let logger = Logger(subsystem: "dev.uniterm.app", category: "input-recording")
-    private var takes: [Take] = []
+    private var taken: [Key] = []
+    private var posted: [Key] = []
 
-    func took(_ event: NSEvent, mode: RunLoop.Mode, mask: NSEvent.EventTypeMask) {
-      let take = Take(
-        number: Self.number(of: event), type: event.type, mode: mode, mask: mask,
-        stack: Thread.callStackReturnAddresses)
+    func post(_ event: NSEvent) {
+      posted.append(Key(event))
 
-      if let first = takes.last(where: { $0.number == take.number && $0.type == take.type }) {
-        logger.log("key_taken_twice source_userdata=\(take.number)")
-        describe(first, as: "first")
-        describe(take, as: "second")
+      if posted.count > Self.kept { posted.removeFirst() }
+    }
+
+    /// Notes that the app took `event`, and says whether it is a replay to drop.
+    func isReplay(_ event: NSEvent) -> Bool {
+      let key = Key(event)
+
+      if let index = posted.firstIndex(of: key) {
+        posted.remove(at: index)
+        return false
       }
 
-      takes.append(take)
-
-      if takes.count > Self.kept { takes.removeFirst() }
-    }
-
-    func posted(_ event: NSEvent, atStart: Bool) {
-      let number = Self.number(of: event)
-
-      logger.log("key_posted source_userdata=\(number) at_start=\(atStart)")
-      logStack(Thread.callStackReturnAddresses, number: number, name: "post")
-    }
-
-    private func describe(_ take: Take, as name: String) {
-      logger.log(
-        "key_take source_userdata=\(take.number) take=\(name, privacy: .public) mode=\(take.mode.rawValue, privacy: .public) mask=0x\(String(take.mask.rawValue, radix: 16), privacy: .public)"
-      )
-      logStack(take.stack, number: take.number, name: name)
-    }
-
-    /// Each frame is a line of its own, since the log cuts a message at about 1,000 characters.
-    private func logStack(_ stack: [NSNumber], number: Int64, name: String) {
-      let addresses = stack.map { UnsafeMutableRawPointer(bitPattern: $0.uintValue) }
-      guard let symbols = backtrace_symbols(addresses, Int32(addresses.count)) else { return }
-      defer { free(symbols) }
-
-      for index in addresses.indices {
-        guard let symbol = symbols[index] else { continue }
-
-        logger.log(
-          "key_stack source_userdata=\(number) take=\(name, privacy: .public) \(String(cString: symbol), privacy: .public)"
-        )
+      if taken.contains(key) {
+        logger.log("key_replay_dropped source_userdata=\(key.number)")
+        return true
       }
-    }
 
-    private static func number(of event: NSEvent) -> Int64 {
-      event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
+      taken.append(key)
+
+      if taken.count > Self.kept { taken.removeFirst() }
+
+      return false
     }
   }
 

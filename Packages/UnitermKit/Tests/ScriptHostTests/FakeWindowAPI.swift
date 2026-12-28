@@ -426,6 +426,24 @@ final class FakeWindowAPI: ScriptWindowAPI {
   /// The powers the host said the run declared, with each file open, oldest first.
   private(set) var fileOpenDeclared: [Set<ControllerPermission>] = []
 
+  /// Set to make open-file and a command wait until their caller withdraws them.
+  var holdsCalls = false
+  private(set) var held = 0
+  private(set) var withdrawn = 0
+
+  private func holdIfAsked() async throws {
+    guard holdsCalls else { return }
+
+    held += 1
+
+    do {
+      try await Task.sleep(for: .seconds(60))
+    } catch {
+      withdrawn += 1
+      throw error
+    }
+  }
+
   func openFile(
     path: String, pane target: ScriptTarget?, caller: ScriptCaller,
     access: @escaping @MainActor () -> ReadAccess,
@@ -440,6 +458,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
     fileOpenAccess.append(access())
     fileOpenDeclared.append(declared())
 
+    try await holdIfAsked()
     try stillAllowed()
 
     guard let target else {
@@ -570,6 +589,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
         arguments: arguments))
     callers.append(caller)
 
+    try await holdIfAsked()
     try check(Self.reference(target))
 
     if let answer = try commandAnswer?(appletType, command, arguments) { return answer }

@@ -5,6 +5,8 @@ import DirectoryTestSupport
 import FileRouting
 import PaneModel
 import Preferences
+import RoutingTestSupport
+import SourceAccess
 import UniformTypeIdentifiers
 import XCTest
 
@@ -12,7 +14,7 @@ import XCTest
 
 /// Records every path the router looked at. A request that is pending, denied, withdrawn, or whose
 /// sender exited must leave it empty, since a look at a program-chosen path can raise a privacy
-/// prompt under uniterm's name. Pass `reader` as the fixture's `pathKind`.
+/// prompt under uniterm's name. Pass `reader` as the fixture's `pathKind`, which its looker reads through.
 final class PathSpy: @unchecked Sendable {
   private let lock = NSLock()
   private var seen: [String] = []
@@ -23,7 +25,7 @@ final class PathSpy: @unchecked Sendable {
     { [self] url in
       lock.withLock { seen.append(url.path) }
 
-      return PathInspector.kind(of: url)
+      return DiskLook.kind(of: url)
     }
   }
 }
@@ -42,14 +44,14 @@ final class RoutingFixture {
   /// With `terminalAlsoOpensText`, the terminal claims plain text as an alternate, so the viewer
   /// owns text and the chooser lists both.
   ///
-  /// `pathKind` is the router's one look at a path. A test passes a reader that records what it was
+  /// `pathKind` is the looker's one read of a path's kind. A test passes a reader that records what it was
   /// asked.
   ///
   /// A fixture tab-file applet owns PDF, and its file is read by a preparation before its pane is
   /// made. A file that starts with `ask` asks a question, and one that starts with `refuse` is
   /// refused. `prepareLog` records each read off the main actor.
   init(
-    terminalAlsoOpensText: Bool = false, pathKind: @escaping PathKindReader = PathInspector.kind
+    terminalAlsoOpensText: Bool = false, pathKind: @escaping PathKindReader = DiskLook.kind
   ) throws {
     directory = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("uniterm-routed-\(UUID().uuidString)", isDirectory: true)
@@ -104,8 +106,8 @@ final class RoutingFixture {
     self.box = box
 
     for id in ["viewer", "terminal"] {
-      factories[id] = { file, start in
-        box.entries.append((file, start))
+      factories[id] = { source, start in
+        box.entries.append((source.url, start))
 
         let applet = FakeApplet()
         applet.title = id
@@ -126,7 +128,7 @@ final class RoutingFixture {
 
     let preparations = [
       "tabs": AppletSourcePreparation(
-        prepare: { file, type in
+        prepare: { file, type, _ in
           let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
           prepareLog.record(file: file, type: type)
 
@@ -159,7 +161,8 @@ final class RoutingFixture {
 
     opener = RoutedOpener(
       windows: windows, declarations: declarations, factories: factories,
-      preparations: preparations, store: SavedChoiceStore(defaults: defaults),
+      look: testLook(pathKind: pathKind), patience: patient, preparations: preparations,
+      store: SavedChoiceStore(defaults: defaults),
       confirmBatch: { question, _ in
         box.asked.append(question.title)
         return box.approve
@@ -170,7 +173,7 @@ final class RoutingFixture {
         box.preparedWindows.append(window)
         box.panesWhenAsked.append(windows?.controllers.reduce(0) { $0 + $1.paneIDs.count } ?? 0)
         return box.approvePrepared
-      }, pathKind: pathKind)
+      })
   }
 
   let box: RoutedBox
@@ -522,6 +525,7 @@ final class RoutedOpenerTests: XCTestCase {
     let opener = RoutedOpener(
       windows: fixture.windows, declarations: tied,
       factories: ["one": { _, _ in FakeApplet() }, "two": { _, _ in FakeApplet() }],
+      look: testLook(), patience: patient,
       store: SavedChoiceStore(defaults: fixture.defaults))
 
     let report = await opener.open([try fixture.textFile("a.txt")], from: nil)
@@ -756,7 +760,8 @@ final class RoutedOpenerTests: XCTestCase {
     let file = try tabFile(fixture, "set.pdf", "x")
 
     XCTAssertThrowsError(
-      try fixture.opener.makeApplet(for: file, typeID: "tabs", startDirectory: "/")
+      try fixture.opener.makeApplet(
+        for: SourceFile(file), typeID: "tabs", startDirectory: "/")
     ) { XCTAssertTrue($0 is NeedsPreparation) }
 
     XCTAssertTrue(fixture.opener.prepares("tabs"))

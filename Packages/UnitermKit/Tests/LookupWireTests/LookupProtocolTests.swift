@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Synchronization
 import XCTest
 
 @testable import LookupWire
@@ -24,6 +25,10 @@ final class LookupProtocolTests: XCTestCase {
     kind: .link, linkTarget: Data([0x2F, 0xFF, 0x41]), size: 1 << 40, device: 7, inode: 1 << 50,
     modifiedSeconds: -5, modifiedNanoseconds: 999, contentType: "public.plain-text")
 
+  private let file = LookupInfo(
+    kind: .regularFile, linkTarget: nil, size: 1 << 40, device: 7, inode: 1 << 50,
+    modifiedSeconds: -5, modifiedNanoseconds: 999, contentType: "public.plain-text")
+
   /// Catches a message whose encoding and decoding drift apart, and a 64-bit field cut to 32.
   func testEveryMessageDecodesToItself() throws {
     let path = try path()
@@ -34,6 +39,7 @@ final class LookupProtocolTests: XCTestCase {
       .watch(request: 3, target: .file, path: path), .stop(request: 3),
       .makeBookmark(request: 4, path: path),
       .resolveBookmark(request: 5, bookmark: Data([1, 0, 2])), .open(request: 6, path: path),
+      .openHeld(request: 6, path: path),
       .withdraw(request: 9),
       .reach(request: 10, folder: path, names: [Data("a".utf8), Data([0xFF, 0xC0, 0x80])]),
       .reach(request: 1 << 40, folder: path, names: []),
@@ -61,7 +67,10 @@ final class LookupProtocolTests: XCTestCase {
       .entries(request: 2, entries: entries),
       .listed(request: 2), .watching(request: 3), .changed(request: 3),
       .bookmark(request: 4, bookmark: Data([9])),
-      .resolved(request: 5, path: path, isStale: true), .opened(request: 6),
+      .resolved(request: 5, path: path, isStale: true),
+      .opened(request: 6, facts: LookupOpenedFacts(info: file, realPath: path)),
+      .opened(request: 6, facts: LookupOpenedFacts(info: file, realPath: nil)),
+      .linked(request: 6, link: LookupLink(name: 40_000, target: Data([0x2F, 0xFF]))),
       .failed(request: 7, failure: .posix(EACCES)),
       .failed(request: 8, failure: .notRegularFile(.fifo)), .withdrawn(request: 9),
       .reached(request: 10, elsewhere: [0, 511]), .reached(request: 11, elsewhere: []),
@@ -303,6 +312,48 @@ final class LookupProtocolTests: XCTestCase {
       },
     ]
 
+    // What is opened is a file or a folder, and a link leads somewhere.
+    func opened(_ kind: LookupKind, passes: Bool = false) -> Data {
+      body {
+        $0.put(UInt64(1))
+        $0.put(kind.rawValue)
+        $0.put(bytes: Data())
+
+        for _ in 0..<4 { $0.put(UInt64(0)) }
+
+        $0.put(UInt32(0))
+        $0.put(bytes: Data())
+        $0.put(UInt8(0))
+        $0.put(UInt8(1))
+        $0.put(UInt8(passes ? 1 : 0))
+      }
+    }
+
+    XCTAssertNoThrow(try LookupHelperMessage.decode(type: 10, body: opened(.folder)))
+    XCTAssertNoThrow(
+      try LookupHelperMessage.decode(type: 10, body: opened(.folder, passes: true)))
+    XCTAssertThrowsError(
+      try LookupHelperMessage.decode(type: 10, body: opened(.regularFile, passes: true)),
+      "only a folder is passed as one")
+
+    func linked(_ target: Data) -> Data {
+      body {
+        $0.put(UInt64(1))
+        $0.put(UInt16(0))
+        $0.put(bytes: target)
+      }
+    }
+
+    let opens = [opened(.fifo), opened(.link), opened(.characterDevice)]
+    let links = [
+      linked(Data()), linked(Data([0x61, 0])),
+      linked(Data(repeating: 0x61, count: LookupProtocol.maxPathBytes + 1)),
+    ]
+
+    for (type, bytes) in opens.map({ (UInt8(10), $0) }) + links.map({ (UInt8(16), $0) }) {
+      XCTAssertThrowsError(try LookupHelperMessage.decode(type: type, body: bytes), "\(type)")
+    }
+
     for (type, bytes) in replies + targets.map({ (UInt8($0.0), $0.1) })
       + reached.map({ (UInt8(14), $0) }) + unreached.map({ (UInt8(15), $0) })
     {
@@ -396,26 +447,120 @@ final class LookupChannelTests: XCTestCase {
     assertClosed()
   }
 
-  func testAnOpenedFileArrivesWithItsOwnMessage() throws {
-    var ends: [Int32] = [0, 0]
+  /// A file of the test's own, open for reading, and what an honest helper says of it.
+  private func openedFile(_ text: String) throws -> (descriptor: Int32, facts: LookupOpenedFacts) {
+    let path = FileManager.default.temporaryDirectory.appending(
+      path: "uniterm-wire-\(UUID().uuidString)")
 
-    XCTAssertEqual(pipe(&ends), 0)
-    XCTAssertEqual(write(ends[1], "x", 1), 1)
-    close(ends[1])
+    try Data(text.utf8).write(to: path)
+    addTeardownBlock { try? FileManager.default.removeItem(at: path) }
 
-    try helper.send(LookupHelperMessage.opened(request: 1).frame(), descriptor: ends[0])
-    try helper.send(LookupHelperMessage.listed(request: 2).frame())
-    close(ends[0])
+    let descriptor = open(path.path, O_RDONLY)
+    var found = stat()
 
-    let opened = try channel.receive()
-    let descriptor = try XCTUnwrap(opened.file?.take())
-    var byte: UInt8 = 0
+    XCTAssertGreaterThanOrEqual(descriptor, 0)
+    XCTAssertEqual(fstat(descriptor, &found), 0)
 
-    XCTAssertEqual(read(descriptor, &byte, 1), 1)
-    XCTAssertEqual(byte, UInt8(ascii: "x"))
-    close(descriptor)
+    let info = LookupInfo(
+      kind: .regularFile, linkTarget: nil, size: UInt64(found.st_size),
+      device: UInt64(UInt32(bitPattern: found.st_dev)), inode: found.st_ino, modifiedSeconds: 0,
+      modifiedNanoseconds: 0, contentType: nil)
+
+    return (descriptor, LookupOpenedFacts(info: info, realPath: nil))
+  }
+
+  private func send(_ facts: LookupOpenedFacts, request: UInt64 = 1, with descriptor: Int32?)
+    throws
+  {
+    try helper.send(
+      LookupHelperMessage.opened(request: request, facts: facts).frame(), descriptor: descriptor)
+  }
+
+  /// Catches descriptors lost or taken for another message's once more wait than the socket keeps
+  /// unclaimed.
+  func testEachOfManyOpenedFilesArrivesWithItsOwnMessage() throws {
+    for number in 0..<12 {
+      let file = try openedFile("file \(number)")
+
+      try send(file.facts, request: UInt64(number), with: file.descriptor)
+      close(file.descriptor)
+    }
+
+    try helper.send(LookupHelperMessage.listed(request: 99).frame())
+
+    for number in 0..<12 {
+      let incoming = try channel.receive()
+
+      XCTAssertEqual(
+        try incoming.file?.read(upTo: 16, at: 0), Data("file \(number)".utf8), "\(number)")
+    }
 
     XCTAssertNil(try channel.receive().file)
+  }
+
+  /// Catches a file that is being written refused for having grown since its facts were read.
+  func testAFileThatGrewSinceItsFactsWereReadIsTaken() throws {
+    let file = try openedFile("short")
+    var facts = file.facts
+    facts.info.size = 1
+    facts.info.modifiedSeconds = -1
+
+    try send(facts, with: file.descriptor)
+    close(file.descriptor)
+
+    XCTAssertNotNil(try channel.receive().file)
+  }
+
+  func testAFolderArrivesWithNoFile() throws {
+    var facts = try openedFile("").facts
+    facts.info.kind = .folder
+
+    try send(facts, with: nil)
+
+    XCTAssertNil(try channel.receive().file)
+  }
+
+  /// Catches a file handed on that is not the one the message describes, or that no read of a file
+  /// is safe on.
+  func testAPassedFileThatIsNotWhatItsMessageSaysEndsTheConnection() throws {
+    let file = try openedFile("a")
+    let other = try openedFile("b")
+    var ends: [Int32] = [0, 0]
+    var found = stat()
+
+    XCTAssertEqual(pipe(&ends), 0)
+    XCTAssertEqual(fstat(ends[0], &found), 0)
+
+    var piped = file.facts
+    piped.info.device = UInt64(UInt32(bitPattern: found.st_dev))
+    piped.info.inode = found.st_ino
+
+    var folder = file.facts
+    folder.info.kind = .folder
+
+    var device = file.facts
+    device.info.device += 1
+
+    let cases: [(String, LookupOpenedFacts, Int32?)] = [
+      ("another file", file.facts, other.descriptor), ("a pipe", piped, ends[0]),
+      ("a folder with a file", folder, file.descriptor),
+      ("another device", device, file.descriptor),
+      ("a file with no descriptor", file.facts, nil),
+    ]
+
+    for (name, facts, descriptor) in cases {
+      try setUpWithError()
+      try send(facts, with: descriptor)
+
+      do {
+        _ = try channel.receive()
+        XCTFail("\(name) was taken")
+      } catch {
+        assertClosed()
+      }
+    }
+
+    for descriptor in [file.descriptor, other.descriptor] + ends { close(descriptor) }
   }
 
   /// Catches a descriptor that waits unclaimed and is then taken for a later file.
@@ -426,11 +571,235 @@ final class LookupChannelTests: XCTestCase {
     assertClosed()
   }
 
-  func testAnOpenedMessageWithNoFileEndsTheConnection() throws {
-    try helper.send(LookupHelperMessage.opened(request: 1).frame())
+  /// Catches a reader held by the check of a passed file, which would hear neither of later messages
+  /// nor of the connection's end, and a message delivered before its file was checked, or with
+  /// another message's file.
+  func testAFileBeingCheckedHoldsBackNothingAndArrivesWithItsOwnMessage() throws {
+    let release = DispatchSemaphore(value: 0)
+    let checks = LookupFileChecks { descriptor, found in
+      _ = release.wait(timeout: .now() + 30)
 
-    XCTAssertThrowsError(try channel.receive())
+      return fstat(descriptor, found)
+    }
+    let (app, helper) = try FramedSocket.pair()
+    let reading = LookupChannel(socket: app, checks: checks)
+    let delivered = Mutex<[String]>([])
+    let both = expectation(description: "both files are delivered")
+    both.expectedFulfillmentCount = 2
+
+    for number in 0..<2 {
+      let file = try openedFile("file \(number)")
+
+      try helper.send(
+        LookupHelperMessage.opened(request: UInt64(number), facts: file.facts).frame(),
+        descriptor: file.descriptor)
+      close(file.descriptor)
+    }
+
+    try helper.send(LookupHelperMessage.listed(request: 9).frame())
+    helper.shutdownAndClose()
+
+    let later: @Sendable (LookupIncoming) -> Void = { incoming in
+      guard case .opened(let request, _) = incoming.message else { return }
+
+      let text = (try? incoming.file?.read(upTo: 16, at: 0)) ?? Data()
+
+      delivered.withLock { $0.append("\(request) \(String(decoding: text, as: UTF8.self))") }
+      both.fulfill()
+    }
+
+    XCTAssertNil(try reading.receive(later: later))
+    XCTAssertNil(try reading.receive(later: later))
+    XCTAssertEqual(try reading.receive(later: later)?.message, .listed(request: 9))
+    XCTAssertThrowsError(try reading.receive(later: later))
+    XCTAssertEqual(delivered.withLock { $0 }, [])
+
+    release.signal()
+    release.signal()
+    wait(for: [both], timeout: 30)
+    XCTAssertEqual(delivered.withLock { $0 }, ["0 file 0", "1 file 1"])
+  }
+
+  /// Catches checks that pile up behind one that hangs, each holding its file open. Past the bound a
+  /// reply is handed back unchecked, with no file, and the connection goes on.
+  func testChecksPastTheBacklogOfADeviceAreRefusedWithNoFile() throws {
+    let release = DispatchSemaphore(value: 0)
+    let checks = LookupFileChecks(
+      backlog: 2,
+      status: { descriptor, found in
+        _ = release.wait(timeout: .now() + 30)
+
+        return fstat(descriptor, found)
+      })
+    let (app, helper) = try FramedSocket.pair()
+    let reading = LookupChannel(socket: app, checks: checks)
+    let both = expectation(description: "both files within the bound are delivered")
+    both.expectedFulfillmentCount = 2
+
+    for number in 0..<3 {
+      let file = try openedFile("file \(number)")
+
+      try helper.send(
+        LookupHelperMessage.opened(request: UInt64(number), facts: file.facts).frame(),
+        descriptor: file.descriptor)
+      close(file.descriptor)
+    }
+
+    let later: @Sendable (LookupIncoming) -> Void = { _ in both.fulfill() }
+
+    XCTAssertNil(try reading.receive(later: later))
+    XCTAssertNil(try reading.receive(later: later))
+
+    let refused = try XCTUnwrap(reading.receive(later: later))
+
+    XCTAssertTrue(refused.isUnchecked)
+    XCTAssertNil(refused.file)
+
+    release.signal()
+    release.signal()
+    wait(for: [both], timeout: 30)
+  }
+
+  /// Catches a file that fails its check delivered all the same, or a connection that goes on.
+  func testAFileThatFailsItsCheckLaterEndsTheConnection() throws {
+    let file = try openedFile("a")
+    let delivered = Mutex(0)
+
+    var moved = file.facts
+    moved.info.inode += 1 << 40
+
+    try send(moved, with: file.descriptor)
+    close(file.descriptor)
+
+    // A connection that stays open fails the test rather than hanging it.
+    var wait = timeval(tv_sec: 30, tv_usec: 0)
+    XCTAssertEqual(
+      setsockopt(
+        helper.rawDescriptor, SOL_SOCKET, SO_RCVTIMEO, &wait,
+        socklen_t(MemoryLayout<timeval>.size)), 0)
+
+    XCTAssertNil(try channel.receive { _ in delivered.withLock { $0 += 1 } })
     assertClosed()
+    XCTAssertEqual(delivered.withLock { $0 }, 0)
+  }
+
+  /// Catches a refused file closed behind what no drive is known for, where a close that hangs on
+  /// one dead drive would hold back the refused files of every other.
+  func testARefusedFileClosesOnTheDriveItsReplyNames() throws {
+    let stuck: Int32 = 1_000_000
+    let answers = DispatchSemaphore(value: 0)
+    let file = try openedFile("a")
+    let other = try openedFile("b")
+
+    var folder = file.facts
+    folder.info.kind = .folder
+
+    var moved = file.facts
+    moved.info.inode += 1 << 40
+
+    for (name, facts) in [("a folder with a file", folder), ("another file", moved)] {
+      let closed = DispatchSemaphore(value: 0)
+      let closer = LookupFileCloser { descriptor in
+        if descriptor == stuck {
+          _ = answers.wait(timeout: .now() + 30)
+        } else {
+          close(descriptor)
+          closed.signal()
+        }
+      }
+      let (app, helper) = try FramedSocket.pair()
+      let refusing = LookupChannel(socket: app, closer: closer)
+
+      closer.close(stuck, device: nil)
+      try helper.send(
+        LookupHelperMessage.opened(request: 1, facts: facts).frame(), descriptor: other.descriptor)
+
+      XCTAssertThrowsError(try refusing.receive(), name)
+      XCTAssertEqual(closed.wait(timeout: .now() + 5), .success, name)
+      answers.signal()
+    }
+
+    close(file.descriptor)
+    close(other.descriptor)
+  }
+
+  /// Catches a refused descriptor closed by the reader itself, or never closed.
+  func testARefusedDescriptorGoesToTheCloser() throws {
+    let closed = DispatchSemaphore(value: 0)
+    let (app, other) = try FramedSocket.pair()
+    let refusing = LookupChannel(
+      socket: app,
+      closer: LookupFileCloser { descriptor in
+        close(descriptor)
+        closed.signal()
+      })
+
+    try other.send(
+      LookupHelperMessage.listed(request: 1).frame(), descriptor: STDIN_FILENO)
+
+    XCTAssertThrowsError(try refusing.receive())
+    XCTAssertEqual(closed.wait(timeout: .now() + 30), .success)
+  }
+}
+
+final class LookupFileTests: XCTestCase {
+  /// The descriptors closed so far, in order.
+  private final class Closed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var all: [Int32] = []
+
+    var numbers: [Int32] { lock.withLock { all } }
+
+    func add(_ descriptor: Int32) {
+      lock.withLock { all.append(descriptor) }
+    }
+  }
+
+  /// Catches a close made by whoever drops the file, which on a dead mount would block the main
+  /// thread or the pool's delivery, and a dead mount that holds back another device's closes or more
+  /// than one thread.
+  func testACloseThatBlocksHoldsBackOnlyItsOwnDevice() {
+    let answers = DispatchSemaphore(value: 0)
+    let other = expectation(description: "the other device's file closes")
+    let waiting = expectation(description: "the dead device's files close")
+    waiting.expectedFulfillmentCount = 2
+
+    let closed = Closed()
+    let closer = LookupFileCloser { descriptor in
+      if descriptor == 1000 { _ = answers.wait(timeout: .now() + 10) }
+
+      closed.add(descriptor)
+      if descriptor == 2000 { other.fulfill() } else { waiting.fulfill() }
+    }
+
+    // Each is dropped at once, on the test's own thread.
+    _ = LookupFile(descriptor: 1000, device: 1, closer: closer)
+    _ = LookupFile(descriptor: 1001, device: 1, closer: closer)
+    _ = LookupFile(descriptor: 2000, device: 2, closer: closer)
+
+    wait(for: [other], timeout: 5)
+    XCTAssertEqual(closed.numbers, [2000])
+
+    answers.signal()
+    wait(for: [waiting], timeout: 30)
+    XCTAssertEqual(closed.numbers, [2000, 1000, 1001])
+  }
+
+  /// Catches two readers that move one position, and a read past the end that waits or fails.
+  func testAReadAtAnOffsetMovesNoPosition() throws {
+    let path = FileManager.default.temporaryDirectory.appending(
+      path: "uniterm-wire-\(UUID().uuidString)")
+
+    try Data("0123456789".utf8).write(to: path)
+    addTeardownBlock { try? FileManager.default.removeItem(at: path) }
+
+    let file = LookupFile(descriptor: open(path.path, O_RDONLY), device: 0)
+
+    XCTAssertEqual(try file.read(upTo: 4, at: 2), Data("2345".utf8))
+    XCTAssertEqual(try file.read(upTo: 4, at: 2), Data("2345".utf8))
+    XCTAssertEqual(try file.read(upTo: 40, at: 7), Data("789".utf8))
+    XCTAssertEqual(try file.read(upTo: 4, at: 20), Data())
+    XCTAssertEqual(file.withDescriptor { lseek($0, 0, SEEK_CUR) }, 0)
   }
 }
 

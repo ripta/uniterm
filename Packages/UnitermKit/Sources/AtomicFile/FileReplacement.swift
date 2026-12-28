@@ -17,10 +17,22 @@ import Foundation
 /// So its change can be lost from the moment the comparison starts to read the target. A last look
 /// at the target's `Stamp` just before the replacement catches a change made since that moment,
 /// except one the stamp cannot show, and nothing covers what lands after that look.
+///
+/// No write takes a folder's place, whatever it expected, since that would delete all the folder
+/// holds. A link to a folder is a link and not a folder. The look for a folder is one of those last
+/// looks, so a folder that another program puts at the name after it is not covered.
 public enum FileReplacement {
   /// A write whose caller's check said it may not replace the file. The old file stays as it was.
   public struct Declined: Error, LocalizedError, Sendable {
     public var errorDescription: String? { "The file was not replaced." }
+  }
+
+  /// A write that found a folder at its target, and left it as it was. Asking again about the same
+  /// name cannot help, so it is not a `TargetChanged`.
+  public struct FolderThere: Error, LocalizedError, Equatable, Sendable {
+    public var errorDescription: String? {
+      "A folder with that name is there, so nothing was replaced. Choose another name."
+    }
   }
 
   /// A write that found something other than what it expected at its target, and left it as it was.
@@ -89,6 +101,9 @@ public enum FileReplacement {
       device == other.device && inode == other.inode
     }
 
+    /// True for a folder, a package among them. A link to a folder is not one.
+    public var isFolder: Bool { mode & UInt32(S_IFMT) == UInt32(S_IFDIR) }
+
     fileprivate var isEmptyFile: Bool { mode & UInt32(S_IFMT) == UInt32(S_IFREG) && size == 0 }
   }
 
@@ -120,7 +135,8 @@ public enum FileReplacement {
   /// agreement to replace a file covers that file and no later one.
   ///
   /// It runs on a dispatch queue, since the volume may never answer. A name that cannot be looked
-  /// at counts as free, and the write then replaces nothing.
+  /// at counts as free, and the write then replaces nothing. A folder is seen as a `file` too, with
+  /// a stamp that says it is a folder, and no write replaces it.
   public static func seen(at url: URL) async -> Expected {
     await withCheckedContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async {
@@ -179,6 +195,8 @@ public enum FileReplacement {
 
         guard mayReplace() else { throw Declined() }
 
+        try refuseFolder(at: url)
+
         if let compared, try isStill(compared, expected, at: url) {
           _ = try manager.replaceItemAt(url, withItemAt: temporary)
         } else {
@@ -196,6 +214,8 @@ public enum FileReplacement {
   /// The stamp of the file at `url` that is to be replaced, or nil when the name is to be taken
   /// only while it is free. Throws when the file there is not the expected one.
   private static func compare(_ expected: Expected, with url: URL) throws -> Stamp? {
+    try refuseFolder(at: url)
+
     switch expected {
     case .nothing:
       return nil
@@ -221,6 +241,15 @@ public enum FileReplacement {
 
       return seen
     }
+  }
+
+  private static func refuseFolder(at url: URL) throws {
+    if Stamp(at: url)?.isFolder == true { throw FolderThere() }
+  }
+
+  /// Why a name that was to be free is not.
+  private static func taken(_ url: URL) -> any Error {
+    Stamp(at: url)?.isFolder == true ? FolderThere() : TargetChanged(appeared: true)
   }
 
   /// The last look before the replacement. True when the compared file is still there as it was.
@@ -274,7 +303,7 @@ public enum FileReplacement {
       return
 
     case EEXIST:
-      throw TargetChanged(appeared: true)
+      throw taken(url)
 
     case ENOTSUP, EOPNOTSUPP, EINVAL, ENOSYS:
       let claimed = try claim(url)
@@ -309,7 +338,7 @@ public enum FileReplacement {
     guard descriptor >= 0 else {
       let code = errno
 
-      throw code == EEXIST ? TargetChanged(appeared: true) : posix(code, at: url)
+      throw code == EEXIST ? taken(url) : posix(code, at: url)
     }
 
     defer { close(descriptor) }

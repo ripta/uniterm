@@ -2,19 +2,32 @@ import AppKit
 import AppletKit
 import DirectoryResolution
 import Foundation
+import SourceAccess
 import TableData
 
 extension DataViewerApplet {
   // MARK: Adding
 
-  /// Adds a tab for `file`, selects it, and starts its load. The tab is in the list when this
+  /// Adds a tab for the file of `source`, selects it, and starts its load. The tab is in the list when this
   /// returns. A pane that holds no file shows one placeholder tab, and the first file takes its
   /// place with a new ID, so the opener owns the new tab and never inherits the placeholder's
   /// owner.
   @discardableResult
-  public func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?)
+  public func addTab(opening source: SourceFile, startDirectory: String, for caller: AppletCaller?)
     -> AppletTabID
   {
+    insertTab(source, startDirectory: startDirectory, for: caller, selecting: true)
+  }
+
+  @discardableResult
+  public func addTab(behind source: SourceFile, startDirectory: String) -> AppletTabID {
+    insertTab(source, startDirectory: startDirectory, for: nil, selecting: false)
+  }
+
+  private func insertTab(
+    _ source: SourceFile, startDirectory: String, for caller: AppletCaller?, selecting: Bool
+  ) -> AppletTabID {
+    let file = source.url
     let tab = DataTab(
       record: DataViewerDescription(startDirectory: startDirectory, path: file.path),
       session: TableSession(budget: budget, pageTarget: pageTarget))
@@ -30,21 +43,29 @@ extension DataViewerApplet {
     let hadFocus = hasFocus
     let leaving = selected
 
-    if let placeholder = placeholder {
-      splice(removing: [placeholder.entry.position], inserting: [tab], at: 0, selecting: tab)
-      shutDown(placeholder)
-    } else {
+    let replaced = selecting || !hadFocus ? placeholder : nil
+    let shows = selecting || replaced != nil
+
+    if let replaced {
+      splice(removing: [replaced.entry.position], inserting: [tab], at: 0, selecting: tab)
+      shutDown(replaced)
+    } else if selecting {
       splice(inserting: [tab], at: tabs.count, selecting: tab)
       leaving.closePopovers()
+    } else {
+      splice(inserting: [tab], at: tabs.count, selecting: leaving)
     }
 
     tabOwners.set(caller, for: tab.id)
     publish(tab)
 
-    showSelected()
-    open(tab, path: file.path, bookmark: nil, restoring: nil, sheet: nil, origin: .user)
+    if shows { showSelected() }
 
-    if hadFocus { focus() }
+    open(
+      tab, path: file.path, bookmark: nil, restoring: nil, sheet: nil, origin: .user,
+      source: source)
+
+    if hadFocus, shows { focus() }
 
     return tab.id
   }

@@ -228,16 +228,27 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
   /// opens `file` as its first tab, with no empty tab beside it.
   public static func opening(
-    _ file: URL, startDirectory: String, budget: TableBudget = .shared,
+    _ source: SourceFile, startDirectory: String, budget: TableBudget = .shared,
     directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
     pasteboard: NSPasteboard = .general
   ) throws -> DataViewerApplet {
     let applet = DataViewerApplet(
       startDirectory: startDirectory, budget: budget, directories: directories, picker: picker,
       pasteboard: pasteboard)
-    try applet.replaceSource(with: file, startDirectory: startDirectory)
+    applet.replaceSource(reading: source, startDirectory: startDirectory)
 
     return applet
+  }
+
+  /// As above, for a file read by its path.
+  public static func opening(
+    _ file: URL, startDirectory: String, budget: TableBudget = .shared,
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
+    pasteboard: NSPasteboard = .general
+  ) throws -> DataViewerApplet {
+    try opening(
+      SourceFile(file), startDirectory: startDirectory, budget: budget, directories: directories,
+      picker: picker, pasteboard: pasteboard)
   }
 
   public var view: NSView { container }
@@ -330,6 +341,9 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     view.onFind = { [weak tab] text in tab?.session.setFind(text) }
     view.onStep = { [weak tab] forward in tab?.session.stepMatch(forward: forward) }
     view.onOpen = { [weak self] in self?.openPanelForNewTab() }
+    view.onTryAgain = { [weak self, weak tab] in
+      if let tab { self?.tryAgain(tab) }
+    }
     view.onDrop = { [weak self] urls in self?.handleDrop(urls) ?? false }
     view.onExpand = { [weak self, weak tab] request in
       guard let self, let tab else { return }
@@ -484,6 +498,11 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   /// program sends goes through `beginAsideLoad`, so a file that cannot be read leaves the table in
   /// place.
   public func replaceSource(with file: URL, startDirectory: String) throws {
+    replaceSource(reading: SourceFile(file), startDirectory: startDirectory)
+  }
+
+  private func replaceSource(reading source: SourceFile, startDirectory: String) {
+    let file = source.url
     let tab = selected
 
     supersedeAside(tab)
@@ -492,12 +511,14 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     tab.describesFromRecord = false
     tab.restoreWaitsForStart = false
 
-    open(tab, path: file.path, bookmark: nil, restoring: nil, sheet: nil, origin: .user)
+    open(
+      tab, path: file.path, bookmark: nil, restoring: nil, sheet: nil, origin: .user,
+      source: source)
   }
 
   func open(
     _ tab: DataTab, path: String, bookmark: Data?, restoring query: TableQuery?, sheet: String?,
-    origin: LoadOrigin
+    origin: LoadOrigin, source: SourceFile? = nil
   ) {
     supersedeAside(tab)
     tab.opening?.cancel()
@@ -510,6 +531,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
 
     let generation = tab.openGeneration
 
+    tab.show(tab.primary, reading: source)
     tab.primary.close()
     refresh(tab)
 
@@ -532,12 +554,38 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
           tab.resolvedNotice = "Moved. Found at \(movedFrom)."
         }
 
-        tab.primary.load(.file(resolved.file, sheet: sheet), restoring: query)
+        tab.primary.load(
+          source.flatMap { $0.isChecked ? .opened($0, resolved.file, sheet: sheet) : nil }
+            ?? .file(resolved.file, sheet: sheet), restoring: query)
 
+      // The file was handed over open, so a path that has lost it since still has it to show.
       case .failure(let error):
-        tab.primary.fail(TableLoadError(error), restoring: query)
+        guard let source, source.isChecked else {
+          tab.primary.fail(TableLoadError(error), restoring: query)
+          return
+        }
+
+        tab.primary.load(
+          .opened(source, URL(fileURLWithPath: path), sheet: sheet), restoring: query)
       }
     }
+  }
+
+  /// Asks for the selected tab's file again, after its drive did not answer.
+  func tryAgain() {
+    tryAgain(selected)
+  }
+
+  var canTryAgain: Bool { !closed && selected.canTryAgain }
+
+  private func tryAgain(_ tab: DataTab) {
+    guard !closed, tab.canTryAgain, let path = tab.record.path,
+      let source = tab.source?.retried(atOnce: true)
+    else { return }
+
+    open(
+      tab, path: path, bookmark: tab.record.bookmark, restoring: nil, sheet: tab.record.sheet,
+      origin: .user, source: source)
   }
 
   // MARK: Applet
@@ -696,6 +744,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
       view.show(
         body(of: tab), filter: query.filter, sort: query.sort, find: findDisplay(of: tab),
         sheets: SheetDisplay(names: session.sheets, selected: session.selectedSheet))
+      if tab.canTryAgain { view.offerTryAgain() }
       revealCurrentMatch(of: tab, in: view)
     }
 
@@ -896,6 +945,15 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
 
     if let resolvedNotice = tab.resolvedNotice {
       found.append(AppletNotice(.info, resolvedNotice))
+    }
+
+    if let replacement = session.replacement, let name = tab.fileName {
+      let shown =
+        replacement == .showingNew
+        ? "This table shows the new file." : "This table shows the file as it was opened."
+
+      found.append(
+        AppletNotice(.info, "\u{201C}\(name)\u{201D} was replaced by another file. \(shown)"))
     }
 
     return found

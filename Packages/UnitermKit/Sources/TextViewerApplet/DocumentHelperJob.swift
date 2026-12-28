@@ -13,14 +13,31 @@ final class OpenedDocumentFile: @unchecked Sendable {
   let path: String
   let size: Int
 
-  private init(descriptor: Int32, path: String, size: Int) {
+  /// Set when the descriptor belongs to a file a lookup helper opened, which closes it off the
+  /// main thread. This file then closes nothing.
+  private let owner: AnyObject?
+
+  private init(descriptor: Int32, path: String, size: Int, owner: AnyObject? = nil) {
     self.descriptor = descriptor
     self.path = path
     self.size = size
+    self.owner = owner
   }
 
   deinit {
-    Darwin.close(descriptor)
+    if owner == nil { Darwin.close(descriptor) }
+  }
+
+  /// Reads from a file that was checked and opened already.
+  static func adopting(_ checked: CheckedFile, path: String) -> Result<
+    OpenedDocumentFile, SourceAccessError
+  > {
+    RegularFile.info(of: checked, path: path).map { info in
+      let file = checked.file
+
+      return OpenedDocumentFile(
+        descriptor: file.withDescriptor { $0 }, path: path, size: info.size, owner: file)
+    }
   }
 
   /// Takes over a regular file that another owner opened under a grant, from a descriptor it
@@ -38,6 +55,7 @@ final class OpenedDocumentFile: @unchecked Sendable {
     self.descriptor = descriptor
     self.path = path
     self.size = size
+    owner = nil
   }
 
   /// Opens `path`, accepting only a regular file after symlinks are followed. The app never reads

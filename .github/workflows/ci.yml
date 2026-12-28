@@ -290,17 +290,17 @@ jobs:
     if: needs.changes.outputs.build_required == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: ${{ (needs.changes.outputs.mac == 'getmac' || (needs.changes.outputs.mac == 'auto' && github.run_attempt == 5)) && 'getmac-tahoe-rc' || 'macos-26' }}
     # Job timeout accounts for: setup up to 5 min, then the GhosttyKit step up to 15 min, then the
-    # shard-start mark up to 1 min, then the test step, app build included, up to 45 min, then the reach
+    # shard-start mark up to 1 min, then the test step, app build included, up to 53 min, then the reach
     # check up to 1 min, then the crash report step up to 1 min and its upload up to 2 min, then
-    # collection up to 2 min and the results upload up to 5 min, for 77 min. Each budget after setup is
-    # its step's own limit. So only setup can carry the job past 77 min.
+    # collection up to 2 min and the results upload up to 5 min, for 85 min. Each budget after setup is
+    # its step's own limit. So only setup can carry the job past 85 min.
     #
     # A step stopped at its own limit fails, and the steps after it still run. Only the job limit
     # cancels them, and with them the upload of the test results and the kept log.
     #
     # A step's limit ends its shell, not what the shell started. So the test step gives its tests a
     # deadline under its limit, and the runner script ends them there.
-    timeout-minutes: 77
+    timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:
@@ -341,7 +341,7 @@ jobs:
 
       - name: Shard ${{ strategy.job-index }} of ${{ strategy.job-total }}
         id: test
-        timeout-minutes: 45
+        timeout-minutes: 53
         env:
           GIT_ALLOW_PROTOCOL: file
         run: |
@@ -349,8 +349,8 @@ jobs:
           # own timeout ends only its shell, and the tests would run on under the steps below. The 3
           # minutes between the two are for ending the run, the kept log, and the list of reaches.
           #
-          # A slow runner has taken 36.7 minutes to pass a shard, so the deadline must sit well above that.
-          export UNITERM_UI_DEADLINE=$(( $(date +%s) + 42 * 60 ))
+          # A slow runner has taken 42 minutes to pass a shard, so the deadline must sit well above that.
+          export UNITERM_UI_DEADLINE=$(( $(date +%s) + 50 * 60 ))
           session=()
           if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then session=(scripts/run-in-desktop-session.sh); fi
           "${session[@]}" make test-app-shard SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}

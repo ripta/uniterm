@@ -55,6 +55,30 @@ An applet that needs something the app already has uses the shared one. It adds 
 - Find uses one find bar, with the titles Find…, Find Next, and Find Previous on Cmd-F, Cmd-G, and Shift-Cmd-G.
 - A view whose folder or file could not be checked says so, gives the reason, and offers Try Again. It never shows the
   place as empty or gone. The button's action is also a Reload command in the View menu.
+- A file that has no pane or tab yet, and takes more than half a second to look at, shows in a banner above the panes of
+  the window that would take it. A file dropped on a viewer's pane, or picked there, is one of them. The banner names
+  the file and offers Cancel, and one banner covers every file of the window. A file that could not be checked stays
+  there with the reason, Try Again, and Dismiss. Try Again repeats the open that failed, as it was asked for.
+- The banner has space of its own, so it hides nothing under it. It is read to VoiceOver once for the files that join
+  it together, and never takes the keyboard focus by itself.
+- The user has moved on from an open once a key was pressed, or the pane, field, or window with the keyboard is another
+  one, since they asked. A pane that replaces its own view counts too. Answering a question that was shown does not.
+- A file that opens late takes the focus only when the user has not moved on. So does a file that had to be read before
+  its pane opened, however quickly it answered. Otherwise the first responder does not change, a tab joins without being
+  selected, and a new window opens behind the key one, whose status bar names the file. Any other file that answers
+  within half a second takes the focus as any open does.
+- A late file's Open With chooser never comes up over a user who moved on, and neither does the question a file asks
+  once it is read. Each waits in the banner behind a button. A question that follows the user's own Open With choice
+  follows the same rule, counted from that choice.
+- A program's open that waits shows in the banner with Cancel, too, and so does its command that names a path. A failed
+  `open-file` call goes back to the program, with no Try Again in the banner. `uniterm open` and an allowed Launch
+  Services sender have no call waiting, so their failures show in the banner with Try Again. An `open-file` call and a
+  command are withdrawn when the program ends or loses its control.
+- A question of a program's open never comes up over a user who moved on since the program asked. It waits in the banner
+  behind a button, and an `open-file` call waits with it.
+- One open asks one question at a time. A file that waited takes its pane before the next question comes up.
+- A window too short for the banner and its panes grows while the banner shows, as far as the screen allows. It goes
+  back after, keeping where the user moved it. A window the user resized is left as it is.
 
 ## Script and Program Interfaces
 

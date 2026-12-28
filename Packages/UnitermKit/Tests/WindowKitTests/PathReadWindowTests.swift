@@ -1,6 +1,7 @@
 import AppKit
 import AppletFixtures
 import AppletKit
+import FileRouting
 import PaneModel
 import ScriptHost
 import ScriptWire
@@ -40,6 +41,7 @@ final class PathReadWindowTests: XCTestCase {
 
   private func makeFixture() throws -> ExecPaneFixture {
     let fixture = try ExecPaneFixture()
+    fixture.windows.scopedOpener = WindowScripting.scopedOpener(over: liveLookupPool())
     addTeardownBlock { @MainActor in fixture.cleanUp() }
     return fixture
   }
@@ -285,9 +287,59 @@ final class PathReadWindowTests: XCTestCase {
 
   /// Catches a walk on a dead mount that parks another thread with every command. The opener
   /// blocks, as an open on a hung network volume does. A second command from the same connection
-  /// is refused at once with the answer any outside path gets, a walk of another connection still
-  /// starts while the first is blocked, and the slot comes back when the walk returns. It cannot prove how many threads the system
-  /// would park, only that the walk count per connection stays under the bound.
+  /// is refused at once, as not checked and never as outside the scope, a walk of another
+  /// connection still starts while the first is blocked, and the slot comes back when the walk
+  /// returns. It cannot prove how many lookups the helper has out, only that the walk count per
+  /// connection stays under the bound.
+  func testACommandThatWaitsOnADriveShowsItInTheBannerWhereCancelEndsIt() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, _) = try pathsPane(controller)
+    let router = RoutedOpener(
+      windows: fixture.windows, declarations: [], factories: [:], look: testLook(),
+      patience: {}, store: SavedChoiceStore(defaults: fixture.defaults),
+      chooser: { _ in nil }, confirmBatch: { _, _ in false })
+    fixture.windows.routedOpener = router
+    defer { withExtendedLifetime(router) {} }
+
+    let scripting = WindowScripting(
+      windows: fixture.windows, directories: .testing(),
+      scopedOpener: { _, _ in
+        try? await Task.sleep(for: .seconds(20))
+
+        return .failure(.unavailable)
+      })
+    let window = controller.scriptWindowID
+    let path = base.path + "/scope/a.txt"
+    let access = ReadAccess(scope: scope)
+
+    let sent = Task {
+      try await scripting.sendCommand(
+        to: fixture.windows.target(ScriptPaneReference(window: window, pane: pane.rawValue)),
+        appletType: PathsFixture.typeID, schemaVersion: ScriptSchemaVersion(major: 0),
+        command: "read-file", arguments: #"{"path":\#(try Self.json(path))}"#,
+        caller: ScriptCaller(connection: 1, window: window, pane: controller.focusedPane),
+        access: { access }, budget: .testing, stillAllowed: {})
+    }
+
+    for _ in 0..<500 where controller.openWaits.waiting.isEmpty {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+
+    XCTAssertEqual(controller.openWaits.waiting.map(\.name), ["a.txt"])
+
+    controller.openWaits.cancelAll()
+
+    do {
+      _ = try await sent.value
+      XCTFail("a cancelled command answered")
+    } catch let error as ScriptCallError {
+      XCTAssertEqual(error.kind, .refused)
+      XCTAssertEqual(error.text, "The command was cancelled.")
+    }
+  }
+
+  /// Catches a connection that keeps asking about one drive without bound.
   func testAConnectionCannotKeepMoreWalksRunningThanTheBound() async throws {
     let fixture = try makeFixture()
     let controller = try fixture.openWindow()
@@ -299,7 +351,7 @@ final class PathReadWindowTests: XCTestCase {
       windows: fixture.windows, directories: .testing(),
       scopedOpener: { path, scope in
         entered.signal()
-        _ = gate.wait(timeout: .now() + 5)
+        await held(by: gate, timeout: .seconds(5))
 
         return ScopedOpen.open(path: path, in: scope)
       }, maxWalksPerCaller: 1)
@@ -334,7 +386,8 @@ final class PathReadWindowTests: XCTestCase {
       _ = try await read(connection: 1)
       XCTFail("a second walk ran beside the first")
     } catch let error as ScriptCallError {
-      XCTAssertEqual(error.kind, .refused)
+      XCTAssertEqual(error.kind, .failed)
+      XCTAssertTrue(error.text.contains("still being looked up"), error.text)
     }
 
     let other = Task { try await read(connection: 2) }

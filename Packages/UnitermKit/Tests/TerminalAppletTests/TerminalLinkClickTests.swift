@@ -483,29 +483,6 @@ final class TerminalLinkClickTests: XCTestCase {
     XCTAssertTrue(lifetime.hasEnded)
   }
 
-  /// Catches a printed symlink that opens the file it leads to.
-  func testAPrintedSymlinkOpensNothingAndSaysSo() async throws {
-    let (applet, _, host, session) = makeApplet()
-    let target = try makeFile("secret.txt")
-    let link = root.appending(path: "readme.txt").path
-    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: target)
-
-    await click(link, in: applet, session)
-
-    XCTAssertTrue(host.openedFiles.isEmpty)
-    XCTAssertEqual(host.posts.map(\.text), [TerminalLinkRefusal.differs.message])
-  }
-
-  /// Catches a click on a path that is gone, which must say so and open nothing.
-  func testAMissingPathSaysSo() async {
-    let (applet, _, host, session) = makeApplet()
-
-    await click(root.path + "/missing.txt", in: applet, session)
-
-    XCTAssertTrue(host.openedFiles.isEmpty)
-    XCTAssertEqual(host.posts.map(\.text), [TerminalLinkRefusal.unavailable.message])
-  }
-
   // MARK: Remote output
 
   /// Catches an OSC 7 from another host that leaves clicks on. The preview shows the notice in
@@ -578,10 +555,10 @@ final class TerminalLinkClickTests: XCTestCase {
     let file = try makeFile("a.txt")
     let gate = CheckGate()
 
-    applet.verifyLink = { _ in
+    host.checkShownPath = { _ in
       await gate.hold()
 
-      return nil
+      return true
     }
 
     hover(session, file)
@@ -601,7 +578,7 @@ final class TerminalLinkClickTests: XCTestCase {
 
     XCTAssertEqual(host.openedFiles, [URL(fileURLWithPath: file)])
 
-    applet.verifyLink = { _ in nil }
+    host.checkShownPath = { _ in true }
     await click(file, in: applet, session)
 
     XCTAssertEqual(host.openedFiles.count, 2, "the tab never clicked again")
@@ -739,13 +716,16 @@ final class TerminalLinkClickTests: XCTestCase {
   }
 
   /// Catches a click that opens in a host that has no way to open. The default host says so.
-  func testAHostWithNoWayToOpenSaysSo() {
+  func testAHostWithNoWayToOpenSaysSo() async {
     let bare = BareHost()
     let applet = TerminalApplet(engine: FakeEngine(), directories: .testing())
 
     bare.applet(applet, open: URL(fileURLWithPath: "/tmp/x"))
+    await bare.applet(
+      applet, openShown: ShownPath(path: "/tmp/x", lifetime: LinkLifetime()) { true })
 
-    XCTAssertEqual(bare.texts, ["uniterm cannot open files from this pane."])
+    XCTAssertEqual(
+      bare.texts, Array(repeating: "uniterm cannot open files from this pane.", count: 2))
   }
 }
 

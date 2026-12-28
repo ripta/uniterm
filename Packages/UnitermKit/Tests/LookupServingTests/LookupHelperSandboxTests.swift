@@ -267,33 +267,61 @@ final class LookupHelperSandboxTests: XCTestCase {
     guard process.terminationStatus == 0 else { throw POSIXError(.EIO) }
   }
 
-  /// Catches a profile that stops an open, and a file that does not reach uniterm open.
+  /// Catches a profile that stops an open or a read of the file's facts, and a file that does not
+  /// reach uniterm open.
   func testAFileIsPassedOpen() throws {
     let opened = try ask(.open(request: 3, path: try path(folder + "/notes.txt")))
 
-    XCTAssertEqual(opened.message, .opened(request: 3))
+    guard case .opened(3, let facts) = opened.message else {
+      return XCTFail("\(opened.message)")
+    }
 
-    let descriptor = try XCTUnwrap(opened.file?.take())
+    XCTAssertEqual(facts.info.kind, .regularFile)
+    XCTAssertEqual(facts.info.size, 5)
+    XCTAssertEqual(facts.info.contentType, "public.plain-text")
+    XCTAssertEqual(facts.realPath, try path(folder + "/notes.txt"))
 
-    defer { close(descriptor) }
+    let file = try XCTUnwrap(opened.file)
 
-    var buffer = [UInt8](repeating: 0, count: 8)
-
-    XCTAssertEqual(read(descriptor, &buffer, buffer.count), 5)
-    XCTAssertEqual(String(decoding: buffer.prefix(5), as: UTF8.self), "hello")
-    XCTAssertEqual(fcntl(descriptor, F_GETFL) & O_ACCMODE, O_RDONLY)
+    XCTAssertEqual(try file.read(upTo: 8, at: 0), Data("hello".utf8))
+    XCTAssertEqual(file.withDescriptor { fcntl($0, F_GETFL) & O_ACCMODE }, O_RDONLY)
   }
 
-  /// Catches an open of a FIFO that waits for a writer and keeps a worker.
-  func testAFIFOAndAFolderAreNotOpened() throws {
+  /// Catches an open of a FIFO that waits for a writer and keeps a worker, and a folder passed
+  /// open or refused.
+  func testAFIFOIsRefusedAndAFolderComesWithNoFile() throws {
     XCTAssertEqual(mkfifo(folder + "/pipe", 0o600), 0)
 
     XCTAssertEqual(
       try ask(.open(request: 1, path: try path(folder + "/pipe"))).message,
       .failed(request: 1, failure: .notRegularFile(.fifo)))
+
+    // An open of a socket fails with a code of its own, so the answer shows that none was made.
+    try makeSocket(folder + "/socket")
     XCTAssertEqual(
-      try ask(.open(request: 2, path: try path(folder))).message,
-      .failed(request: 2, failure: .notRegularFile(.folder)))
+      try ask(.open(request: 3, path: try path(folder + "/socket"))).message,
+      .failed(request: 3, failure: .notRegularFile(.socket)))
+
+    let opened = try ask(.open(request: 2, path: try path(folder)))
+
+    guard case .opened(2, let facts) = opened.message else {
+      return XCTFail("\(opened.message)")
+    }
+
+    XCTAssertEqual(facts.info.kind, .folder)
+    XCTAssertEqual(facts.realPath, try path(folder))
+    XCTAssertNil(opened.file)
+  }
+
+  /// Catches a profile that stops the search for a link.
+  func testALinkOnTheWayIsSaidByItsPlace() throws {
+    let asked = folder + "/link/further"
+    let reply = try ask(.open(request: 1, path: try path(asked))).message
+    let names = MountPaths.components(Data(asked.utf8))
+
+    guard case .linked(1, let link) = reply else { return XCTFail("\(reply)") }
+
+    XCTAssertEqual(link.name, names.count - 2)
   }
 
   private func probe(control: Bool) throws -> (status: Int32, output: String) {

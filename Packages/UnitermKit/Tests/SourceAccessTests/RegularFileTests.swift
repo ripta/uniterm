@@ -63,7 +63,7 @@ final class RegularFileTests: XCTestCase {
 
   /// Catches a read that pulls a whole chunk past the limit before it stops. A file that grew, or
   /// whose size lied, costs at most the limit plus one byte, so a 32 MiB bound never reads more.
-  /// The descriptor's offset says how far the read went.
+  /// The count of the refusal says how far the read went, since the read moves no position.
   func testAReadThatPassesTheLimitStopsOneBytePastIt() throws {
     let path = try write("a", 300_000)
     let opened = try RegularFile.open(path: path).get()
@@ -76,7 +76,7 @@ final class RegularFileTests: XCTestCase {
     else { return XCTFail("the lie about the size went through") }
 
     XCTAssertEqual(bytes, 70_001)
-    XCTAssertEqual(lseek(opened.descriptor, 0, SEEK_CUR), 70_001)
+    XCTAssertEqual(lseek(opened.descriptor, 0, SEEK_CUR), 0)
   }
 
   /// Catches a cap that overflows for a caller that passes no real limit.

@@ -1,5 +1,6 @@
 import Foundation
 import PaneModel
+import ScriptTestSupport
 import ScriptWire
 import StatusKit
 import XCTest
@@ -144,6 +145,48 @@ final class ScriptHostAPITests: XCTestCase {
       ])
     XCTAssertEqual(windows.fileOpenAccess.map(\.scope), [nil, nil])
     XCTAssertEqual(windows.heldPowers, [[], []])
+  }
+
+  private func wait(
+    _ what: String, until done: @MainActor () -> Bool, file: StaticString = #filePath,
+    line: UInt = #line
+  ) async throws {
+    for _ in 0..<500 where !done() {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+
+    XCTAssertTrue(done(), what, file: file, line: line)
+  }
+
+  /// Catches an open or a command that goes on waiting on a drive, with its banner row, once the
+  /// program that asked for it is gone or has lost its authority.
+  func testACallThatWaitsIsWithdrawnWithItsProgramAndItsAuthority() async throws {
+    windows.holdsCalls = true
+
+    for fixture in ["open-file", "held-command"] {
+      for isRevoked in [false, true] {
+        let before = (held: windows.held, withdrawn: windows.withdrawn)
+        let script = try ScriptFixtures.start(
+          socket: host.instanceAddress, script: ScriptFixtures.script(fixture))
+
+        try await wait("the call waits, \(fixture)") { self.windows.held == before.held + 1 }
+
+        if isRevoked {
+          let runs = host.controllers(actingIn: 1)
+          XCTAssertFalse(runs.isEmpty)
+          host.revokeControllers(runs)
+        } else {
+          _ = script.signal(SIGKILL)
+        }
+
+        try await wait("the call is withdrawn, \(fixture), revoked: \(isRevoked)") {
+          self.windows.withdrawn == before.withdrawn + 1
+        }
+
+        _ = script.signal(SIGKILL)
+        _ = try await ScriptFixtures.finish(script)
+      }
+    }
   }
 
   /// Catches a send that reaches the viewer with the wrong bytes or name, or in a file or folder

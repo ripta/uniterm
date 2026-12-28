@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
+import SourceAccess
 import XCTest
 
 @testable import DataViewerApplet
@@ -64,10 +65,17 @@ final class AddingFakeApplet: FakeApplet, TabAdding {
   private(set) var added: [URL] = []
 
   @discardableResult
-  func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?) -> AppletTabID {
+  func addTab(opening source: SourceFile, startDirectory: String, for caller: AppletCaller?)
+    -> AppletTabID
+  {
+    let file = source.url
     added.append(file)
 
     return publishedTabs.selected
+  }
+
+  func addTab(behind source: SourceFile, startDirectory: String) -> AppletTabID {
+    addTab(opening: source, startDirectory: startDirectory, for: nil)
   }
 }
 

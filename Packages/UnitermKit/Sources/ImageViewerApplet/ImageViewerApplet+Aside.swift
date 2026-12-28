@@ -609,7 +609,7 @@ extension ImageTab {
     describesFromRecord = false
     restoreWaitsForStart = false
 
-    resetForLoad(wanted: nil, origin: .user, keeping: job.handle)
+    resetForLoad(wanted: nil, origin: .user, keeping: job.handle, reading: nil)
 
     if let handle = job.handle { remote.release(handle) }
 

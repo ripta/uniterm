@@ -1,4 +1,5 @@
 import Foundation
+import SourceAccess
 
 /// How strongly an applet type claims a content type. The rank is uniterm's own routing. It never
 /// becomes a Launch Services rank.
@@ -93,8 +94,11 @@ public struct AppletTypeDeclaration: Sendable, Equatable {
 /// and the factory never reads it from another pane. The factory throws when it cannot open the
 /// file. An applet that also adopts `SourceReplacing` implements `replaceSource` through the same
 /// code, so a pane-local Open and a routed open take the same path.
+///
+/// The source holds the file that was checked and opened for this open, when there is one. The
+/// applet's first read reads that file and not what the path holds by then.
 public typealias AppletSourceFactory =
-  @MainActor (_ file: URL, _ startDirectory: String) throws ->
+  @MainActor (_ source: SourceFile, _ startDirectory: String) throws ->
   any Applet
 
 /// A question an applet's prepare step asks before its pane is made, such as whether to open a
@@ -152,8 +156,9 @@ public struct PrepareFailure: Error, Sendable, Equatable {
 
 /// An applet type's open in two steps, for a type whose file must be read before any pane exists.
 ///
-/// The router runs `prepare` off the main thread. It reads and checks the file, has no effect, and
-/// shows nothing. The router then asks the prepared question, if any.
+/// The router runs `prepare` off the main thread. It reads the file that was checked and opened
+/// for this open, never the path, so a file that takes the path meanwhile is not read. It has no
+/// effect and shows nothing. The router then asks the prepared question, if any.
 ///
 /// Once the question is confirmed, or when there is none, the router runs `complete`, also off the
 /// main thread. It does the work only an open needs, so a cancelled question never pays for it.
@@ -164,7 +169,9 @@ public struct PrepareFailure: Error, Sendable, Equatable {
 /// A type with a preparation has no plain factory, so no path can make its pane without the read.
 public struct AppletSourcePreparation {
   public typealias Prepare =
-    @Sendable (_ file: URL, _ type: String) -> Result<PreparedSource, PrepareFailure>
+    @Sendable (_ file: URL, _ type: String, _ contents: CheckedFile) -> Result<
+      PreparedSource, PrepareFailure
+    >
 
   public typealias Complete = @Sendable (_ prepared: PreparedSource) -> PreparedSource
 

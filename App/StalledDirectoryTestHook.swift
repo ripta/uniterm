@@ -1,6 +1,7 @@
 #if DEBUG
   import Darwin
   import DirectoryResolution
+  import FileRouting
   import Foundation
 
   /// Stalls the directory check for one folder, as a network mount that stopped answering would.
@@ -25,6 +26,32 @@
         }
 
         return DirectoryResolver.isLocalDirectory(path)
+      }
+    }
+  }
+
+  /// Stalls the look at one file to open. A UI test sets `UNITERM_TEST_STALLED_OPEN` to the file.
+  /// Its look ends when the open is cancelled, or once the test creates the same path with
+  /// `.release` added, and then it answers as usual. Every other file is looked at as usual.
+  enum StalledOpenTestHook {
+    static func looker(environment: [String: String], otherwise: @escaping FileLooker)
+      -> FileLooker?
+    {
+      guard let stalled = environment["UNITERM_TEST_STALLED_OPEN"], stalled.hasPrefix("/")
+      else { return nil }
+
+      return { file, again in
+        guard file.path == stalled else { return await otherwise(file, again) }
+
+        while !Task.isCancelled {
+          if FileManager.default.fileExists(atPath: stalled + ".release") {
+            return await otherwise(file, again)
+          }
+
+          try? await Task.sleep(for: .milliseconds(100))
+        }
+
+        return .unchecked("The lookup was cancelled.")
       }
     }
   }

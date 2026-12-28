@@ -4,6 +4,7 @@ import ControllerPackage
 import DirectoryResolution
 import FileRouting
 import Foundation
+import LookupPool
 import PaneModel
 import QuestionForm
 import QuestionsApplet
@@ -40,18 +41,27 @@ public final class WindowScripting: ScriptWindowAPI {
 
   /// What opens one path inside a scope. A test replaces it with one that blocks.
   public typealias ScopedOpener =
-    @Sendable (String, ReadScope) -> Result<OpenedPath, ScopedOpenError>
+    @Sendable (String, ReadScope) async -> Result<OpenedPath, ScopedOpenError>
 
-  /// The most path walks one caller may have running at once. The walk opens a program-chosen path,
-  /// which does not return on a dead network mount, and each stuck walk parks a thread. A walk past
-  /// the bound is refused as any path outside the scope is, so the answer tells nothing.
+  /// The most path walks one caller may have running at once. A walk asks a lookup helper about a
+  /// program-chosen path, which waits for as long as a dead network mount takes. A walk past the
+  /// bound is not made, and its refusal says only that earlier ones are still running.
   public static let defaultMaxWalksPerCaller = 4
+
+  static let tooManyWalks = "Too many earlier paths are still being looked up."
+
+  /// The opener the app uses, which asks the lookup helpers, one for each drive.
+  public static func scopedOpener(over pool: LookupPool) -> ScopedOpener {
+    { path, scope in await ScopedLookupOpen.open(path: path, in: scope, over: pool) }
+  }
 
   private let windows: WindowSet
 
   private var identities: PlaceIdentities { windows.placeIdentities }
   private let directories: DirectoryResolver
-  private let scopedOpener: ScopedOpener
+  /// Set only by a test. Otherwise the window set's opener is used.
+  private let testOpener: ScopedOpener?
+  private var scopedOpener: ScopedOpener { testOpener ?? windows.scopedOpener }
   private let maxWalksPerCaller: Int
   private let sheetSleeper: RoutedOpener.SheetSleeper
   private let appIsActive: @MainActor () -> Bool
@@ -79,7 +89,7 @@ public final class WindowScripting: ScriptWindowAPI {
   public init(
     windows: WindowSet,
     directories: DirectoryResolver,
-    scopedOpener: @escaping ScopedOpener = { ScopedOpen.open(path: $0, in: $1) },
+    scopedOpener: ScopedOpener? = nil,
     maxWalksPerCaller: Int = WindowScripting.defaultMaxWalksPerCaller,
     sheetSleeper: @escaping RoutedOpener.SheetSleeper = RoutedOpener.sheetPoll,
     appIsActive: @escaping @MainActor () -> Bool = { NSApp.isActive }
@@ -88,7 +98,7 @@ public final class WindowScripting: ScriptWindowAPI {
     self.appIsActive = appIsActive
     self.windows = windows
     self.directories = directories
-    self.scopedOpener = scopedOpener
+    testOpener = scopedOpener
     self.maxWalksPerCaller = maxWalksPerCaller
   }
 
@@ -975,7 +985,14 @@ public final class WindowScripting: ScriptWindowAPI {
     try Self.requireReadPower(access())
     try windows.refuseIfSpent(.opening, for: budget)
 
-    let opened = try await openInScope(path, for: caller, access: access())
+    let waitingIn = try named?.anchor.controller ?? window(of: caller)
+    let name = OpenApprovalText.display((path as NSString).lastPathComponent)
+
+    // What the user was doing as the program asked, which a question that comes late is held to.
+    let asked = router.context(for: nil, request: OpenRequest(isBatch: false))
+    let opened = try await openInScope(
+      path, for: caller, access: access(), noticedBy: router, in: waitingIn, as: name,
+      stillAllowed: stillAllowed)
 
     try stillAllowed()
 
@@ -985,9 +1002,15 @@ public final class WindowScripting: ScriptWindowAPI {
 
     let kind: FileKind = opened.kind == .folder ? .folder : .regularFile
     let file = URL(fileURLWithPath: real, isDirectory: kind == .folder)
-    let route = await router.programFileRoute(file, kind: kind, into: named?.anchor)
+    let facts = FileFacts(
+      kind: kind, type: opened.contentType, targetExtension: (real as NSString).pathExtension)
+    let route = router.programFileRoute(file, facts: facts, into: named?.anchor)
 
     try stillAllowed()
+
+    // The file the scoped open judged and opened, which is what a viewer or a preparation reads.
+    let checked = opened.checkedFile
+    let handed = checked.map { SourceFile(file, checked: $0) } ?? SourceFile(file)
 
     let outcome: FileOpenOutcome
 
@@ -1062,15 +1085,36 @@ public final class WindowScripting: ScriptWindowAPI {
 
         var source: PreparedSource
 
-        switch await router.read(file, type: type, typeID: typeID) {
-        case .failure(let failure): throw ScriptCallError.refused(failure.message)
-        case .success(let read): source = read
+        let read = await router.noticed(name, in: place.controller) {
+          await router.read(handed, type: type, typeID: typeID)
+        }
+
+        switch read {
+        case .read(let prepared)?: source = prepared
+        case .refused(let message)?: throw ScriptCallError.refused(message)
+        case .unchecked(let reason)?: throw Self.unchecked(reason)
+        case nil, .some(nil):
+          try stillAllowed()
+
+          throw Self.cancelled
         }
 
         place = try recheck()
 
         // A question takes the user's attention, so it spends the open's one turn as it shows,
         // and a cancel or a later refusal keeps it spent. Past the budget no question shows.
+        // A question never comes up over a user who moved on. It waits in the banner until they
+        // ask for it, and the call waits with it.
+        if let question = source.question, !router.isUntouched(asked) {
+          guard await router.waitForPress(about: file, in: place.controller) else {
+            try stillAllowed()
+
+            throw Self.cancelled
+          }
+
+          place = try recheck()
+        }
+
         if let question = source.question {
           let window = place.controller.scriptWindowID
 
@@ -1103,7 +1147,7 @@ public final class WindowScripting: ScriptWindowAPI {
             applet = try router.makeApplet(
               prepared: prepared, for: file, typeID: typeID, startDirectory: start)
           } else {
-            applet = try router.makeApplet(for: file, typeID: typeID, startDirectory: start)
+            applet = try router.makeApplet(for: handed, typeID: typeID, startDirectory: start)
           }
         } catch {
           throw ScriptCallError.refused("the pane did not open: \(error.localizedDescription)")
@@ -1228,12 +1272,25 @@ public final class WindowScripting: ScriptWindowAPI {
     return (controller, try Self.externalAnchor(in: controller, for: owner(of: caller)))
   }
 
-  /// Opens the path inside the caller's scope, off the main thread, under the caller's share of
-  /// walks. A path outside the scope gets the one uniform answer.
+  /// Opens the path inside the caller's scope, through the lookup helpers, under the caller's share
+  /// of walks. A path outside the scope gets the one uniform answer. One that takes long waits in
+  /// the window's banner, where the user can cancel it.
   private func openInScope(
-    _ path: String, for caller: ScriptCaller, access: ReadAccess
+    _ path: String, for caller: ScriptCaller, access: ReadAccess, noticedBy router: RoutedOpener,
+    in controller: MainWindowController, as name: String,
+    stillAllowed: @MainActor () throws -> Void
   ) async throws -> OpenedPath {
-    switch await walk([("path", path)], for: caller.connection, in: access)["path"] {
+    let opened = await router.noticed(name, in: controller) { [self] in
+      await walk([("path", path)], for: caller.connection, in: access)
+    }
+
+    guard let opened else {
+      try stillAllowed()
+
+      throw Self.cancelled
+    }
+
+    switch opened["path"] {
     case .success(let opened)?:
       return opened
 
@@ -1248,6 +1305,14 @@ public final class WindowScripting: ScriptWindowAPI {
   }
 
   private static let unreadable = ScriptCallError.refused(ControlDispatcher.unreadable.message)
+  private static let cancelled = ScriptCallError.refused("The open was cancelled.")
+
+  /// A file a preparation could not look at again.
+  private static func unchecked(_ reason: String) -> ScriptCallError {
+    let refusal = ControlDispatcher.refusal(for: .unchecked(reason))
+
+    return ScriptCallError(kind(of: refusal.code), refusal.message)
+  }
 
   /// Refuses a caller that holds no path-reading power, by the power's name. The caller knows its
   /// own grant, so the answer says nothing about any path.
@@ -1425,7 +1490,8 @@ public final class WindowScripting: ScriptWindowAPI {
       name: command, arguments: parsed)
 
     let paths = controller.dispatcher.pathArguments(of: submission, for: applet)
-    let opened = await walk(paths, for: caller.connection, in: access())
+    let opened = try await open(
+      paths, for: caller, in: access(), noticedIn: controller, stillAllowed: stillAllowed)
     let grant = Self.grant(of: caller)
 
     let result = await withCheckedContinuation { continuation in
@@ -1792,16 +1858,42 @@ public final class WindowScripting: ScriptWindowAPI {
     }
   }
 
+  /// Opens the paths a command names. One that takes long waits in the window's banner under the
+  /// first path's name, where the user can cancel the command.
+  private func open(
+    _ paths: [(name: String, path: String)], for caller: ScriptCaller, in access: ReadAccess,
+    noticedIn controller: MainWindowController,
+    stillAllowed: @MainActor () throws -> Void
+  ) async throws -> [String: Result<OpenedPath, ScopedOpenError>] {
+    guard let router = windows.routedOpener, let first = paths.first else {
+      return await walk(paths, for: caller.connection, in: access)
+    }
+
+    let name = OpenApprovalText.display((first.path as NSString).lastPathComponent)
+    let opened = await router.noticed(name, in: controller) { [self] in
+      await walk(paths, for: caller.connection, in: access)
+    }
+
+    guard let opened else {
+      try stillAllowed()
+
+      throw ScriptCallError.refused("The command was cancelled.")
+    }
+
+    return opened
+  }
+
   /// Opens the paths a command names for one connection, unless that connection already has its
-  /// share of walks running. The slot is held until the walk returns, so a walk that never returns
-  /// keeps its slot, and the connection cannot park more threads than the bound.
+  /// share of walks running. The slot is held until the walk returns, so one that waits on a drive
+  /// keeps its slot, and a connection cannot keep asking about that drive without bound.
   private func walk(
     _ paths: [(name: String, path: String)], for connection: UInt64, in access: ReadAccess
   ) async -> [String: Result<OpenedPath, ScopedOpenError>] {
     guard !paths.isEmpty else { return [:] }
 
     guard walksRunning[connection, default: 0] < maxWalksPerCaller else {
-      return Dictionary(uniqueKeysWithValues: paths.map { ($0.name, .failure(.unavailable)) })
+      return Dictionary(
+        uniqueKeysWithValues: paths.map { ($0.name, .failure(.unchecked(Self.tooManyWalks))) })
     }
 
     walksRunning[connection, default: 0] += 1
@@ -1829,7 +1921,7 @@ public final class WindowScripting: ScriptWindowAPI {
         continue
       }
 
-      opened[name] = opener(path, scope)
+      opened[name] = await opener(path, scope)
     }
 
     return opened

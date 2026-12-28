@@ -65,6 +65,9 @@ final class TextTab: ViewerTab {
   private var opening: Task<Void, Never>?
   private var openGeneration = 0
 
+  /// What the current load reads its file from, when it was handed one.
+  private(set) var currentSource: SourceFile?
+
   /// The content loading beside the document on screen, and the task that returns when it
   /// commits. A later load supersedes the one running. The generation tells a task whether it is
   /// still the current one.
@@ -265,6 +268,7 @@ final class TextTab: ViewerTab {
   private func wire() {
     content.onOpen = { [weak self] in self?.pane?.openPanelForNewTab() }
     content.onReload = { [weak self] in self?.reload() }
+    content.onTryAgain = { [weak self] in self?.reload() }
     content.onDrop = { [weak self] urls in self?.pane?.handleDrop(urls) ?? false }
     content.onLayout = { [weak self] in self?.applyPendingAnchor() }
     content.textView.delegate = links
@@ -314,10 +318,12 @@ final class TextTab: ViewerTab {
     linkLifetime = LinkLifetime()
   }
 
-  /// Shows `file` in place of what the tab shows. The load before it stops. Nothing here touches
+  /// Shows the file of `source` in place of what the tab shows. The load before it stops. Nothing here touches
   /// the disk, so a missing or unreadable file shows its message in the tab. A new tab starts with
   /// the sidebar its tab record holds, which is hidden.
-  func replace(with file: URL, startDirectory: String, sentByProgram: Bool = false) {
+  func replace(with source: SourceFile, startDirectory: String, sentByProgram: Bool = false) {
+    let file = source.url
+
     self.sentByProgram = sentByProgram
 
     record = TextViewerDescription(
@@ -326,16 +332,16 @@ final class TextTab: ViewerTab {
     restoreWaitsForStart = false
     restoredInline = nil
 
-    open(path: file.path, bookmark: nil, anchor: nil, origin: .user)
+    open(path: file.path, bookmark: nil, anchor: nil, origin: .user, source: source)
   }
 
   /// Starts a load. A reload keeps the render on screen until the new one is ready, and reads the
   /// stored path alone.
   private func open(
     path: String, bookmark: Data?, anchor: TextViewerAnchor?, origin: LoadOrigin,
-    reloading: Bool = false
+    reloading: Bool = false, source: SourceFile? = nil
   ) {
-    startLoad(origin: origin)
+    startLoad(origin: origin, reading: source)
     record.inlineContent = false
 
     if !reloading { endLinkQuestions() }
@@ -361,33 +367,78 @@ final class TextTab: ViewerTab {
 
       guard let self, generation == self.openGeneration, !self.closed else { return }
 
+      let file: URL
+
       switch result {
       case .success(let resolved):
         self.record.bookmark = resolved.bookmark
+        file = resolved.file
 
         if let movedFrom = resolved.movedFrom {
           self.record.path = movedFrom
           self.resolvedNotice = "Moved. Found at \(movedFrom)."
         }
 
-        self.watch(self.record.path ?? path)
-        await self.watcher?.whenArmed()
-
-        guard generation == self.openGeneration, !self.closed else { return }
-
-        await self.load(file: resolved.file, anchor: anchor, generation: generation)
+      // The file was handed over open, so a path that has lost it since still has it to show.
+      case .failure where source?.isChecked == true:
+        file = URL(fileURLWithPath: path)
 
       case .failure(let error):
         self.describesFromRecord = false
         self.fail(error.errorDescription ?? "The file could not be opened.", .unreadable)
+        return
       }
+
+      self.watch(self.record.path ?? path)
+      await self.watcher?.whenArmed()
+
+      guard generation == self.openGeneration, !self.closed else { return }
+
+      await self.load(file: file, source: source, anchor: anchor, generation: generation)
+      await self.noticeReplaced(source, generation: generation)
     }
+  }
+
+  /// The watch sees changes from when it was armed, and a file handed over was opened before that.
+  /// So the path is compared with it once, and another file there is a change like any other.
+  private func noticeReplaced(_ source: SourceFile?, generation: Int) async {
+    guard let read = source?.identity, generation == openGeneration, !closed, let watcher else {
+      return
+    }
+
+    let signature = await watcher.signature()
+
+    guard generation == openGeneration, !closed,
+      !signature.isFile(device: read.device, inode: read.inode)
+    else { return }
+
+    fileChanged(signature)
+  }
+
+  /// Takes the checked file, if this load has one, as its read starts. False when the load is over,
+  /// or the file had to be opened again and its drive did not answer, which the pane then says.
+  private func take(
+    _ source: SourceFile?, into checked: inout CheckedFile?, generation: Int
+  ) async -> Bool {
+    do {
+      checked = try await source?.take()
+    } catch {
+      if generation == openGeneration, !closed { fail(error.localizedDescription, .unreadable) }
+
+      return false
+    }
+
+    return generation == openGeneration && !closed
   }
 
   /// Ends whatever load runs and starts the bookkeeping for the next one. A command that started
   /// the load before is superseded, so a wait on it ends at once.
-  private func startLoad(origin: LoadOrigin) {
+  ///
+  /// `source` is what the new content reads its file from. Every change of content comes through
+  /// here, so the tab never asks again for a file it no longer shows.
+  private func startLoad(origin: LoadOrigin, reading source: SourceFile?) {
     cancelLoad()
+    currentSource = source
     openGeneration += 1
     loadOrigin = origin
     resolvedNotice = nil
@@ -405,7 +456,7 @@ final class TextTab: ViewerTab {
   func showInline(_ text: String, anchor shown: TextViewerAnchor?, slide: SlideContent? = nil) {
     let anchor = slide != nil ? nil : shown
 
-    startLoad(origin: .user)
+    startLoad(origin: .user, reading: nil)
     endLinkQuestions()
     unwatch()
     fileGone = false
@@ -578,7 +629,7 @@ final class TextTab: ViewerTab {
       return
     }
 
-    reload(origin: .reload)
+    reload(origin: .reload, byProgram: false)
   }
 
   /// The current load is over. A change that came during it starts one more.
@@ -588,7 +639,7 @@ final class TextTab: ViewerTab {
     guard reloadQueued, !closed else { return }
 
     reloadQueued = false
-    reload(origin: .reload)
+    reload(origin: .reload, byProgram: false)
   }
 
   /// A load succeeded, so the pane shows what the file holds. The segment stays when the file went
@@ -606,14 +657,21 @@ final class TextTab: ViewerTab {
     job = nil
   }
 
-  private func load(file: URL, anchor: TextViewerAnchor?, generation: Int) async {
+  private func load(
+    file: URL, source: SourceFile?, anchor: TextViewerAnchor?, generation: Int
+  ) async {
     let name = file.lastPathComponent
     let format = TextFormatRule.format(of: file)
     let limits = settings.limits
 
     switch format {
     case .pdf:
-      let result = await PDFLoading.load(path: file.path, limit: limits.maxPDFBytes)
+      var checked: CheckedFile?
+
+      guard await take(source, into: &checked, generation: generation) else { return }
+
+      let result = await PDFLoading.load(
+        path: file.path, limit: limits.maxPDFBytes, checked: checked)
 
       guard generation == openGeneration, !closed else { return }
 
@@ -631,10 +689,11 @@ final class TextTab: ViewerTab {
       guard let kind = format.documentKind else { return }
 
       await loadDocument(
-        file: file, kind: kind, format: format, anchor: anchor, generation: generation)
+        file: file, source: source, kind: kind, format: format, anchor: anchor,
+        generation: generation)
 
     case .markdown:
-      await loadMarkdown(file: file, anchor: anchor, generation: generation)
+      await loadMarkdown(file: file, source: source, anchor: anchor, generation: generation)
 
     case .unsupported(let description):
       fail(
@@ -678,29 +737,31 @@ final class TextTab: ViewerTab {
   }
 
   private func loadDocument(
-    file: URL, kind: DocumentKind, format: TextFormat, anchor: TextViewerAnchor?, generation: Int
+    file: URL, source handed: SourceFile?, kind: DocumentKind, format: TextFormat,
+    anchor: TextViewerAnchor?, generation: Int
   ) async {
     let name = file.lastPathComponent
     let limits = settings.limits
     let path = file.path
 
-    let opened = await Self.openForHelper(path: path)
+    // A file that was let go is looked at again before the gate, so a drive that does not answer
+    // holds no other document's turn.
+    await handed?.lookAhead()
 
     guard generation == openGeneration, !closed else { return }
 
-    let source: OpenedDocumentFile
+    // A file handed over open is taken once the gate lets this tab read, so a tab that waits holds
+    // no second file. A file read by its path is opened first, so one past the limit is refused
+    // without a wait.
+    let waitsForGate = handed?.isChecked == true
+    var opened: Result<OpenedDocumentFile, SourceAccessError>?
 
-    switch opened {
-    case .failure(let error):
+    if !waitsForGate { opened = await Self.openForHelper(path: path) }
+
+    guard generation == openGeneration, !closed else { return }
+
+    if case .failure(let error) = opened {
       fail(error.errorDescription ?? "The file could not be opened.", .unreadable)
-      return
-
-    case .success(let file):
-      source = file
-    }
-
-    guard source.size <= limits.fileLimit(for: format) else {
-      fail(limits.tooLargeMessage(fileName: name, bytes: source.size, format: format), .tooLarge)
       return
     }
 
@@ -711,6 +772,35 @@ final class TextTab: ViewerTab {
     defer { gate?.leave() }
 
     guard generation == openGeneration, !closed else { return }
+
+    if waitsForGate {
+      var checked: CheckedFile?
+
+      guard await take(handed, into: &checked, generation: generation) else { return }
+
+      opened = await Self.openForHelper(path: path, checked: checked)
+
+      guard generation == openGeneration, !closed else { return }
+    }
+
+    let source: OpenedDocumentFile
+
+    switch opened {
+    case .success(let file):
+      source = file
+
+    case .failure(let error):
+      fail(error.errorDescription ?? "The file could not be opened.", .unreadable)
+      return
+
+    case nil:
+      return
+    }
+
+    guard source.size <= limits.fileLimit(for: format) else {
+      fail(limits.tooLargeMessage(fileName: name, bytes: source.size, format: format), .tooLarge)
+      return
+    }
 
     let current = DocumentHelperJob(settings: settings)
     job = current
@@ -746,11 +836,18 @@ final class TextTab: ViewerTab {
     }
   }
 
-  private func loadMarkdown(file: URL, anchor: TextViewerAnchor?, generation: Int) async {
+  private func loadMarkdown(
+    file: URL, source: SourceFile?, anchor: TextViewerAnchor?, generation: Int
+  ) async {
     let name = file.lastPathComponent
     let limits = settings.limits
+    var checked: CheckedFile?
+
+    guard await take(source, into: &checked, generation: generation) else { return }
+
     let result = await MarkdownLoading.load(
-      path: file.path, limit: limits.maxMarkdownBytes, sentByProgram: sentByProgram)
+      path: file.path, limit: limits.maxMarkdownBytes, sentByProgram: sentByProgram,
+      checked: checked)
 
     guard generation == openGeneration, !closed else { return }
 
@@ -791,10 +888,12 @@ final class TextTab: ViewerTab {
   }
 
   @concurrent
-  static func openForHelper(path: String) async -> Result<
+  static func openForHelper(path: String, checked: CheckedFile? = nil) async -> Result<
     OpenedDocumentFile, SourceAccessError
   > {
-    OpenedDocumentFile.open(path: path)
+    if let checked { return OpenedDocumentFile.adopting(checked, path: path) }
+
+    return OpenedDocumentFile.open(path: path)
   }
 
   static func message(for end: DocumentDecodeEnd, fileName name: String, limits: TextViewerLimits)
@@ -991,7 +1090,7 @@ final class TextTab: ViewerTab {
     job.helper = nil
     job.committed = true
 
-    startLoad(origin: .user)
+    startLoad(origin: .user, reading: nil)
     endLinkQuestions()
     unwatch()
     fileGone = false
@@ -1144,6 +1243,7 @@ final class TextTab: ViewerTab {
     textLength = nil
 
     showMessage(text, offersOpen: true)
+    if currentSource?.isUnanswered == true { content.offerTryAgain() }
     messageText = text
     refresh()
   }
@@ -1316,7 +1416,12 @@ final class TextTab: ViewerTab {
   /// Reads the file again and shows it at the position the tab holds. A tab whose web content
   /// process ended comes back this way, with its images fetched afresh.
   func reload() {
-    reload(origin: .user)
+    reload(origin: .user, byProgram: false)
+  }
+
+  /// A program's Reload, which keeps to a drive's restart wait.
+  func reloadForProgram() {
+    reload(origin: .user, byProgram: true)
   }
 
   /// Whether the tab watches its file, for tests.
@@ -1409,7 +1514,7 @@ final class TextTab: ViewerTab {
 
   /// Reads the file again. Inline content has no file, so it shows its text again. That is how the
   /// tab's Reload button recovers a page whose process ended.
-  private func reload(origin: LoadOrigin) {
+  private func reload(origin: LoadOrigin, byProgram: Bool) {
     let anchor = content.markdownView?.anchor.map {
       TextViewerAnchor.markdown(line: $0.line, fraction: $0.fraction)
     }
@@ -1423,9 +1528,13 @@ final class TextTab: ViewerTab {
       return
     }
 
+    // A file that could not be looked at is asked for again through a helper, at once only for the
+    // user. A reload that uniterm starts itself goes by the path.
+    let again = origin == .user ? currentSource?.retried(atOnce: !byProgram) : nil
+
     open(
       path: path, bookmark: record.bookmark, anchor: anchor ?? currentAnchor() ?? record.anchor,
-      origin: origin, reloading: true)
+      origin: origin, reloading: true, source: again)
   }
 
   /// Ends the tab's work and its hold on memory. The tab's page, watcher, helper, and loads go.

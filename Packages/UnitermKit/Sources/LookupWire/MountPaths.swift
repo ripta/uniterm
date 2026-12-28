@@ -25,6 +25,48 @@ public enum MountPaths {
     return Array(names.dropFirst(data.count))
   }
 
+  /// Whether a path passes through more than one mount beside the startup disk's own, so that
+  /// reaching what it names goes through a drive other than the one that holds it.
+  public static func passesNestedMounts(_ path: Data, volumes: [MountedVolume]) -> Bool {
+    let names = unprefixed(components(path))
+    var passed: Set<[Data]> = []
+
+    for volume in volumes {
+      let mount = unprefixed(components(volume.mountPoint))
+
+      if !mount.isEmpty, leads(mount, names) { passed.insert(mount) }
+    }
+
+    return passed.count > 1
+  }
+
+  /// Whether a path goes on under a mount that mounts shares as they are looked up. Looked up
+  /// whole, it would take that mount's helper into a share the table does not list yet.
+  public static func passesAutomount(_ path: Data, volumes: [MountedVolume]) -> Bool {
+    let names = unprefixed(components(path))
+
+    return volumes.contains { volume in
+      let mount = unprefixed(components(volume.mountPoint))
+
+      return volume.fileSystemType == "autofs" && mount.count < names.count && leads(mount, names)
+    }
+  }
+
+  /// Whether something is mounted on a path itself.
+  public static func isMountPoint(_ path: Data, volumes: [MountedVolume]) -> Bool {
+    let names = unprefixed(components(path))
+
+    return volumes.contains { volume in
+      let mount = unprefixed(components(volume.mountPoint))
+
+      return mount.count == names.count && leads(mount, names)
+    }
+  }
+
+  private static func leads(_ mount: [Data], _ names: [Data]) -> Bool {
+    mount.count <= names.count && zip(mount, names).allSatisfy { sameName($0, $1) }
+  }
+
   public static func sameName(_ left: Data, _ right: Data) -> Bool {
     if left == right { return true }
 

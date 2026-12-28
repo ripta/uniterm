@@ -177,6 +177,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return DirectoryResolver()
   }
 
+  /// How a file is looked at before it is routed. UI tests set `UNITERM_TEST_STALLED_OPEN` to a
+  /// file whose look never answers, as one on a dead network mount would. Only debug builds honor
+  /// it.
+  private static func makeFileLooker(
+    _ environment: [String: String], looking: LookupPool
+  ) -> FileLooker {
+    let looker = HelperFileLooker.looker(over: looking)
+
+    #if DEBUG
+      if let stalled = StalledOpenTestHook.looker(environment: environment, otherwise: looker) {
+        return stalled
+      }
+    #endif
+
+    return looker
+  }
+
   /// The lister that every File Explorer pane shares. UI tests set `UNITERM_TEST_DRAG_PATIENCE` to
   /// raise how long its drags wait. Only debug builds honor it.
   private static func makeFolderLister(
@@ -817,6 +834,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       })
     windowSet = windows
     windows.childRegistrar = childGuard
+    windows.scopedOpener = WindowScripting.scopedOpener(over: lookupPool)
 
     // UI tests set `UNITERM_PRESENTER_DISPLAYS` to `one`. The presenter then sees one display, so a
     // test run never moves a window onto a second screen or into full screen on the host.
@@ -859,7 +877,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           file, startDirectory: startDirectory, directories: directories, picker: picker)
       },
       FileExplorerApplet.typeDeclaration.typeID: { folder, _ in
-        FileExplorerApplet(showing: folder.path, home: directories.home, lister: folderLister)
+        FileExplorerApplet(showing: folder.url.path, home: directories.home, lister: folderLister)
       },
     ]
 
@@ -871,6 +889,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     routedOpener = RoutedOpener(
       windows: windows, declarations: BuiltInApplets.declarations, factories: sourceFactories,
+      look: Self.makeFileLooker(debugEnvironment, looking: lookupPool),
+      lookShown: HelperFileLooker.shown(over: lookupPool),
       preparations: preparations, tabbedTypes: BuiltInApplets.filesAsTabs,
       pageLoadingTypes: BuiltInApplets.pageLoadingTypes,
       store: SavedChoiceStore(defaults: defaults))

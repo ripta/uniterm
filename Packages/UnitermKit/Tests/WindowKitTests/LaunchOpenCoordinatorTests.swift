@@ -93,7 +93,8 @@ private final class OpenFixture {
     let box = FactoryBox()
 
     let factories: [String: AppletSourceFactory] = [
-      "terminal": { file, start in
+      "terminal": { source, start in
+        let file = source.url
         box.entries.append((file, start))
         let applet = FakeApplet()
         applet.currentDirectory = start
@@ -108,7 +109,7 @@ private final class OpenFixture {
 
     let preparations = [
       "tabs": AppletSourcePreparation(
-        prepare: { _, _ in
+        prepare: { _, _, _ in
           .success(
             PreparedSource(
               payload: 0,
@@ -120,7 +121,8 @@ private final class OpenFixture {
 
     let opener = RoutedOpener(
       windows: windows, declarations: declarations, factories: factories,
-      preparations: preparations, types: types, store: SavedChoiceStore(defaults: defaults),
+      look: testLook(types: types), patience: patient, preparations: preparations, types: types,
+      store: SavedChoiceStore(defaults: defaults),
       confirmPrepared: { _, _ in
         holder.asked?.resume()
         holder.asked = nil

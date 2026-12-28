@@ -636,6 +636,8 @@ public final class ControlDispatcher {
           + "allow it")
     case .grantEnded:
       return grantEnded
+    case .unchecked(let reason):
+      return AppletCommandError(.failed, "That path could not be checked. \(reason)")
     }
   }
 

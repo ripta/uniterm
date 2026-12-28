@@ -36,6 +36,26 @@ public enum RealPath: Equatable, Sendable {
   }
 }
 
+/// The names macOS keeps at the root as links into `/private`. The system reports the real path of
+/// an opened file under `/private`, so a spelling under one of these is brought to the same form
+/// before the two are compared, or before a lookup that follows no link is asked about it.
+public enum PrivateAliases {
+  public static let roots = ["/tmp", "/var", "/etc"]
+
+  /// `path` under `/private` where it starts with one of `roots`, and without trailing slashes.
+  public static func expanded(_ path: String) -> String {
+    var result = path
+
+    while result.count > 1 && result.hasSuffix("/") { result.removeLast() }
+
+    for alias in roots where result == alias || result.hasPrefix(alias + "/") {
+      return "/private" + result
+    }
+
+    return result
+  }
+}
+
 /// The one reader of an open descriptor's real path.
 ///
 /// Two checks lean on it with different meanings. A scoped open asks whether the path lies inside

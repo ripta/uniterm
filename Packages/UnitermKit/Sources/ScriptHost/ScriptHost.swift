@@ -141,6 +141,9 @@ public final class ScriptHost {
   /// The page index reads under way, by connection.
   var indexTasks: [UInt64: Task<Void, Never>] = [:]
 
+  /// The calls that may wait on a drive, by connection, so each can be withdrawn.
+  var waitingCalls: [UInt64: [UUID: Task<Void, Never>]] = [:]
+
   /// What bounds a REPL helper, and how the app reads its footprint and the time.
   let replLimits: ReplLimits
   let replProbes: ReplProbes
@@ -640,8 +643,19 @@ public final class ScriptHost {
     guard !connection.isClosed else { return }
 
     switch call {
-    case .openPane, .openTab, .openFile, .sendCommand, .requestLayout, .capture, .openWindow,
-      .placeWindow, .adoptGroup:
+    case .openFile, .sendCommand:
+      let key = UUID()
+
+      waitingCalls[connection.id, default: [:]][key] = Task { @MainActor [weak self] in
+        let result =
+          await self?.runAsync(call, connection: connection, once: once)
+          ?? .failure(.refused, "uniterm is quitting")
+
+        connection.reply(id: id, result: result)
+        self?.waitingCalls[connection.id]?[key] = nil
+      }
+
+    case .openPane, .openTab, .requestLayout, .capture, .openWindow, .placeWindow, .adoptGroup:
       Task { @MainActor [weak self] in
         let result =
           await self?.runAsync(call, connection: connection, once: once)
@@ -1107,8 +1121,10 @@ public final class ScriptHost {
   }
 
   /// A connection's authority ended. Its clipboard grants and the operations it has waiting go
-  /// with it, so no queued request outlives the authority it asked under.
+  /// with it, so no queued request outlives the authority it asked under. A connection that closed
+  /// ends here too.
   func authorityEnded(_ id: UInt64) {
+    for task in (waitingCalls.removeValue(forKey: id) ?? [:]).values { task.cancel() }
     endForms(of: id)
     endCommands(of: id)
     menuBar?.end(run: id)

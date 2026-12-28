@@ -22,80 +22,58 @@ public enum RouteDecision: Sendable, Equatable {
 /// type overrides both. Two applets owning a type, or claiming it as alternates with no owner, is a
 /// catalog error that a test catches, so a tie at run time asks the user and never picks a default.
 ///
-/// The router is plain data. Its file-system and type work blocks, so callers run it off the main
-/// thread. The async entry points do that.
+/// The router is plain data. It reads no file. A caller says what a look at the path found, so the
+/// look waits on the drive wherever the caller puts it.
 public struct FileRouter: Sendable {
   private let declarations: [AppletTypeDeclaration]
-  private let types: any ContentTypeSystem
+  package let types: any ContentTypeSystem
   private let savedChoices: [String: String]
-  private let pathKind: PathKindReader
 
   /// The saved choices are a snapshot. They map an exact type identifier to an applet type ID.
-  /// `pathKind` is the one place the router looks at a path before it asks for its type.
   public init(
     declarations: [AppletTypeDeclaration], types: any ContentTypeSystem = SystemContentTypes(),
-    savedChoices: [String: String] = [:], pathKind: @escaping PathKindReader = PathInspector.kind
+    savedChoices: [String: String] = [:]
   ) {
     self.declarations = declarations
     self.types = types
     self.savedChoices = savedChoices
-    self.pathKind = pathKind
   }
 
-  // MARK: Entry points
+  // MARK: From a look already made
 
-  /// Decides each file, in order, off the main thread.
-  @concurrent
-  public func decisions(for files: [URL]) async -> [RouteDecision] {
-    files.map { decide($0) }
+  /// What a file is and where its pane starts, from facts already learned. It touches no file.
+  public static func inspection(of file: URL, facts: FileFacts) -> FileInspection {
+    guard let type = facts.type else { return .refused(.unsupported(type: nil)) }
+
+    return .ready(
+      kind: facts.kind, type: type,
+      startDirectory: PathInspector.startDirectory(of: file, kind: facts.kind))
   }
 
-  /// Looks at a path and finds its type, off the main thread.
-  @concurrent
-  public func inspection(of file: URL) async -> FileInspection {
-    inspect(file)
-  }
-
-  // MARK: Blocking
-
-  /// Looks at a path without opening it. A FIFO, a device, or a socket is refused before the type
-  /// system sees it.
-  public func inspect(_ file: URL) -> FileInspection {
-    switch pathKind(file) {
-    case .failure(let refusal):
-      return .refused(refusal)
-
-    case .success(let kind):
-      // The system types a symlink as `public.symlink`, so the type comes from the target. The
-      // start directory below keeps the path as the request named it.
-      guard let type = types.identifier(of: file.resolvingSymlinksInPath()) else {
-        return .refused(.unsupported(type: nil))
-      }
-
-      return .ready(
-        kind: kind, type: type, startDirectory: PathInspector.startDirectory(of: file, kind: kind))
-    }
-  }
-
-  public func decide(_ file: URL) -> RouteDecision {
-    switch inspect(file) {
+  /// Decides one file, from facts already learned. It touches no file. The start directory keeps
+  /// the path as the request named it, and the type and extension are those of what it leads to.
+  public func decide(_ file: URL, facts: FileFacts) -> RouteDecision {
+    switch Self.inspection(of: file, facts: facts) {
     case .refused(let refusal):
       return .refused(file: file, refusal)
 
     case .ready(_, let type, let startDirectory):
-      return decision(file: file, type: type, startDirectory: startDirectory)
+      return decision(
+        file: file, type: type, startDirectory: startDirectory,
+        targetExtension: { facts.targetExtension })
     }
   }
 
   // MARK: Matching
 
-  /// The decision for a file of a known type.
-  public func decision(file: URL, type: String, startDirectory: String) -> RouteDecision {
+  private func decision(
+    file: URL, type: String, startDirectory: String, targetExtension: () -> String
+  ) -> RouteDecision {
     var claims = self.claims(forType: type)
     let preferredMatches = !claims.isEmpty
 
     if !preferredMatches {
-      claims = extensionClaims(for: file)
+      claims = extensionClaims(forExtension: targetExtension())
     }
 
     guard !claims.isEmpty else {
@@ -124,10 +102,8 @@ public struct FileRouter: Sendable {
   /// The claims of every type the system registers for the file's extension. The router falls back
   /// to these only when the file's preferred type matches no claim. Another app can own the
   /// extension with a type that conforms to nothing uniterm declares, while the system also
-  /// registers a type that does. A symlink takes its target's extension, as its type does.
-  func extensionClaims(for file: URL) -> [Claim] {
-    let ext = file.resolvingSymlinksInPath().pathExtension
-
+  /// registers a type that does.
+  func extensionClaims(forExtension ext: String) -> [Claim] {
     guard !ext.isEmpty else { return [] }
 
     var seen = Set<String>()

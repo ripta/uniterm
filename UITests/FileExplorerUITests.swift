@@ -362,13 +362,66 @@ final class FileExplorerUITests: UnitermUITestCase {
   /// on several threads at once, and every view above the table is asked for its orientation there.
   /// It drops on a data viewer, whose new tabs are the only sign that says the drag started. A drag
   /// refused for any reason adds none.
-  ///
-  /// It also catches a drag over the limit that starts, carries part of the pick, or says nothing,
-  /// and a refused drag that changes the pick.
-  ///
-  /// The app looks at 500 files before the drag starts, and waits half a second for them. The test
-  /// raises that wait, so a loaded machine refuses no drag it expects to start.
   func testADragOfManyPickedRowsLeavesTheAppRunning() throws {
+    let planted = try pickEveryRow(of: 500)
+    let (table, viewer, status) = (planted.table, planted.viewer, planted.status)
+
+    drag(planted.top, onto: viewer)
+
+    XCTAssertTrue(
+      viewer.descendants(matching: .any)["tab-1"].appears(timeout: 60),
+      "the drag never started. The status line reads \(status.value ?? "nothing")")
+
+    // The new file's row shows that the app still runs and that the listing let its rows go.
+    try Data().write(to: planted.listed.appendingPathComponent("added"))
+    XCTAssertTrue(
+      table.staticTexts["added"].appears(timeout: 20),
+      "the listing stayed as it was, or the app is gone: \(planted.app.state.rawValue)")
+  }
+
+  /// Catches a drag over the limit that starts, carries part of the pick, or says nothing, and a
+  /// refused drag that changes the pick.
+  func testADragOverTheLimitIsRefusedAndKeepsThePick() throws {
+    let planted = try pickEveryRow(of: 501)
+    let (table, viewer, status) = (planted.table, planted.viewer, planted.status)
+    let refusal = "Nothing was dragged. A drag carries at most 500 items, and this one had 501"
+
+    func row(_ name: String) -> XCUIElement {
+      table.tableRows.containing(NSPredicate(format: "value == %@", name)).firstMatch
+    }
+
+    drag(planted.top, onto: viewer)
+
+    XCTAssertTrue(
+      waitFor(status, timeout: 10) { $0 == refusal },
+      "the status line reads \(status.value ?? "nothing")")
+    XCTAssertTrue(row("file0").isSelected, "the refused drag changed the pick")
+    XCTAssertTrue(row("file15").isSelected, "the refused drag changed the pick")
+    XCTAssertFalse(
+      viewer.descendants(matching: .any)["tab-1"].exists, "the drag carried part of the pick")
+  }
+
+  private func drag(_ row: XCUIElement, onto pane: XCUIElement) {
+    let middle = CGVector(dx: 0.5, dy: 0.5)
+
+    row.coordinate(withNormalizedOffset: middle)
+      .click(forDuration: 0.2, thenDragTo: pane.coordinate(withNormalizedOffset: middle))
+  }
+
+  /// An explorer with every one of its `count` files picked, beside a data viewer with one tab.
+  ///
+  /// Each lookup of an element reads every row of the listing, which took 2 to 3 seconds on a slow
+  /// runner. One drag and its checks took 52 seconds there, so a test does one drag, and may take
+  /// two minutes.
+  ///
+  /// The app looks at the files before a drag starts, and waits half a second for them. This raises
+  /// that wait, so a loaded machine refuses no drag a test expects to start.
+  private func pickEveryRow(of count: Int) throws -> (
+    app: XCUIApplication, listed: URL, table: XCUIElement, top: XCUIElement, viewer: XCUIElement,
+    status: XCUIElement
+  ) {
+    executionTimeAllowance = 120
+
     let folder = try makeFolder()
     let listed = folder.appendingPathComponent("listed", isDirectory: true)
     try FileManager.default.createDirectory(at: listed, withIntermediateDirectories: false)
@@ -376,8 +429,7 @@ final class FileExplorerUITests: UnitermUITestCase {
     let first = folder.appendingPathComponent("first.csv")
     try Data("region,amount\neast,3\n".utf8).write(to: first)
 
-    // One more than a drag carries.
-    for index in 0...500 {
+    for index in 0..<count {
       try Data().write(to: listed.appendingPathComponent("file\(index)"))
     }
 
@@ -400,47 +452,16 @@ final class FileExplorerUITests: UnitermUITestCase {
     XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
 
     let table = explorer.tables["file-explorer-table"]
-    let viewer = window.groups["pane-2"]
     let top = table.staticTexts["file0"]
     XCTAssertTrue(top.appears(timeout: 20), "no listing")
 
     top.click()
     app.typeKey("a", modifierFlags: .command)
 
-    let middle = CGVector(dx: 0.5, dy: 0.5)
-
-    func dragToTheViewer() {
-      top.coordinate(withNormalizedOffset: middle)
-        .click(forDuration: 0.2, thenDragTo: viewer.coordinate(withNormalizedOffset: middle))
-    }
-
-    func row(_ name: String) -> XCUIElement {
-      table.tableRows.containing(NSPredicate(format: "value == %@", name)).firstMatch
-    }
-
-    let status = explorer.staticTexts["file-explorer-status"]
-    let refusal = "Nothing was dragged. A drag carries at most 500 items, and this one had 501"
-
-    dragToTheViewer()
-    XCTAssertTrue(
-      waitFor(status, timeout: 10) { $0 == refusal },
-      "the status line reads \(status.value ?? "nothing")")
-    XCTAssertTrue(row("file0").isSelected, "the refused drag changed the pick")
-    XCTAssertTrue(row("file15").isSelected, "the refused drag changed the pick")
-
-    XCUIElement.perform(withKeyModifiers: .command) { table.staticTexts["file1"].click() }
-    XCTAssertTrue(pollUntil(timeout: 5) { !row("file1").isSelected })
-    dragToTheViewer()
-
-    XCTAssertTrue(
-      viewer.descendants(matching: .any)["tab-1"].appears(timeout: 60),
-      "the drag never started. The status line reads \(status.value ?? "nothing")")
-
-    // The new file's row shows that the app still runs and that the listing let its rows go.
-    try Data().write(to: listed.appendingPathComponent("added"))
-    XCTAssertTrue(
-      table.staticTexts["added"].appears(timeout: 20),
-      "the listing stayed as it was, or the app is gone: \(app.state.rawValue)")
+    return (
+      app, listed, table, top, window.groups["pane-2"],
+      explorer.staticTexts["file-explorer-status"]
+    )
   }
 
   /// Catches a drag that starts while the drive of its files does not answer, or that holds the app
@@ -595,12 +616,14 @@ final class FileExplorerUITests: UnitermUITestCase {
       "selected":0}}}}]}
       """)
 
-    let app = launchApp(arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    // Set at launch, since choosing it in Settings looks up elements beside the long listing.
+    let app = launchApp(
+      arguments: ["-NSQuitAlwaysKeepsWindows", "NO"],
+      settings: ["appearance": appearance.lowercased()])
     let window = mainWindow(in: app)
     let explorer = window.descendants(matching: .any)["file-explorer-view"]
     XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
     XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
-    chooseAppearance(appearance, in: app)
 
     let table = explorer.tables["file-explorer-table"]
     let top = table.staticTexts["file0"]

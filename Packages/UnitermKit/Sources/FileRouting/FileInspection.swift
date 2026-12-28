@@ -1,5 +1,4 @@
 import AppletKit
-import Darwin
 import Foundation
 
 /// What kind of thing a path names, found without opening it.
@@ -23,6 +22,13 @@ public enum RouteRefusal: Error, Sendable, Equatable {
   /// No applet declares the file's type. The type is nil when the system gave none.
   case unsupported(type: String?)
 
+  /// The path a terminal showed leads through a link or a rename to something else, so what would
+  /// open is not what the user read.
+  case leadsElsewhere
+
+  /// Nothing at a path a terminal showed can be opened.
+  case nothingThere
+
   /// More than one applet claims the type equally, and the caller has no way to ask.
   case ambiguous(type: String, applets: [String])
 
@@ -43,6 +49,12 @@ public enum RouteRefusal: Error, Sendable, Equatable {
     case .unsupported(let type):
       return "uniterm has no applet that opens \(name), whose type is \(type ?? "unknown")."
 
+    case .leadsElsewhere:
+      return "Not opened: that path leads to a different file than the one shown."
+
+    case .nothingThere:
+      return "Not opened: nothing there can be opened."
+
     case .ambiguous(let type, let applets):
       let names = applets.joined(separator: ", ")
       return "\(name) has type \(type), which more than one applet opens equally: \(names)."
@@ -56,38 +68,7 @@ public enum FileInspection: Sendable, Equatable {
   case refused(RouteRefusal)
 }
 
-/// Classifies a path without opening it. The router calls it for every file it routes. The system's
-/// own reader is `PathInspector.kind`, and a test passes a reader that records what it was asked.
-public typealias PathKindReader = @Sendable (URL) -> Result<FileKind, RouteRefusal>
-
-public enum PathInspector {
-  /// Classifies a path with `lstat`, and `stat` after a symlink. Neither opens the path, so a FIFO
-  /// or a device on it is classified and never blocked on. This can still wait on a slow network
-  /// volume, so callers run it off the main thread.
-  public static func kind(of url: URL) -> Result<FileKind, RouteRefusal> {
-    var info = stat()
-
-    guard lstat(url.path, &info) == 0 else {
-      return .failure(errno == ENOENT || errno == ENOTDIR ? .missing : .unreadable)
-    }
-
-    if info.st_mode & S_IFMT == S_IFLNK {
-      guard stat(url.path, &info) == 0 else {
-        return .failure(
-          errno == ENOENT || errno == ENOTDIR || errno == ELOOP ? .missing : .unreadable)
-      }
-    }
-
-    switch info.st_mode & S_IFMT {
-    case S_IFREG: return .success(.regularFile)
-    case S_IFDIR: return .success(.folder)
-    case S_IFIFO: return .failure(.special(kind: "a FIFO"))
-    case S_IFCHR, S_IFBLK: return .failure(.special(kind: "a device"))
-    case S_IFSOCK: return .failure(.special(kind: "a socket"))
-    default: return .failure(.special(kind: "not a regular file or folder"))
-    }
-  }
-
+enum PathInspector {
   /// The folder a routed pane starts in. The rule is shared with the pane-local Open.
   static func startDirectory(of url: URL, kind: FileKind) -> String {
     SourceStartDirectory.of(url, isFolder: kind == .folder)

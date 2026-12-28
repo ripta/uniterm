@@ -212,7 +212,7 @@ final class BuiltInCommandsTests: XCTestCase {
       "zoom-to-pins": KeyChord("0"), "face-north": KeyChord("n", [.command, .shift]),
       "go-to-place": KeyChord("l"), "save": KeyChord("s"),
       "save-as": KeyChord("s", [.command, .shift]), "remove-pin": KeyChord("\u{8}"),
-      "pin-list": KeyChord("l", [.command, .shift]),
+      "pin-list": KeyChord("l", [.command, .shift]), "reload": KeyChord("r"),
     ]
     let tabNames = ["next-tab", "previous-tab"] + (1...8).map { "tab-\($0)" } + ["last-tab"]
 
@@ -236,7 +236,8 @@ final class BuiltInCommandsTests: XCTestCase {
       ["new-tab", "next-tab", "previous-tab"] + (1...8).map { "tab-\($0)" } + [
         "last-tab", "open", "save", "save-as", "clear-file", "style-standard",
         "style-satellite",
-        "style-hybrid", "zoom-in", "zoom-out", "zoom-to-pins", "face-north", "go-to-place",
+        "style-hybrid", "reload", "zoom-in", "zoom-out", "zoom-to-pins", "face-north",
+        "go-to-place",
         "edit-pin", "go-back-to-last-readable-map", "remove-pin", "pin-list",
       ])
     XCTAssertEqual(
@@ -246,7 +247,8 @@ final class BuiltInCommandsTests: XCTestCase {
         "Select Tab 3", "Select Tab 4", "Select Tab 5", "Select Tab 6", "Select Tab 7",
         "Select Tab 8", "Select Last Tab",
         "Open in This Pane\u{2026}", "Save", "Save As\u{2026}", "Clear File Pins",
-        "Standard Map", "Satellite Map", "Hybrid Map", "Zoom In", "Zoom Out", "Zoom to Fit Pins",
+        "Standard Map", "Satellite Map", "Hybrid Map", "Reload", "Zoom In", "Zoom Out",
+        "Zoom to Fit Pins",
         "Face North",
         "Go to Place\u{2026}", "Edit Pin\u{2026}", "Go Back to the Last Readable Map", "Remove Pin",
         "Show or Hide Pin List",

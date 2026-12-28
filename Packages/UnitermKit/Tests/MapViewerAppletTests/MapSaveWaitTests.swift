@@ -5,6 +5,7 @@ import AtomicFile
 import DirectoryTestSupport
 import Foundation
 import GeoData
+import SourceAccess
 import XCTest
 
 @testable import MapViewerApplet
@@ -461,7 +462,7 @@ final class MapSaveWaitTests: XCTestCase {
       await held.step.entered()
 
       if leaves {
-        tab.replace(with: rig.files[1], startDirectory: rig.scratch.url.path)
+        tab.replace(with: SourceFile(rig.files[1]), startDirectory: rig.scratch.url.path)
       } else {
         tab.revert()
       }

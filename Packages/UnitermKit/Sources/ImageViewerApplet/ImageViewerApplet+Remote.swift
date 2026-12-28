@@ -179,7 +179,7 @@ extension ImageTab {
     let sort = record.sort
     let supported = types
 
-    startLoading(wanted: nil, origin: .user) {
+    startLoading(wanted: nil, origin: .user, reading: nil) {
       await SourceLoader.load(
         opened: opened, scope: scope, realPath: realPath, sort: sort, types: supported)
     }

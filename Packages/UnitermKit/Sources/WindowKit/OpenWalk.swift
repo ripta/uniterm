@@ -46,8 +46,7 @@ enum OpenWalk {
   static func origin(
     for anchor: RouteAnchor?, in windows: WindowSet, caller: OpenCaller
   ) -> RouteAnchor? {
-    if let anchor = RoutedOpener.live(anchor),
-      windows.controllers.contains(where: { $0 === anchor.controller }),
+    if let anchor, windows.holds(anchor.controller),
       anchor.controller.contains(pane: anchor.pane)
     {
       return anchor

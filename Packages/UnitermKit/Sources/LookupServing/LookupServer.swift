@@ -110,7 +110,7 @@ public final class LookupServer: @unchecked Sendable {
       return answer(request) { [self] _ in
         switch operations.info(path) {
         case .success(let info): return Reply(.info(request: request, info: info))
-        case .failure(let failure): return Reply(.failed(request: request, failure: failure))
+        case .failure(let failure): return failed(request, failure, at: path)
         }
       }
 
@@ -138,7 +138,7 @@ public final class LookupServer: @unchecked Sendable {
           if wanted() { reply(.entries(request: request, entries: $0)) }
         }
 
-        if let failure { return Reply(.failed(request: request, failure: failure)) }
+        if let failure { return failed(request, failure, at: path) }
 
         return Reply(.listed(request: request))
       }
@@ -156,7 +156,7 @@ public final class LookupServer: @unchecked Sendable {
       return answer(request) { [self] _ in
         switch operations.makeBookmark(path) {
         case .success(let data): return Reply(.bookmark(request: request, bookmark: data))
-        case .failure(let failure): return Reply(.failed(request: request, failure: failure))
+        case .failure(let failure): return failed(request, failure, at: path)
         }
       }
 
@@ -174,11 +174,24 @@ public final class LookupServer: @unchecked Sendable {
     case .open(let request, let path):
       return answer(request) { [self] _ in
         switch operations.open(path) {
-        case .success(let descriptor):
-          return Reply(.opened(request: request), descriptor: descriptor)
+        case .success(let opened):
+          return Reply(
+            .opened(request: request, facts: opened.facts), descriptor: opened.descriptor)
 
         case .failure(let failure):
-          return Reply(.failed(request: request, failure: failure))
+          return failed(request, failure, at: path)
+        }
+      }
+
+    case .openHeld(let request, let path):
+      return answer(request) { [self] _ in
+        switch operations.openHeld(path) {
+        case .success(let opened):
+          return Reply(
+            .opened(request: request, facts: opened.facts), descriptor: opened.descriptor)
+
+        case .failure(let failure):
+          return failed(request, failure, at: path)
         }
       }
 
@@ -192,7 +205,7 @@ public final class LookupServer: @unchecked Sendable {
 
         case .failure(let unreached):
           guard let row = unreached.row else {
-            return Reply(.failed(request: request, failure: unreached.failure))
+            return failed(request, unreached.failure, at: folder)
           }
 
           return Reply(
@@ -203,6 +216,16 @@ public final class LookupServer: @unchecked Sendable {
     }
 
     return true
+  }
+
+  /// What a request that failed is answered with. One refused for a link says where the link is, so
+  /// uniterm goes straight there and not a name at a time.
+  private func failed(_ request: UInt64, _ failure: LookupFailure, at path: LookupPath) -> Reply {
+    if failure == .posix(ELOOP), let link = operations.link(on: path) {
+      return Reply(.linked(request: request, link: link))
+    }
+
+    return Reply(.failed(request: request, failure: failure))
   }
 
   /// Runs one lookup on a worker and sends its one reply. A request withdrawn while its call ran is
@@ -272,8 +295,7 @@ public final class LookupServer: @unchecked Sendable {
 
       case .failure(let failure):
         reply(
-          withdrawn
-            ? .withdrawn(request: request) : .failed(request: request, failure: failure))
+          withdrawn ? .withdrawn(request: request) : failed(request, failure, at: path).message)
       }
     }
 

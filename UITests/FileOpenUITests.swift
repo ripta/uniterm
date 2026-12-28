@@ -309,6 +309,56 @@ final class FileOpenUITests: UnitermUITestCase {
     XCTAssertTrue(waitForForeground(app), "the new window left the app in the background")
   }
 
+  // MARK: A file that is slow to open
+
+  /// Catches a slow open that shows nothing, a banner that takes the keyboard, a File > Open that
+  /// holds back other files, and a Cancel that leaves the file to open. The app's test hook stands
+  /// in for a drive that stopped answering: the look at one file answers only once the test lets
+  /// it, which it does after the Cancel.
+  func testASlowFileShowsABannerThatCancelRemovesAndTheTerminalKeepsTheKeyboard() throws {
+    let folder = try makeFolder()
+    let stalled = try write("never", named: "slow.md", in: folder)
+
+    let app = launchApp(environment: ["UNITERM_TEST_STALLED_OPEN": stalled.path])
+    let window = mainWindow(in: app)
+    let terminal = waitForTerminal(in: app)
+
+    app.typeKey("o", modifierFlags: .command)
+    choose(stalled, in: app, window: window)
+
+    let banner = window.descendants(matching: .any)["open-wait-banner"]
+    XCTAssertTrue(banner.appears(timeout: 10), "the slow file showed no banner")
+    XCTAssertTrue(
+      text("Still opening \u{201C}slow.md\u{201D}.", in: banner).exists,
+      "the banner does not name the file")
+
+    app.typeText("echo \"K:$((4+4)):\"\n")
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 20) { self.promptFollows("K:8:", in: $0) },
+      "the banner took the keyboard")
+
+    let fine = try write("# healthy\n", named: "fine.md", in: folder)
+    app.typeKey("o", modifierFlags: .command)
+    choose(fine, in: app, window: window)
+
+    let pane = newPane(in: window, apartFrom: ["pane-1"])
+    XCTAssertTrue(
+      viewer("text-viewer", in: pane).appears(timeout: 20), "a healthy file waited for the slow one"
+    )
+    XCTAssertTrue(banner.exists, "another file's open removed the banner")
+
+    window.buttons["open-wait-cancel"].click()
+
+    XCTAssertTrue(banner.disappears(timeout: 10), "Cancel left the banner")
+
+    // The drive comes back. A look that Cancel left running would now open its file.
+    try Data().write(to: URL(fileURLWithPath: stalled.path + ".release"))
+
+    XCTAssertFalse(tab(1, in: pane).appears(timeout: 3), "a cancelled file opened")
+    XCTAssertEqual(panes(in: window).count, 2, "a cancelled file opened a pane")
+    XCTAssertNil(failureMessage(in: window))
+  }
+
   // MARK: Several files
 
   /// Catches a batch above the threshold that opens without asking, a question with the wrong

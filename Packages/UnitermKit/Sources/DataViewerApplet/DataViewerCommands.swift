@@ -32,6 +32,11 @@ extension DataViewerApplet {
       .find(name: "focus-filter", title: "Focus Filter", key: nil, section: 1) {
         $0.focusFilter()
       },
+      // The pane's Try Again. It is off unless the pane offers it.
+      AppletCommand(
+        name: "reload", title: "Reload", key: KeyChord("r"), home: .view,
+        isAvailable: { ($0 as? DataViewerApplet)?.canTryAgain ?? false },
+        run: { ($0 as? DataViewerApplet)?.tryAgain() }),
     ] + AppletCommand.viewerTabCommands())
 }
 

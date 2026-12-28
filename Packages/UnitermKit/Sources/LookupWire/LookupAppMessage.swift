@@ -24,6 +24,10 @@ public enum LookupAppMessage: Equatable, Sendable {
   /// Opens a regular file for reading. The reply passes the open file.
   case open(request: UInt64, path: LookupPath)
 
+  /// Opens a regular file or a folder for reading. The reply passes the open file or folder, for a
+  /// caller that reads a folder only through what the helper opened.
+  case openHeld(request: UInt64, path: LookupPath)
+
   /// Nobody wants the request's answer any more. A request not yet answered is then answered
   /// `withdrawn`, once its call has returned, and one already answered is left alone.
   case withdraw(request: UInt64)
@@ -45,6 +49,7 @@ public enum LookupAppMessage: Equatable, Sendable {
     case .open: return 8
     case .withdraw: return 9
     case .reach: return 10
+    case .openHeld: return 11
     }
   }
 
@@ -61,7 +66,7 @@ public enum LookupAppMessage: Equatable, Sendable {
       body.put(path: path)
 
     case .info(let request, let path), .makeBookmark(let request, let path),
-      .open(let request, let path):
+      .open(let request, let path), .openHeld(let request, let path):
       body.put(request)
       body.put(path: path)
 
@@ -158,6 +163,9 @@ public enum LookupAppMessage: Equatable, Sendable {
       }
 
       message = .reach(request: request, folder: folder, names: names)
+
+    case 11:
+      message = .openHeld(request: try reader.u64(), path: try reader.path())
 
     default:
       throw WireError.unknownType(type)

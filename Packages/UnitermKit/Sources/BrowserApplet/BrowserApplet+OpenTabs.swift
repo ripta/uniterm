@@ -36,7 +36,7 @@ extension BrowserApplet {
     dataStore: WKWebsiteDataStore, services: BrowserServices
   ) -> AppletSourcePreparation {
     AppletSourcePreparation(
-      prepare: { file, type in prepareTabFile(file, type: type) },
+      prepare: { file, type, contents in prepareTabFile(file, type: type, contents: contents) },
       complete: completeTabFile,
       make: { prepared, file, _ in
         guard let tabs = prepared.payload as? PreparedTabs else {
@@ -47,13 +47,14 @@ extension BrowserApplet {
       })
   }
 
-  /// Reads and checks a tab file. It stats the file, reads at most the limit plus one byte, parses,
-  /// and builds every tab's record. It blocks, so the router runs it off the main thread.
+  /// Reads and checks a tab file from the open file, not from its path. It reads at most the limit
+  /// plus one byte, parses, and builds every tab's record. It blocks, so the router runs it off the
+  /// main thread.
   ///
   /// No tab ceiling applies. A file past the threshold carries a question that names the count
   /// and lists the first addresses, raw, for the router to escape.
   nonisolated static func prepareTabFile(
-    _ file: URL, type: String, limit: Int = TabSet.maximumFileBytes
+    _ file: URL, type: String, contents: CheckedFile, limit: Int = TabSet.maximumFileBytes
   ) -> Result<PreparedSource, PrepareFailure> {
     let name = file.lastPathComponent
 
@@ -61,14 +62,18 @@ extension BrowserApplet {
       .failure(PrepareFailure(message: failure.message(fileName: name)))
     }
 
+    // A link to a tab file takes its target's format, as it takes its type. The open file names
+    // the target.
+    let target = contents.file.withDescriptor { DescriptorPath.read($0) } ?? file.path
+
     guard
       let format = TabSet.readableFormat(
-        forType: type, fileExtension: file.resolvingSymlinksInPath().pathExtension)
+        forType: type, fileExtension: (target as NSString).pathExtension)
     else { return refuse(.unsupportedFormat) }
 
     let data: Data
 
-    switch RegularFile.readAll(path: file.path, limit: limit) {
+    switch RegularFile.readAll(contents, path: file.path, limit: limit) {
     case .success(let bytes):
       data = bytes
 

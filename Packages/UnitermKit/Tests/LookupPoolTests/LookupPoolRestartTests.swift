@@ -216,6 +216,21 @@ final class LookupPoolRestartTests: XCTestCase {
     XCTAssertEqual(rig.helpers.count, 5, "the link's drive still waited")
   }
 
+  /// Catches a request that says from the start that the user asked for it, as a Try Again does,
+  /// held by the wait all the same.
+  func testALookupStartedAsTheUsersOwnDoesNotWait() throws {
+    let rig = Rig()
+
+    crashIdle(rig, times: 2)
+
+    _ = rig.pool.start(
+      .info(try XCTUnwrap(LookupPath("/Volumes/share/a")), followsLink: true), for: .noPane,
+      skippingRestartWait: true
+    ) { _ in }
+
+    XCTAssertEqual(rig.helpers.count, 3)
+  }
+
   /// Catches calls held for a drive that is gone until its wait is over, and a share mounted again
   /// held by what the old one did.
   func testAnUnmountDuringAWaitMovesWhatWaitsAtOnce() {

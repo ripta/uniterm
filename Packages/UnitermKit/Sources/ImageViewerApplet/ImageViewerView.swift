@@ -102,7 +102,7 @@ final class ImageViewerView: NSView {
   private var sprites: [TileKey: TileSprite] = [:]
   private let messageLabel = NSTextField(wrappingLabelWithString: "")
   private let openButton = NSButton(title: "Open\u{2026}", target: nil, action: nil)
-  private let retryButton = NSButton(title: "Retry", target: nil, action: nil)
+  private let retryButton = NSButton(title: "Try Again", target: nil, action: nil)
   private let buttons = NSStackView()
   private let messageStack = NSStackView()
   /// The zoom and pan of the image on screen, or nil while there is none.

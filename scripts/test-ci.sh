@@ -1813,10 +1813,10 @@ awk '/^  # The offline rebuild proves/ && !done { print "      - uses: actions/u
 expect_budget "an unnamed app step after setup with no limit is caught" "$scratch/ci-unnamed.yml" \
   'the step "actions/upload-artifact@v0" has no timeout-minutes'
 
-awk '/^  app:$/ { job = 1 } job && /^    timeout-minutes:/ { print "    timeout-minutes: 78"; job = 0; next } { print }' \
+awk '/^  app:$/ { job = 1 } job && /^    timeout-minutes:/ { print "    timeout-minutes: 86"; job = 0; next } { print }' \
   "$root/.github/workflows/ci.yml" >"$scratch/ci-over.yml"
 expect_budget "a job limit that is not the step limits plus setup is caught" "$scratch/ci-over.yml" \
-  "setup 5 plus the step limits 72 is not the job limit 78"
+  "setup 5 plus the step limits 80 is not the job limit 86"
 
 # gh 2.108 refuses to print a response that holds a terminal escape sequence unless it gets
 # --allow-escape-sequences, and CI job logs hold such sequences. The fake gh programs source this guard

@@ -148,7 +148,9 @@ private final class GateFixture {
     var factories: [String: AppletSourceFactory] = [:]
 
     for id in ["viewer", "terminal"] {
-      factories[id] = { file, start in
+      factories[id] = { source, start in
+        let file = source.url
+
         box.entries.append((file, start))
 
         let applet = FakeApplet()
@@ -161,7 +163,7 @@ private final class GateFixture {
 
     let opener = RoutedOpener(
       windows: windows, declarations: declarations, factories: factories,
-      store: SavedChoiceStore(defaults: testDefaults.defaults),
+      look: testLook(), patience: patient, store: SavedChoiceStore(defaults: testDefaults.defaults),
       confirmBatch: { _, _ in true })
 
     coordinator = LaunchOpenCoordinator(

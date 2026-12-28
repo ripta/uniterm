@@ -436,3 +436,137 @@ up to 8 seconds. The count starts again after 10 seconds of healthy running.
   count. The local disk waits too.
 - **Limits:** a lookup that starts on a drive that is already crashing can wait up to 56 seconds in all before it fails.
   A helper that runs for 10 seconds or more before each crash never waits.
+
+### The groundwork in the helper
+
+"Pass an opened file with the facts read from it" is the second of four parts of M6. Nothing in the app calls it yet.
+The coordinator split M6 this way so that each part gets a review of its own. Routing, the notice, and the viewers come
+next. Scoped opens, terminal links, and saved tab files come last.
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package` | 8,643 tests, 49 skipped, 0 failures |
+| `make test-helper-sandbox` | 33 tests, 0 failures |
+| `make fuzz` | 37 tests, 0 failures, before the review fixes, which change no message |
+| `make folder-listing-cost` | 4 tests, 0 failures, before the review fixes |
+| Five UI classes | 81 tests, 0 failures, before the review fixes |
+| `FileExplorerUITests`, `DirectoryWaitUITests`, on the final code | 14 tests, 0 failures. No session opened outside the build |
+
+- **Scope:** `FramedSocket.swift` is shared with the image, document, and list helpers. So `ImageViewerUITests`,
+  `TextViewerUITests`, and `BrowserBlockingUITests` joined the planned classes.
+- **Slow links:** dragging 500 links whose targets lie behind another link took 291 ms, and now takes 123 ms. With every
+  core busy it took 432 ms, with 3 of 50 past the limit. It now takes 192 ms, with none past it.
+- **Review:** two rounds. The first confirmed that a hung check of a passed file hid a helper's end, so its drive got no
+  new helper. A test reproduced it, and the check now runs on a queue for each drive. It also found two false
+  statements, two tests that passed with their guard removed, and text to correct. The second round found wording only.
+- **Found in the fixes:** `O_EVTONLY` asks for the right to read a folder. Folders are now opened for search.
+- **Best guesses:** a folder is answered with facts and no file. A passed file must match its reply by kind, drive, and
+  inode. Files close on one queue for each drive. The mode for scoped opens treats every name of the given path as
+  approved. Each is in the Decision Log.
+- **Crash reports:** only helper aborts. The three that were read are ones the tests cause on purpose.
+- **Open for the next part:** checks that wait behind a hung one have no limit, and each holds an open file. The soft
+  limit on open files is 256 by default. Whether opening a file that is only in the cloud starts its download is not
+  known.
+
+### Routing, batches, and the waiting notice
+
+"Open files without waiting for a stuck drive" is the third part of M6. It turned out too large to review with the
+viewers, so M6 now has five parts. Viewers reading the checked file come next. Scoped opens, terminal links, and saved
+tab files come last.
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package`, on the final code | 8,694 tests, 49 skipped, 0 failures |
+| `make test-helper-sandbox` | 33 tests, 0 failures, before the review fixes, which change nothing it covers |
+| 21 UI classes, after the first review | 252 tests, 1 failure, in a new test. It opened `.txt` files, which no viewer opened |
+| 5 UI classes, after the second review | 78 tests, 0 failures |
+| `FileOpenUITests`, `WindowsUITests`, `WindowChromeUITests`, `LayoutUITests`, on the final code | 46 tests, 0 failures |
+
+- **Scope:** the plan's classes, plus `TabsUITests`, `TerminalUITests`, `PaneTreeUITests`, `PaneCommandUITests`,
+  `WindowsUITests`, `LayoutUITests`, and `WindowChromeUITests`, since focus and layout changed.
+- **Reach and crash reports:** no UI run opened a session outside the build, and none left a crash report. The package
+  runs list only aborts of the build's own decoder and converter helpers. Not every one was read.
+- **First review:** 11 findings, all fixed. The worst let a late file take the keyboard from a user who was typing, and
+  opened a file in a window that was already closed. Four tests passed with their behavior broken, and were made
+  stronger.
+- **Second review:** one more way to lose the keyboard, during the read of a saved tab file, and one wrong sentence in
+  the guidelines. One note, on layout before placing, did not hold, and its test was kept.
+- **Third review:** the window that grows for the banner saved its grown size, and could jump back after a move. Both
+  are fixed. The fixes were tested and not reviewed again.
+- **Changed choice:** the banner first lay over the panes. It now has space of its own, since it hid terminal prompts
+  and the buttons of other banners for as long as a drive was dead.
+- **Best guesses:** late files open in the order they answer. One banner and one Cancel serve a window. A window grows
+  for the banner when its panes would not fit. A question waits in the banner once the user has moved on. Each is in the
+  Decision Log.
+- **Gaps left:** a question that follows an Open With choice is asked at once, even after a slow read. A full-screen
+  window can still cut off a very cramped layout while the banner shows. VoiceOver was not tried by hand.
+- **Regression test:** it could not run on the old code, since the types it uses did not exist. It pins the fix.
+
+### The viewers
+
+- **What it does:** the text, data, image, and map viewers read the file that the helper opened and passed, and no
+  longer open the path again. At most 64 passed files are held for tabs that wait. Past that, a file is let go and
+  looked at again when its turn comes.
+- **Added:** the text, data, and map viewers have Try Again when a file could not be checked. Data and map gain a Reload
+  command on Cmd-R, which is on only while Try Again shows.
+- **Checks:** `make fmt`, `make lint`, and `make check` pass. The full package run had 8,740 tests, 49 skipped and no
+  failures. It ran before the last fix, which changed only the map viewer. After that fix, `MapViewerAppletTests` had
+  341 tests, 4 skipped, and `MapViewerUITests` had 26, with no failures. Before it, the five viewer and file-open UI
+  classes had 118 tests and no failures.
+- **After the full run:** `CheckedFile.swift` was broken on purpose to prove a test, then restored. The implementer
+  compared its hash with the tested one.
+- **First review:** a wrong count for a drop of several files, no Try Again in three viewers, and a second look that
+  held a place in the load queue. All are fixed.
+- **Second review:** Try Again could drop unsaved map pins without a question. Reload could show an earlier file under
+  the name of the current one. A script that reloads a text tab could skip the wait between helper restarts. All are
+  fixed.
+- **Third review:** after Save As, a map's Try Again could still ask for the old file. It is fixed and tested, and the
+  fix was not reviewed again beyond the coordinator's own read.
+- **Best guesses:** the second look runs before the load queue. Reload in data and map is on only while Try Again is
+  offered. A script's reload keeps to the restart wait.
+- **Gap left:** past the limit of 64, a drive that dies between the second and the third look still holds a place in the
+  load queue. The bug file on opening files says so.
+- **Flaky test:** `OpenWaitBannerTests.testAWindowOpenedBehindIsNamedInTheFrontOne` expected one order of two late
+  answers. Its fix is a commit of its own.
+- **Older bugs found:** both are on `main` too, and each fix is a commit of its own. A map whose file could not be read
+  was saved over that file without a question, when the file still could not be read. macOS refuses the write for files
+  with plain permissions, so only a file whose access list denies the read was replaced. Separately, Overwrite replaced
+  a folder that sat at the map's path, with everything in it.
+- **Left as it is:** a later Save over a file that still cannot be read asks again, since the map cannot tell that the
+  file is unchanged.
+- **Crash reports:** `xctest` reports on this Mac came from an `sshd` session, and the tests of this part ran in the VM.
+  The three inspected do not hold `XCTAutomationSupport`, so they do not count.
+
+### Scoped opens, clicked paths, and tab files
+
+- **What it does:** opens that a read scope limits are approved one name at a time, and the helper looks at each name
+  without following links. A path clicked in a terminal is checked and opened once. Saved tab files are read from the
+  checked file. One way of routing files is left. The lookup messages are now version 7.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 8,777 tests,
+  49 skipped and no failures. The UI run of six classes had 61 tests and no failures.
+- **Checks before the last review fixes:** ten more UI classes, `make test-helper-sandbox` with 33 tests, and `make
+  fuzz` with 37, with no failures. The fixes after them did not touch the helper or its messages.
+- **What widened:** the reach check over all of M6 added `PresentationUITests`, since slides and PDF pages under a run's
+  folder grant go through the changed file code. It passed twice.
+- **Review of the scope:** by trace, no way was found for a program to make uniterm or a helper open or read anything
+  outside its scope. Nine smaller findings came with it. The worst let a script that had ended keep its lookup and its
+  banner, and let two questions of one open come up at once.
+- **Second review:** files of one open could land in a new window while a late file asked its question. The fix has a
+  test that checks each window. The last fixes were tested and not reviewed again.
+- **ADR check:** three confirmed conflicts and four possible ones. A program's late question now waits in the banner, as
+  a user's does. The image viewer says Try Again. An ended script's lookups are withdrawn. The other four are new
+  entries under ADR Deviations, each a run best guess.
+- **Flaky tests:** `OpenWaitQuestionTests.testAMoveDuringTheReadOfAQuickFileCountsAsMovingOn` let a quick read run out
+  of patience on a slow machine. Its fixture now keeps the read quick. It is part of this commit, since it needs the new
+  fixture.
+- **Checks of M6 not met as written:** a clicked path past its lookup can still hold a thread, until M8 and M9. The home
+  folder is looked up even when it lies outside the scope. The user has not ruled on either.
+- **Gap in a test:** the test that records each lookup of a scoped open sees only what is sent to the helpers. That
+  uniterm makes none itself rests on reading the code.
+- **Still open:** a clicked file that is swapped for a link after its check can be loaded again by the text and map
+  viewers. Whether a clicked file should follow its path is the user's call. The bug file lists the choices.
+- **Crash reports:** the package runs list aborts of the build's own decoder and converter helpers, as earlier runs did.
+  Which tests cause them was not traced. None names uniterm.
+- **Test cost:** the project has no `test-cost` target.

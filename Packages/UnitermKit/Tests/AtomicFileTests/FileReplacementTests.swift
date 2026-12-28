@@ -320,6 +320,119 @@ final class FileReplacementTests: XCTestCase {
     }
   }
 
+  // MARK: A folder at the name
+
+  private func isFolder(_ url: URL) -> Bool {
+    var status = stat()
+
+    return lstat(url.path, &status) == 0 && status.st_mode & S_IFMT == S_IFDIR
+  }
+
+  /// A folder at `name`, holding one file when `holding`.
+  private func folder(_ name: String, holding: Bool) throws -> URL {
+    let url = self.folder.appendingPathComponent(name)
+
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+
+    if holding { try Data("kept".utf8).write(to: url.appendingPathComponent("inside")) }
+
+    return url
+  }
+
+  /// Catches a write that puts its file where a folder is, which deletes the folder and all it
+  /// holds. `seen(at:)` gives `.file` for a folder too, so an agreement to replace a file reaches
+  /// one.
+  func testAFolderIsNeverReplaced() async throws {
+    for (name, holding) in [("plain.geojson", true), ("Package.rtfd", true), ("empty.txt", false)] {
+      for unread in [false, true] {
+        let url = try folder("\(unread)-\(name)", holding: holding)
+
+        guard case .file(let stamp) = await seen(url) else { return XCTFail("nothing seen") }
+
+        let result = FileReplacement.writeSynchronously(
+          Data("mine".utf8), to: url, over: unread ? .unreadable(stamp) : .file(stamp))
+
+        XCTAssertTrue(isFolder(url), "\(name), unread \(unread)")
+        XCTAssertEqual(
+          (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? ["gone"],
+          holding ? ["inside"] : [], "\(name), unread \(unread)")
+
+        assertFolderThere(result, "\(name), unread \(unread)")
+      }
+    }
+
+    XCTAssertEqual(try leftovers(), [])
+  }
+
+  private func assertFolderThere(
+    _ result: Result<Void, any Error>, _ message: String, line: UInt = #line
+  ) {
+    guard case .failure(let error) = result else {
+      return XCTFail("\(message): the write passed", line: line)
+    }
+
+    XCTAssertTrue(error is FileReplacement.FolderThere, "\(message): \(error)", line: line)
+  }
+
+  /// Catches a folder at a name the caller read or saw free being reported as a changed file, which
+  /// a caller answers with a question that no answer can settle.
+  func testAFolderIsSaidForEveryExpectation() throws {
+    let url = try folder("trip.geojson", holding: true)
+
+    for expected in [FileReplacement.Expected.nothing, .bytes(Data("read".utf8))] {
+      assertFolderThere(
+        FileReplacement.writeSynchronously(Data("mine".utf8), to: url, over: expected),
+        "\(expected)")
+    }
+
+    XCTAssertEqual(try leftovers(), [])
+  }
+
+  /// Catches a folder that takes the file's place while the caller's check runs, after the
+  /// comparison passed.
+  func testAFolderPutThereAfterTheComparisonIsKept() async throws {
+    for agreed in [false, true] {
+      let url = try file("late-folder-\(agreed).txt", "read")
+      let expected = agreed ? await seen(url) : .bytes(Data("read".utf8))
+
+      let result = FileReplacement.writeSynchronously(
+        to: url, over: expected,
+        replacingIf: {
+          _ = try? FileManager.default.removeItem(at: url)
+          _ = try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+          return true
+        },
+        contents("mine"))
+
+      assertFolderThere(result, "agreed \(agreed)")
+      XCTAssertTrue(isFolder(url))
+    }
+  }
+
+  /// Catches a link to a folder taken for the folder, or a write through it that reaches what the
+  /// folder holds. The system refuses to put a file in such a link's place.
+  func testALinkToAFolderLeavesTheFolderAndTheLink() async throws {
+    let target = try folder("target", holding: true)
+    let link = self.folder.appendingPathComponent("link")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+    guard case .file(let stamp) = await seen(link) else { return XCTFail("nothing seen") }
+
+    XCTAssertFalse(stamp.isFolder)
+
+    for expected in [
+      FileReplacement.Expected.file(stamp), .unreadable(stamp), .bytes(Data()), .nothing,
+    ] {
+      let result = FileReplacement.writeSynchronously(Data("mine".utf8), to: link, over: expected)
+
+      guard case .failure = result else { return XCTFail("\(expected): the write passed") }
+
+      XCTAssertEqual(
+        try FileManager.default.destinationOfSymbolicLink(atPath: link.path), target.path)
+      XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: target.path), ["inside"])
+    }
+  }
+
   // MARK: Two writes at once
 
   /// A fill that writes `text`.

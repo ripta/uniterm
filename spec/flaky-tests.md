@@ -93,16 +93,18 @@ fixed ones.
 - Evidence: the kept log `ui-test-kept-log-shard-2.txt.gz`. `testmanagerd` sent the A's key down once, as event 27077.
   uniterm took it twice, both at 22:16:47.913 and 0.4 ms apart, with the same event number and timestamp. The key up
   came once. It was again the only key down taken twice within 20 ms, among 5,399.
-- Both sightings are the Shift-A in `UT_SCRATCH`. In both, macOS's `AutomationModeUI` process ended close by.
-  `testmanagerd` logged its end 7 ms before the second take in one, and 26 ms after it in the other. Whether that
-  matters is not known.
-- Cause: not known. No code in `App` or in `UnitermKit`'s sources posts an event back to the queue.
-- Next sighting: find the doubled letter's `key_taken_twice` line in the kept log, by its `source_userdata`. Debug
-  builds write it since the second sighting. A `key_posted` line with the same number means code in uniterm's process
-  put the event back through `postEvent`, and the `take=post` stack names it. With no `key_posted` line, compare the
-  `take=first` and `take=second` stacks. Two takes from the plain main loop then point outside uniterm's code.
-- Other repeats in the log are harmless. AppKit's menu loop posts back the keys it held when a menu closes, such as an
-  Escape's key up. A forced failure in the test VM logged those posts with their stacks.
+- Cause found: XCTest's keys pass through `AutomationModeUI`, a macOS process. macOS ended it for passing its memory
+  limit, as the `per-process-limit` in two runs' `JetsamEvent` reports says. It starts again at once. Keys it held when
+  it ended reach uniterm a second time. The three kept logs show eight ends. The two that came amid typing are the two
+  sightings.
+- Reproduced in the test VM by freezing that process for 0.2 s and then ending it, while a test typed. All four ends
+  replayed every key it had held, with no post from uniterm's process, and the typed text came out wrong. Ending it
+  without the freeze, five times, replayed nothing.
+- Fix: "Drop the keys macOS replays during a UI test". A debug build that records input drops a key with the number and
+  timestamp of one it already took. A key that AppKit posts back, as a closing menu does, still counts. With the same
+  four ends, it dropped 53 replayed key events, and the text came out right. No test can end the process from the
+  runner's sandbox, so nothing in the suite covers this. The kept log has a `key_replay_dropped` line for each drop.
+- Status: fixed, awaiting clean CI runs.
 
 ### `BrowserInputTests.testAScrollReachesThePageAsATrustedWheelAndMovesThePage`
 
@@ -796,6 +798,15 @@ fixed ones.
 - Cause: "End a UI test run at its deadline, or when its runner is stopped" ends the tests at 35 minutes, where the step
   had allowed 38. A shard had already passed in 36.7 minutes on 2026-12-25, in `app (2)`, job 160099356170.
 - Fix: "Give a slow UI shard 42 minutes before its run is ended". The step's limit is 45 minutes and the job's is 77.
+- Seen again: 2026-12-28, once in CI, in `app (1)` attempt 2 of #333, run 52225863240, on a GitHub runner. All 199
+  tests passed. The run ended 0.1 s after the last one, at the 42-minute deadline. The app build and the class list took
+  6.4 minutes of it.
+- Measurement: the shards of recent passing runs took 29 to 39 minutes on GitHub's runners, and `app (1)` was most often the
+  slowest. `FileExplorerUITests`, `CommandMarksUITests`, and `PaneCommandUITests` had no recorded time, so the split
+  weighed them by their test counts. The suite needs about 91 minutes of tests, so an even split leaves about 36
+  minutes a shard with the build.
+- Fix: "Give a slow UI shard 50 minutes, and split the shards by fresh times". The step's limit is 53 minutes and the
+  job's is 85. A split by the fresh times takes 2 to 3 minutes off `app (1)`.
 - No N: a step timeout names no test, so it has no Count line. A UI shard stopped by its deadline or its test step's
   limit after the fix moves this entry back into question.
 - Status: fixed. Stays under Potential until CI runs are clean.
@@ -3704,6 +3715,26 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   under 885 with this test's layout.
 - Checked: nothing beyond the log. The test was not run alone.
 - Status: unresolved. No tracing was added.
+
+### `FileExplorerUITests.testADragOfManyPickedRowsLeavesTheAppRunning`, past the time a test may take
+
+- Seen: 2026-12-28, once, in CI `app (1)` attempt 3 of #333, run 52209512326, on a GitHub runner. The job ran shard 1 of
+  3, and the test did not run first. #333 changes how files open, and not the explorer's drags.
+- Evidence: "exceeded execution time allowance of 1 minute" at 60 s, on the last wait of the test. No assertion failed.
+  XCTest ended the runner and went on in a new one, so the last totals show no failure.
+- Cause: the test's own cost. Each lookup of an element reads the whole listing of 501 rows. The test made two drags
+  and about 25 lookups. A lookup took 2 s or more in this run, and about 1 s on the test VM. The whole test took 27 and
+  36 s in two runs on the VM.
+- Fix: "Split the test that drags every row of a long listing". One test drags 501 files and expects the refusal. The
+  other drags 500 and expects the tabs. Every check stays.
+- Measured after the split, in `app (1)` attempt 2 of run 52225863240, on a slower runner: the accepted drag took 52 s
+  and passed. The wait for the new tabs alone took 18 s of it.
+- Second fix: "Let a drag of 500 rows take two minutes". Both tests get 120 s, as the `MessageHistoryUITests` floods
+  do for the same cost of a lookup over 500 rows.
+- Also changed: the two `testARefusedDragShowsAPopover...` tests took 48 and 41 s in the same job. They now set the
+  theme at launch, with no lookup in Settings beside the long listing.
+- N is not counted yet.
+- Status: fixed, awaiting clean CI runs.
 
 ## Fixed
 

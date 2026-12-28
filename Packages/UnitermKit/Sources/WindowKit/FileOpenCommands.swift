@@ -64,16 +64,11 @@ public final class FileOpenCommands {
       file.isFileURL
     else { return }
 
-    await opener.openWithChoice(file, from: anchor) { [present] model, window in
+    await opener.openWithChoice(file, from: anchor) { [present, sleeper] model, window in
       let outcome = await present(model, window)
-      await waitForSheetToDetach(from: window)
+      await RoutedOpener.waitForSheetToDetach(from: window, sleeper: sleeper)
       return outcome
     }
-  }
-
-  /// See `RoutedOpener.waitForSheetToDetach`.
-  private func waitForSheetToDetach(from window: NSWindow?) async {
-    await RoutedOpener.waitForSheetToDetach(from: window, sleeper: sleeper)
   }
 
   /// Resolves the start folder off the main thread, waiting at most two seconds, then shows the
@@ -112,7 +107,7 @@ public final class FileOpenCommands {
     }
 
     let chosen = await picker(request, anchor?.controller.window)
-    await waitForSheetToDetach(from: anchor?.controller.window)
+    await RoutedOpener.waitForSheetToDetach(from: anchor?.controller.window, sleeper: sleeper)
     return chosen
   }
 }

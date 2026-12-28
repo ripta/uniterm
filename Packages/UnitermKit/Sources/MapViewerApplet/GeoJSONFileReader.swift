@@ -27,8 +27,14 @@ enum GeoJSONFileError: Error, Equatable, Sendable, LocalizedError {
   case tooLarge(path: String, bytes: Int, limit: Int)
   case invalid(path: String, reason: String)
 
+  /// The file had to be opened again and its drive did not answer. The text says so.
+  case unchecked(String)
+
   var errorDescription: String? {
     switch self {
+    case .unchecked(let message):
+      return message
+
     case .access(let error):
       return error.errorDescription
 
@@ -74,10 +80,10 @@ enum GeoJSONFileReader {
 
   /// Reads the file and keeps its bytes beside the layer, so the map can edit and save it.
   @concurrent
-  static func readDocument(_ file: URL, limits: GeoJSONLimits = GeoJSONLimits()) async -> Result<
-    (layer: GeoFileLayer, bytes: Data), GeoJSONFileError
-  > {
-    switch bytes(of: file, limit: limits.maxBytes) {
+  static func readDocument(
+    _ file: URL, limits: GeoJSONLimits = GeoJSONLimits(), checked: CheckedFile? = nil
+  ) async -> Result<(layer: GeoFileLayer, bytes: Data), GeoJSONFileError> {
+    switch bytes(of: file, limit: limits.maxBytes, checked: checked) {
     case .failure(let error):
       return .failure(error)
 
@@ -119,8 +125,14 @@ enum GeoJSONFileReader {
     return .success(builder.layer)
   }
 
-  private static func bytes(of file: URL, limit: Int) -> Result<Data, GeoJSONFileError> {
-    switch RegularFile.readAll(path: file.path, limit: limit) {
+  private static func bytes(of file: URL, limit: Int, checked: CheckedFile? = nil) -> Result<
+    Data, GeoJSONFileError
+  > {
+    let read =
+      checked.map { RegularFile.readAll($0, path: file.path, limit: limit) }
+      ?? RegularFile.readAll(path: file.path, limit: limit)
+
+    switch read {
     case .success(let data):
       return .success(data)
 

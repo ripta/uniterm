@@ -50,7 +50,7 @@ extension TextViewerApplet: AppletCommandHandling {
       }
 
       try requireRoom(in: tab)
-      tab.reload()
+      tab.reloadForProgram()
 
       return try tab.started(.load)
 
