@@ -93,15 +93,16 @@ A helper for each file, since a folder of images on a dead drive could leave man
 ### Temporary copies never fill the disk, and always go away
 
 Where uniterm uses a temporary local copy of a file, the copy cannot fill the user's disk, and uniterm cleans up after
-itself.
+itself. At least 10 GB of the disk stays free, since macOS slows to a crawl on a disk that is nearly full.
 
 **Decided by:** user, 2026-12-28
 
 ### How a copy stays small and goes away
 
-- A copy starts only when the startup disk keeps at least 1 GB free after it. The free space is checked again while
-  the copy grows, since other copies and other apps use the disk too. A copy that would pass the limit stops, gives
-  back its space, and the viewer says that the disk is nearly full.
+- The free space is checked again while a copy grows, since other copies and other apps use the disk too. A copy that
+  would pass the limit stops and gives back its space.
+- A file whose copy would pass the limit still opens. The helper sends it to memory instead, up to the size limit that
+  the viewer has.
 - A copy loses its name before its first byte is written. macOS gives its space back when the last program that reads
   it closes it, or ends for any reason, a crash included. No cache is kept between two openings of a file.
 - The folder that the copies start in is emptied at launch, in case uniterm ended between making a file and taking its
@@ -159,63 +160,28 @@ Rejected: reporting a failed save, which is sometimes untrue, since the new file
 
 **Decided by:** user, 2026-12-28
 
-## Design Decisions (Open)
+### Every file call of uniterm's own moves
 
-The numbers are the ones used when the questions were first asked. Questions 1, 4, 5, and 6 are settled above.
+A call moves when all three hold: uniterm's own code makes it, it touches a file or folder that the user or a program
+chose, and the volume is one that question 3 covers.
 
-### 2. How the contents reach uniterm
+| Moves | Helper |
+|---|---|
+| Opening a file in the text, table, map, and image viewers, and reloading it | Reads |
+| Images inside Markdown files and slides | Reads |
+| A saved tab file, and an imported block list | Reads |
+| A controller's input files | Reads |
+| A driver package, and the check of its interpreter | Reads |
+| Map Save and Save As, with the read that compares the file first | Writes |
+| Saved tab files, screenshots, and canvas exports | Writes |
+| A download's folder, its leftover files, and the rename when it finishes | Writes |
+| Installing the `uniterm` command | Writes |
+| The File Explorer's moves, copies, renames, and Move to Trash, once UTERM-087 builds them | Writes |
 
-- **2.1 By what the reader needs (recommended).** Files read once from start to end arrive in pieces over the helper's
-  socket. That covers text, Markdown, maps, tab files, and CSV and JSON tables. Images, and PDFs for the decoder, are
-  read from anywhere, so they become a temporary local copy. uniterm makes the empty copy and the helper fills it, so
-  the helper needs no right to create files.
-- **2.2 A local copy for everything.** One way for all viewers. A 10 GB table would first be written to the startup
-  disk in full.
-- **2.3 Shared memory.** No copy on disk. A 1 GiB image takes 1 GiB of memory, and two processes share pages that
-  either can change.
-- **2.4 Workbooks in parts, beside 2.1 (recommended).** The helper reads only the parts that uniterm asks for. A copy
-  would bring the whole workbook over the network before its first row shows.
+A check in `make check` then refuses a new call of this kind outside the helpers. This closes the bug on driver
+packages listed in References.
 
-A small test program on an Apple M6 read a 1 GiB file that was already in memory. Reading it directly took 0.05 s. In
-pieces from another process it took 0.07 s, and through a local copy 0.17 s. These are not uniterm's own times.
-
-Whether the read-only sandbox profile lets a helper write to a file it was handed is not tested. M1 tests it first. If
-it does not, uniterm writes the copy from pieces that arrive over the socket.
-
-### 3. Files on the startup disk
-
-- **3.1 The same way as every other drive.** One path for every viewer, with no exception to remember.
-- **3.2 Read in uniterm, as today (recommended, if the check below agrees).** Local files open with no extra step.
-
-A file that iCloud has not downloaded yet sits on the startup disk, and a read of it waits for the network. In the
-source that Apple publishes for the macOS kernel, that wait can be interrupted (`nspace_resolver_req_wait` in
-`bsd/vfs/vfs_syscalls.c`). So uniterm should be able to quit during it, unlike during an SMB read. A test has not
-confirmed that. It needs a Mac that is signed in to iCloud, which the test VM is not. If the test shows a hang, 3.1 is
-recommended.
-
-### 7. Which other calls move
-
-- **7.1 Every call in this list (recommended).** A call moves when all three hold: uniterm's own code makes it, it
-  touches a file or folder that the user or a program chose, and the volume is one that question 3 covers.
-
-  | Moves | Helper |
-  |---|---|
-  | Opening a file in the text, table, map, and image viewers, and reloading it | Reads |
-  | Images inside Markdown files and slides | Reads |
-  | A saved tab file, and an imported block list | Reads |
-  | A controller's input files | Reads |
-  | A driver package, and the check of its interpreter | Reads |
-  | Map Save and Save As, with the read that compares the file first | Writes |
-  | Saved tab files, screenshots, and canvas exports | Writes |
-  | A download's folder, its leftover files, and the rename when it finishes | Writes |
-  | Installing the `uniterm` command | Writes |
-  | The File Explorer's moves, copies, renames, and Move to Trash, once UTERM-087 builds them | Writes |
-
-  A check in `make check` then refuses a new call of this kind outside the helpers. This closes the bug on driver
-  packages listed in References.
-- **7.2 Only viewers and map saves move.** Any of the others can still keep uniterm from quitting.
-
-These stay where they are under either option:
+These stay where they are:
 
 - uniterm's own files, such as its settings, saved layout, approvals, and browser data. They are on the startup disk
   unless the home folder is not.
@@ -226,6 +192,46 @@ These stay where they are under either option:
 
 M6 records which of these can still hold uniterm.
 
+Rejected: moving only the viewers and map saves, since any of the others can still keep uniterm from quitting.
+
+**Decided by:** user, 2026-12-28
+
+### Contents arrive in the way each reader needs
+
+- Files read once from start to end arrive in pieces over the helper's socket. That covers text, Markdown, maps, tab
+  files, and CSV and JSON tables.
+- Images, and PDFs for the decoder, are read from anywhere, so they become a temporary local copy. uniterm makes the
+  empty copy and the helper fills it, so the helper needs no right to create files.
+- A workbook is read in parts. The helper reads only the parts that uniterm asks for. A copy would bring the whole
+  workbook over the network before its first row shows.
+
+A small test program on an Apple M6 read a 1 GiB file that was already in memory. Reading it directly took 0.05 s. In
+pieces from another process it took 0.07 s, and through a local copy 0.17 s. These are not uniterm's own times.
+
+Whether the read-only sandbox profile lets a helper write to a file it was handed is not tested. M1 tests it first. If
+it does not, uniterm writes the copy from pieces that arrive over the socket.
+
+Rejected: a local copy for everything, since a 10 GB table would first be written to the startup disk in full. Shared
+memory for everything, since a 1 GiB image would take 1 GiB of memory.
+
+**Decided by:** user, 2026-12-28
+
+## Design Decisions (Open)
+
+The number is the one used when the question was first asked. The other questions are settled above.
+
+### 3. Files on the startup disk
+
+- **3.1 The same way as every other drive.** One path for every viewer, with no exception to remember.
+- **3.2 Read in uniterm, as today (recommended).** Local files open with no extra step, and no copy is made.
+
+A file that iCloud has not downloaded yet sits on the startup disk, and a read of it waits for the network. A test on
+macOS 27 shows that such a wait does not hold a program. A small program read a 200 MB file that had only its iCloud
+copy. The first read took 1.2 to 1.5 seconds. Killed after 0.2 and after 0.4 seconds, the program was gone within 0.01
+seconds, with the file still not downloaded. A plain exit during the read also ended it, in 0.16 seconds. The test did
+not use uniterm, or a network that had stopped answering. The source that Apple publishes for the macOS kernel says
+that this wait can be interrupted (`nspace_resolver_req_wait` in `bsd/vfs/vfs_syscalls.c`).
+
 ## Risks
 
 - **A stopped helper damages a user's file** — likelihood: low, impact: high. Mitigation: a save never writes into the
@@ -234,9 +240,9 @@ M6 records which of these can still hold uniterm.
 - **Opening files gets slower** — likelihood: medium, impact: medium. The bytes cross one more process. Mitigation: M1
   measures small and large files on a local disk, NFS, and SMB before any viewer moves.
 - **Local copies fill the startup disk** — likelihood: low, impact: medium. Mitigation: "How a copy stays small and
-  goes away" keeps 1 GB free, and M1 tests a nearly full disk.
-- **A call is missed, and uniterm still cannot quit** — likelihood: medium, impact: high. Mitigation: the check from
-  question 7, and a VM run in M6 that quits with each kind of work stuck.
+  goes away" and the 10 GB limit bound it, and M1 tests a nearly full disk.
+- **A call is missed, and uniterm still cannot quit** — likelihood: medium, impact: high. Mitigation: the check in
+  `make check`, and a VM run in M6 that quits with each kind of work stuck.
 - **More helpers are left behind on SMB** — likelihood: high on a dead SMB server, impact: low. Mitigation: a stated
   limit for each drive and each kind of helper. None holds a lock of uniterm's.
 - **A program's approval is withdrawn while its read waits** — likelihood: low, impact: medium. Mitigation: uniterm
@@ -249,8 +255,8 @@ M6 records which of these can still hold uniterm.
 **Status:** NOT STARTED
 
 - A test shows whether a helper under the read-only profile can fill a file that uniterm handed to it
-- A test shows whether uniterm can quit while a read waits for a file that iCloud has not downloaded
-- A copy that would leave less than 1 GB free is refused with a message, and nothing of it stays on the disk
+- uniterm quits while a read of its own waits for a file that iCloud has not downloaded
+- A copy that would leave less than 10 GB free is not made, nothing of it stays on the disk, and the file still opens
 - After uniterm or a helper is ended during a copy, its space is free again
 - The time to open a small and a large file is recorded for a local disk, NFS, and SMB, before and after
 - A helper that crashes, sends a malformed message, or speaks another version fails its reads with a message, and
@@ -299,7 +305,8 @@ M6 records which of these can still hold uniterm.
 
 **Status:** NOT STARTED
 
-- The calls that question 7 settles run in helpers
+- Every call in the list of "Every file call of uniterm's own moves" runs in its helper
+- A page in `docs/` lists what runs in a helper, what does not, and why, for whoever adds a file call
 - `make check` fails for a new call on a user's file outside the helpers
 - A VM run quits uniterm with each kind of work stuck on frozen NFS and SMB drives, and starts it again
 - The calls of AppKit, WebKit, and a driver's start that can still hold uniterm are recorded
@@ -318,6 +325,9 @@ M6 records which of these can still hold uniterm.
   wait for a file iCloud has not downloaded can be interrupted.
 - 2026-12-28 (new-proposal): 2.4 is new. 2.1 had workbooks read from a local copy, which would bring the whole file
   over the network first.
+- 2026-12-28: The user approved 7.1 and asked that its list is documented. They approved 2.4, and set the free space
+  that must stay at 10 GB or more. The draft had 1 GB. They approved the test of question 3, whose result is in the
+  question.
 - 2026-12-28 (new-proposal): ADR candidate, "An interrupted write never leaves a user's file damaged, and an unknown
   outcome is reported as unknown". Undecided.
 
