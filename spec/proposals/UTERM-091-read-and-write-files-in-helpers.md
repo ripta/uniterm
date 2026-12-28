@@ -1,6 +1,6 @@
 # UTERM-091: Read and Write Files in Helpers
 
-**Status:** draft
+**Status:** accepted
 **Created:** 2026-12-28
 **Updated:** 2026-12-28
 
@@ -16,7 +16,7 @@
   copies, and moves leave uniterm" says where their file calls run.
 - UTERM-089 "The helper does every folder and file lookup", "The helper passes an opened file to uniterm already
   open", and "Viewers' lookups move too, and their reads get a limit for each drive" — the parts that leave reads in
-  uniterm change. Each is amended when this proposal is accepted.
+  uniterm change. Each is amended as a milestone here changes it.
 - UTERM-090 M1 — a table that only grew is checked against its old part. That read runs in a helper too.
 
 ## ADR Deviations
@@ -163,7 +163,7 @@ Rejected: reporting a failed save, which is sometimes untrue, since the new file
 ### Every file call of uniterm's own moves
 
 A call moves when all three hold: uniterm's own code makes it, it touches a file or folder that the user or a program
-chose, and the volume is one that question 3 covers.
+chose, and the volume is not the startup disk.
 
 | Moves | Helper |
 |---|---|
@@ -216,21 +216,25 @@ memory for everything, since a 1 GiB image would take 1 GiB of memory.
 
 **Decided by:** user, 2026-12-28
 
-## Design Decisions (Open)
+### Files on the startup disk are read in uniterm
 
-The number is the one used when the question was first asked. The other questions are settled above.
-
-### 3. Files on the startup disk
-
-- **3.1 The same way as every other drive.** One path for every viewer, with no exception to remember.
-- **3.2 Read in uniterm, as today (recommended).** Local files open with no extra step, and no copy is made.
+They are read and written as today, with no helper and no copy. Every other volume goes through the helpers.
 
 A file that iCloud has not downloaded yet sits on the startup disk, and a read of it waits for the network. A test on
-macOS 27 shows that such a wait does not hold a program. A small program read a 200 MB file that had only its iCloud
+macOS 27 showed that such a wait does not hold a program. A small program read a 200 MB file that had only its iCloud
 copy. The first read took 1.2 to 1.5 seconds. Killed after 0.2 and after 0.4 seconds, the program was gone within 0.01
 seconds, with the file still not downloaded. A plain exit during the read also ended it, in 0.16 seconds. The test did
-not use uniterm, or a network that had stopped answering. The source that Apple publishes for the macOS kernel says
-that this wait can be interrupted (`nspace_resolver_req_wait` in `bsd/vfs/vfs_syscalls.c`).
+not use uniterm, or a network that had stopped answering. The source that Apple publishes for the macOS kernel says that
+this wait can be interrupted (`nspace_resolver_req_wait` in `bsd/vfs/vfs_syscalls.c`).
+
+Rejected: the helpers for the startup disk too, which adds a step to every local file for a hang that is not known to
+happen there.
+
+**Decided by:** user, 2026-12-28
+
+## Design Decisions (Open)
+
+None.
 
 ## Risks
 
@@ -326,8 +330,9 @@ that this wait can be interrupted (`nspace_resolver_req_wait` in `bsd/vfs/vfs_sy
 - 2026-12-28 (new-proposal): 2.4 is new. 2.1 had workbooks read from a local copy, which would bring the whole file
   over the network first.
 - 2026-12-28: The user approved 7.1 and asked that its list is documented. They approved 2.4, and set the free space
-  that must stay at 10 GB or more. The draft had 1 GB. They approved the test of question 3, whose result is in the
-  question.
+  that must stay at 10 GB or more. The draft had 1 GB. They approved the test of question
+  3, whose result is in "Files on the startup disk are read in uniterm".
+- 2026-12-28: The user approved 3.2 and accepted the proposal.
 - 2026-12-28 (new-proposal): ADR candidate, "An interrupted write never leaves a user's file damaged, and an unknown
   outcome is reported as unknown". Undecided.
 
