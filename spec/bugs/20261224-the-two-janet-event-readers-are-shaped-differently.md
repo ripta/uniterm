@@ -1,7 +1,7 @@
 # The two Janet event readers are shaped differently
 
 **Status:** open
-**Validation:** traced in the code, not run in the app
+**Estimate:** large; changes a published script interface. Open: which differences count, and the shape of each
 **Observed:** 2026-12-24
 
 ## Observed
@@ -72,3 +72,49 @@ Chosen 2026-12-24: the two readers take one shape.
 
 The shape itself is not chosen yet. It is to be written up as a short design and approved before anything is built. The
 design calls in the Fix section stay open until then.
+
+## Triage 2026-12-29
+
+### Confirmed
+
+The package tests `ScriptCommandsJanetTests` and `ScriptBrowserJanetTests` ran in the VM. 50 tests passed. They
+assert both halves of the repro: `next-command` returns nil when its time passes, and `wait-for` raises a
+`:timeout` failure. The other differences in the table were read in the code and match it. Nothing was run in the app.
+
+The table leaves out two differences:
+
+- The stop rules differ in what they accept. `each-command` takes a name, a tuple or array of names, or a function.
+  `:stop-on` takes one kind.
+- `each-event` and `wait-for` take `:on-drop` and `:on-dialog`. The command calls only raise on a drop.
+
+### Is it a bug?
+
+Yes, in part. ADR-17 P3 says an interface names the same thing by the same word and "handles it the same way
+throughout". A time limit is one thing. It is named `timeout` in one reader and `deadline` in the other, and its
+passing returns nil in one and raises in the other. The stop rule is also one thing passed two ways.
+
+The case that it is intended is real. UTERM-024 "The declaration" specifies that `next-command` returns nil on
+timeout. UTERM-019 "Script helpers" specifies that `wait-for` raises it. A controller polls for a command, so a quiet
+period is normal. A script waits for a page event that it expects, so a missing one is a failure. The other `await-`
+helpers also take a `deadline` and raise `:timeout`. This explains the two behaviors, but not the two words. Both
+proposals predate P3, and UTERM-024 says `each-command` calls a handler per event "as UTERM-019's `each-event`
+does".
+
+Two rows of the table are weak. A command's `:name` is a name the script declared. A page event's `:kind` is one of
+uniterm's event types. The handler struct follows from that: command names are a known set that `each-command` checks.
+These may not be one thing under P3.
+
+The harm is to a script author who uses both readers, such as a controller that also drives a browser tab. No crash,
+hang, or lost data was found.
+
+### Cost of a change
+
+The interface is at version 0, so a change lands in place. An old script must still be refused or read with its old
+meaning. Two changes would break that:
+
+- If `wait-for` returns nil, a script that relies on the raise carries on as if the event came.
+- If `next-command` raises, `examples/presenter/presenter.janet` counts each quiet poll as a failed read and stops.
+
+A change touches the helpers and their docstrings in `uniterm_janet.c`, `docs/scripting.md`, the presenter example,
+the two test classes above, `PresenterExampleTests`, and the UI tests whose scripts call these functions. UTERM-019 and
+UTERM-024 need amendments.
