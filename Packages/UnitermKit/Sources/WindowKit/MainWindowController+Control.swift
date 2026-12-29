@@ -457,7 +457,7 @@ extension MainWindowController {
     case .revokeOne(let owner): revokeController(owner: owner, of: pane)
     case .suspend(let target): suspend(target)
     case .resume(let target): resume(target)
-    case .adopt(let owner): adoptGroup(of: pane, by: owner)
+    case .adopt(let owner): giveGroup(of: pane, to: owner)
     }
   }
 
@@ -554,7 +554,8 @@ extension MainWindowController {
         $0.connection.map { !waiting.contains($0) } ?? true
       }
       let tabs =
-        candidates.isEmpty ? "" : AdoptionRequestText.tabSummary(adoptionMembers(of: group))
+        candidates.isEmpty
+        ? "" : AdoptionRequestText.tabOffer(adoptionMembers(of: group)).subtitle
 
       mark.adoptions = candidates.map {
         PaneControlMark.Adoption(owner: $0, name: controllerName($0), tabSummary: tabs)

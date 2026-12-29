@@ -1,7 +1,8 @@
 # Long tab titles can push the adopt request's buttons or the Give Group menu out of view
 
-**Status:** open
-**Estimate:** small; one open design decision: what the Give Group item shows when its tab list is taller than the screen
+**Status:** fixed 2026-12-29
+**Fixed:** 2026-12-29
+**Estimate:** medium; one design decision, settled by the user on 2026-12-29: Give Group asks first past 10 tabs or 800 characters
 **Observed:** 2026-12-21, in the review of "Hand marked tabs to the group's owner, and say so"
 
 ## Observed
@@ -71,3 +72,25 @@ first.
 ## Workarounds
 
 Deny the request, close the tabs with long titles, and let the controller ask again.
+
+## Fix, 2026-12-29
+
+The user chose, on 2026-12-29, that Give Group asks first for a long list, and that long means more than 10 tabs or a
+subtitle of more than 800 characters. Ten titles of 80 characters made a 294 point menu, which fits. The length covers
+viewer tab titles and pane titles, which have no bound.
+
+- Up to both limits, the Give Group item names every tab in its subtitle and gives at once, as before.
+- Past either limit, the subtitle reads "Gives 50 tabs in 1 pane. Asks first, and names each tab." Choosing the item
+  shows a sheet that names every tab in a 200 point scrolling list above its buttons. Nothing is given until the user
+  chooses Give Group there. Cancel takes Return and Escape.
+- The tabs are read again after the answer. A list that changed while the sheet was up is shown again.
+- The adopt request row is unchanged. Its text already scrolls above Allow and Deny.
+
+UTERM-081 records that the Give Group subtitle names each tab. Past the limits the sheet now does that, and the
+proposal's text was not changed.
+
+Files: `AdoptionRequestText.swift` (`tabOffer`), `GiveGroupSheet.swift`, `MainWindowController+Layout.swift`
+(`giveGroup`, `askThenGiveGroup`), `MainWindowController+Control.swift`, `MainWindowController.swift`,
+`CloseConfirmation.swift`, and `docs/scripting.md`. Tests: `AdoptGroupTests`, `AdoptionRequestTextTests`, and
+`GiveGroupSheetTests`. `testGiveGroupCountsTheTabsOfALongList` failed before the fix, on a subtitle that named all 50
+tabs.

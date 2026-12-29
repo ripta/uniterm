@@ -262,4 +262,60 @@ final class AdoptionRequestTextTests: XCTestCase {
     XCTAssertFalse(version.matches(unsignedV2))
     XCTAssertTrue(version.matches(facts().identity))
   }
+
+  private func member(_ title: String, tabs: [String]) -> AdoptionRequestText.Member {
+    var made = member(title)
+
+    made.tabs = tabs
+
+    return made
+  }
+
+  /// Catches a Give Group item that counts a list it has room to name, or names one it has not.
+  /// Ten tabs are named and the eleventh makes the item count them.
+  func testTheGiveGroupOfferNamesTenTabsAndCountsEleven() {
+    let ten = AdoptionRequestText.tabOffer([member("a", tabs: (1...10).map { "t\($0)" })])
+    let eleven = AdoptionRequestText.tabOffer([
+      member("a", tabs: (1...6).map { "t\($0)" }), member("b", tabs: (7...11).map { "t\($0)" }),
+    ])
+
+    XCTAssertFalse(ten.asksFirst)
+    XCTAssertTrue(ten.subtitle.hasPrefix("a: Gives tabs \u{201C}t1\u{201D}, "), ten.subtitle)
+    XCTAssertTrue(eleven.asksFirst)
+    XCTAssertEqual(eleven.subtitle, "Gives 11 tabs in 2 panes. Asks first, and names each tab.")
+    XCTAssertEqual(eleven.count, "Gives 11 tabs in 2 panes.")
+  }
+
+  /// Catches a subtitle bounded by its tab count alone. A viewer tab's title has no bound, so two
+  /// tabs with long titles make the item count them too.
+  func testTheGiveGroupOfferCountsAFewTabsWithLongTitles() {
+    let long = String(repeating: "x", count: 500)
+    let offer = AdoptionRequestText.tabOffer([member("a", tabs: [long, long])])
+
+    XCTAssertTrue(offer.asksFirst)
+    XCTAssertEqual(offer.subtitle, "Gives 2 tabs in 1 pane. Asks first, and names each tab.")
+    XCTAssertEqual(offer.listing.components(separatedBy: long).count - 1, 2)
+  }
+
+  /// Catches a listing that leaves out a tab or a pane, or lets a title start a line of its own.
+  /// Each pane heads its tabs, each tab has a line, and a pane that gives none says how the
+  /// controller opens its own.
+  func testTheGiveGroupListingNamesEachTabUnderItsPane() {
+    var bare = member("notes")
+
+    bare.openCommand = "open"
+
+    let offer = AdoptionRequestText.tabOffer([
+      member("deck", tabs: ["one", "two\nnotes: x"]), bare,
+    ])
+
+    XCTAssertEqual(
+      offer.listing,
+      """
+      deck: Gives tabs
+          \u{201C}one\u{201D}
+          \u{201C}two\\nnotes: x\u{201D}
+      notes: Gives no tab. It can open its own with open.
+      """)
+  }
 }

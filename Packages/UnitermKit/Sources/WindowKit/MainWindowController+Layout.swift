@@ -156,6 +156,52 @@ extension MainWindowController {
     }
   }
 
+  /// What Give Group would say about the tabs of the pane's group now, or nil when the group
+  /// cannot be given to `owner`.
+  private func giveGroupOffer(
+    of pane: NodeID, to owner: GroupOwner
+  ) -> AdoptionRequestText.TabOffer? {
+    guard let group = unownedGroup(of: pane), adoptionCandidates().contains(owner) else {
+      return nil
+    }
+
+    return AdoptionRequestText.tabOffer(adoptionMembers(of: group))
+  }
+
+  /// Give Group from the badge. An item that named every tab gives the group at once. One that
+  /// only counted them asks first, in a sheet that names each tab.
+  func giveGroup(of pane: NodeID, to owner: GroupOwner) {
+    guard let offer = giveGroupOffer(of: pane, to: owner) else { return }
+
+    guard offer.asksFirst else {
+      adoptGroup(of: pane, by: owner)
+      return
+    }
+
+    Task { @MainActor [weak self] in await self?.askThenGiveGroup(of: pane, to: owner) }
+  }
+
+  /// Shows the tabs Give Group hands over, and gives the group once the user agrees to them.
+  ///
+  /// The tabs are read again after the answer, since a program can open a tab while the sheet is
+  /// up. A list that changed is shown again, so the user never gives a tab the sheet did not name.
+  func askThenGiveGroup(of pane: NodeID, to owner: GroupOwner) async {
+    var agreed: String?
+
+    while let offer = giveGroupOffer(of: pane, to: owner) {
+      if offer.listing == agreed {
+        adoptGroup(of: pane, by: owner)
+        return
+      }
+
+      let question = GiveGroupQuestion(controller: controllerName(owner), offer: offer)
+
+      guard await giveGroupConfirmer(question, window) else { return }
+
+      agreed = offer.listing
+    }
+  }
+
   /// Gives a group with no owner to a live controller. Only the user does this, from pane chrome.
   /// The group's saved record then names the new owner, or none when the call could never offer the
   /// group to it, and a request that waits for the group is withdrawn.

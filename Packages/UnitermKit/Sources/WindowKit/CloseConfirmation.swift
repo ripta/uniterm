@@ -164,7 +164,7 @@ public enum CloseDialog {
 }
 
 /// An unseen view that presses a button when Escape reaches its window.
-private final class EscapePresses: NSView {
+final class EscapePresses: NSView {
   private static let escapeKeyCode: UInt16 = 53
 
   private let button: NSButton

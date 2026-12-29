@@ -919,6 +919,139 @@ final class AdoptGroupTests: XCTestCase {
     _ = try await task.value
   }
 
+  /// Catches a Give Group item that names so many tabs that its menu outgrows the screen, where one
+  /// click gives tabs the user never scrolled to. A viewer member with 50 tabs gets a subtitle
+  /// that counts them.
+  func testGiveGroupCountsTheTabsOfALongList() async throws {
+    let rig = try makeRig(members: [2], owningMembers: true)
+    let viewer = try XCTUnwrap(
+      rig.restored.paneArea.applet(for: NodeID(rawValue: 2)) as? OwningMember)
+
+    viewer.tabCount = 50
+    rig.authority.acting[rig.restored.scriptWindowID] = [5, 6]
+
+    let item = try giveGroupItem(rig, pane: 2, owner: 6)
+
+    XCTAssertEqual(item.subtitle, "Gives 50 tabs in 1 pane. Asks first, and names each tab.")
+  }
+
+  /// A viewer member of the rig's group with `tabs` tabs, and a second controller to give it to.
+  private func makeGiveGroupRig(tabs: Int) throws -> (Rig, OwningMember) {
+    let rig = try makeRig(members: [2], owningMembers: true)
+    let viewer = try XCTUnwrap(
+      rig.restored.paneArea.applet(for: NodeID(rawValue: 2)) as? OwningMember)
+
+    viewer.tabCount = tabs
+    rig.authority.acting[rig.restored.scriptWindowID] = [5, 6]
+
+    return (rig, viewer)
+  }
+
+  /// Catches a Give Group on a long list that gives before the user answers, gives after Cancel, or
+  /// asks with a list that leaves a tab out. The act gives once the user agrees to the list.
+  func testGiveGroupOnALongListGivesOnlyOnceTheUserAgreesToEveryTab() async throws {
+    let (rig, viewer) = try makeGiveGroupRig(tabs: 50)
+    let owner = GroupOwner(connection: 6)
+    let pane = NodeID(rawValue: 2)
+    var questions: [GiveGroupQuestion] = []
+    var answer = false
+
+    rig.restored.giveGroupConfirmer = { question, _ in
+      questions.append(question)
+      return answer
+    }
+
+    rig.restored.runControlAction(.adopt(owner), on: pane)
+
+    XCTAssertNil(rig.group?.owner, "the act gave the group before any answer")
+
+    await rig.restored.askThenGiveGroup(of: pane, to: owner)
+
+    XCTAssertNil(rig.group?.owner, "Cancel gave the group")
+    XCTAssertEqual(viewer.handedTo, [])
+
+    let asked = try XCTUnwrap(questions.last)
+
+    XCTAssertEqual(asked.offer.count, "Gives 50 tabs in 1 pane.")
+    XCTAssertEqual(asked.offer.listing.components(separatedBy: "\n").count, 51)
+    XCTAssertTrue(asked.offer.listing.hasSuffix("    \u{201C}Fake 50\u{201D}"), asked.offer.listing)
+
+    answer = true
+    await rig.restored.askThenGiveGroup(of: pane, to: owner)
+
+    XCTAssertEqual(rig.group?.owner, owner)
+    XCTAssertEqual(viewer.handedTo, [AppletCaller(grant: owner.description)])
+  }
+
+  /// Catches a sheet that grows with its list, which would push its buttons off the screen, and a
+  /// Return that gives the group. The list scrolls in a fixed height, and Return is Cancel's.
+  func testTheGiveGroupSheetScrollsItsListAndReturnCancels() throws {
+    let members = [
+      AdoptionRequestText.Member(
+        kind: "Fake", title: "deck", mode: "Remote-controlled", passesKeys: false,
+        tabs: (1...500).map { "tab \($0)" })
+    ]
+    let question = GiveGroupQuestion(
+      controller: "presenter", offer: AdoptionRequestText.tabOffer(members))
+    let alert = GiveGroupSheet.alert(for: question)
+    let scroll = try XCTUnwrap(alert.accessoryView as? NSScrollView)
+    let text = try XCTUnwrap(scroll.documentView as? NSTextView)
+
+    alert.layout()
+
+    XCTAssertEqual(scroll.frame.height, 200)
+    XCTAssertLessThan(alert.window.frame.height, 500)
+    XCTAssertTrue(text.string.hasSuffix("    \u{201C}tab 500\u{201D}"))
+    XCTAssertEqual(alert.messageText, "Give the group to presenter?")
+    XCTAssertEqual(alert.informativeText, "Gives 500 tabs in 1 pane. Each is named below.")
+    XCTAssertEqual(alert.buttons.map(\.title), ["Cancel", "Give Group"])
+    XCTAssertEqual(alert.buttons.map(\.keyEquivalent), ["\r", ""])
+  }
+
+  /// Catches a Give Group that gives a tab opened while its sheet was up, which the sheet never
+  /// named. The act asks again with the new list.
+  func testGiveGroupAsksAgainWhenTheTabsChangeUnderItsSheet() async throws {
+    let (rig, viewer) = try makeGiveGroupRig(tabs: 50)
+    let owner = GroupOwner(connection: 6)
+    var listings: [String] = []
+
+    rig.restored.giveGroupConfirmer = { question, _ in
+      listings.append(question.offer.listing)
+
+      if listings.count == 1 { viewer.tabCount = 51 }
+
+      XCTAssertNil(rig.group?.owner, "the act gave the group while it still asked")
+
+      return true
+    }
+
+    await rig.restored.askThenGiveGroup(of: NodeID(rawValue: 2), to: owner)
+
+    XCTAssertEqual(listings.count, 2)
+    XCTAssertTrue(listings.last?.hasSuffix("    \u{201C}Fake 51\u{201D}") ?? false)
+    XCTAssertEqual(rig.group?.owner, owner)
+  }
+
+  /// Catches a Give Group that asks about a list its item already named in full. Ten tabs give at
+  /// once.
+  func testGiveGroupOnAShortListGivesAtOnce() async throws {
+    let (rig, _) = try makeGiveGroupRig(tabs: 10)
+    let owner = GroupOwner(connection: 6)
+
+    rig.restored.giveGroupConfirmer = { _, _ in
+      XCTFail("a list the item names in full asked first")
+      return false
+    }
+
+    let subtitle = try giveGroupItem(rig, pane: 2, owner: 6).subtitle ?? ""
+
+    XCTAssertTrue(subtitle.hasPrefix("Fake: Gives tabs "), subtitle)
+
+    rig.restored.runControlAction(.adopt(owner), on: NodeID(rawValue: 2))
+
+    XCTAssertEqual(rig.group?.owner, owner)
+  }
+
   private func giveGroupItem(_ rig: Rig, pane: UInt64, owner: UInt64) throws -> NSMenuItem {
     let view = try XCTUnwrap(rig.restored.paneArea.paneView(for: NodeID(rawValue: pane)))
 

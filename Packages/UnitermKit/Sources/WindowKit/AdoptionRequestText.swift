@@ -34,13 +34,14 @@ enum AdoptionRequestText {
         .replacingOccurrences(of: "\u{201D}", with: "\\u{201D}")
     }
 
+    /// Each title in `tabs`, escaped and between curly quotes.
+    var quotedTabs: [String] { tabs.map { "\u{201C}\(Self.quotable($0))\u{201D}" } }
+
     /// What the act gives in this pane, in words, or nil when the pane says nothing about tabs.
     /// The request row and the Give Group subtitle both use it, so they say the same thing.
     var tabPhrase: String? {
       if !tabs.isEmpty {
-        let names = tabs.map { "\u{201C}\(Self.quotable($0))\u{201D}" }
-
-        return "Gives \(tabs.count == 1 ? "tab" : "tabs") \(names.joined(separator: ", "))."
+        return "Gives \(tabs.count == 1 ? "tab" : "tabs") \(quotedTabs.joined(separator: ", "))."
       }
 
       guard let openCommand else { return nil }
@@ -54,6 +55,63 @@ enum AdoptionRequestText {
     members.compactMap { member in
       member.tabPhrase.map { "\(LaunchApprovalText.escaped(member.title)): \($0)" }
     }.joined(separator: " ")
+  }
+
+  /// What the Give Group item says about the tabs it gives, and what the act shows when it asks
+  /// first.
+  struct TabOffer: Equatable {
+    /// The item's subtitle. Empty says nothing.
+    let subtitle: String
+
+    /// How many tabs the act gives and in how many panes, as a sentence.
+    let count: String
+
+    /// The tabs the act gives, pane by pane and one to a line, for the sheet that asks first.
+    let listing: String
+
+    /// True when the subtitle counts the tabs and names none, so the act shows the listing and
+    /// gives nothing until the user agrees to it.
+    let asksFirst: Bool
+  }
+
+  /// The most tabs the Give Group item names, and the longest subtitle it shows. Ten titles of 80
+  /// characters make a menu that fits a 768 point screen. A menu taller than the screen scrolls,
+  /// and one click on its item would give tabs the user never scrolled to.
+  ///
+  /// The length bounds what the count cannot: a viewer tab's title and a pane's title have no bound
+  /// of their own.
+  static let namedTabLimit = 10
+  static let namedLengthLimit = 800
+
+  /// The Give Group item's words for these members. Past either limit the subtitle counts the tabs,
+  /// and the listing names each one.
+  static func tabOffer(_ members: [Member]) -> TabOffer {
+    let summary = tabSummary(members)
+    let tabs = members.reduce(0) { $0 + $1.tabs.count }
+
+    let listing = members.compactMap { member -> String? in
+      let title = LaunchApprovalText.escaped(member.title)
+
+      guard !member.tabs.isEmpty else { return member.tabPhrase.map { "\(title): \($0)" } }
+
+      let heading = "\(title): Gives \(member.tabs.count == 1 ? "tab" : "tabs")"
+
+      return ([heading] + member.quotedTabs.map { "    \($0)" }).joined(separator: "\n")
+    }.joined(separator: "\n")
+
+    let panes = members.filter { !$0.tabs.isEmpty }.count
+    let count =
+      tabs == 0
+      ? "Gives no tab."
+      : "Gives \(tabs) \(tabs == 1 ? "tab" : "tabs") in \(panes) \(panes == 1 ? "pane" : "panes")."
+
+    guard tabs > namedTabLimit || summary.count > namedLengthLimit else {
+      return TabOffer(subtitle: summary, count: count, listing: listing, asksFirst: false)
+    }
+
+    return TabOffer(
+      subtitle: "\(count) Asks first, and names each \(tabs == 0 ? "pane" : "tab").", count: count,
+      listing: listing, asksFirst: true)
   }
 
   static func text(
