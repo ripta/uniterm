@@ -200,6 +200,14 @@ public final class ScriptListener: @unchecked Sendable {
     continuation.finish()
   }
 
+  /// The connections whose reader has not finished.
+  var servingCount: Int {
+    lock.lock()
+    defer { lock.unlock() }
+
+    return serving
+  }
+
   private var isStopped: Bool {
     lock.lock()
     defer { lock.unlock() }
@@ -323,8 +331,10 @@ public final class ScriptListener: @unchecked Sendable {
 
     let connection = ScriptConnection(
       id: id, peer: peer, peerStartTime: peerStartTime, socket: socket,
-      onOverflow: { [continuation] connection in
-        continuation.yield(.refused(connection.peer, .peerNotReading))
+      // The events hold their connections, so a connection that held the stream would keep its
+      // socket for as long as the app ran.
+      onOverflow: { [weak self] connection in
+        self?.continuation.yield(.refused(connection.peer, .peerNotReading))
       })
 
     lock.lock()

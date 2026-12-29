@@ -399,6 +399,44 @@ final class ScriptListenerTests: XCTestCase {
     XCTAssertEqual(Set(ids.all).count, 2, "the rerun came under the first run's connection")
   }
 
+  /// Catches a connection that keeps alive the events of its own listener. An event nobody read,
+  /// which holds the connection, then keeps its socket open after the listener is gone.
+  func testAListenerLetGoWithAnUnreadEventHoldsNoConnection() async throws {
+    weak var kept: ScriptConnection?
+
+    do {
+      let listener = try ScriptListener.startWithoutCommandIdentityForTests(directory: directory)
+
+      defer { listener.stop() }
+
+      let ids = ConnectionIDs()
+      let socket = try hello(to: listener.path)
+
+      try socket.send(ScriptHelperMessage.begin(name: "drawing").frame())
+
+      let begun = await listener.drive(timeout: .seconds(15)) { event in
+        guard case .begun(let connection, _) = event else { return false }
+
+        ids.record(connection.id)
+        return true
+      }
+
+      XCTAssertTrue(begun, "the script never began")
+
+      kept = listener.findConnection(try XCTUnwrap(ids.all.first))
+      socket.shutdownAndClose()
+
+      // The reader reports the close, which nobody reads, before it stops counting as serving.
+      let reported = await pollUntil(timeout: .seconds(15)) { listener.servingCount == 0 }
+
+      XCTAssertTrue(reported, "the reader never finished")
+    }
+
+    let released = await pollUntil(timeout: .seconds(15)) { kept == nil }
+
+    XCTAssertTrue(released, "the connection outlived its listener")
+  }
+
   /// Catches same-user peers holding connection slots by saying hello and then never declaring.
   /// The bound is injected, so the test runs in a fraction of a second. A peer that declared is
   /// past the bound for good, and the sleep past it is the only way to show that.
