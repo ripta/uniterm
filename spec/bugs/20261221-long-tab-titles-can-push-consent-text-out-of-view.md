@@ -1,7 +1,7 @@
 # Long tab titles can push the adopt request's buttons or the Give Group menu out of view
 
 **Status:** open
-**Validation:** not confirmed on screen; found by code trace during the UTERM-081 M2 review. No test drew a long list.
+**Estimate:** small; one open design decision: what the Give Group item shows when its tab list is taller than the screen
 **Observed:** 2026-12-21, in the review of "Hand marked tabs to the group's owner, and say so"
 
 ## Observed
@@ -36,6 +36,37 @@ One design call: how the text stays bounded while it still names what Allow give
 - Cap each title and the count, such as the first 5 tabs and "and N more". The user no longer sees every tab named,
   which UTERM-081's consent decision asks for.
 - Keep the text whole, and make the row scroll while its buttons stay pinned. The menu subtitle still needs a cap.
+
+## Verification, 2026-12-28
+
+A temporary package test in the VM drew both surfaces on a 1024 by 768 screen. It was removed afterwards. Parts of
+the report above are wrong.
+
+- **The Allow and Deny buttons stay in view.** The request is shown in the Pending Requests panel. Its detail text
+  scrolls, and its buttons sit below the scroll view. With 50 titles of 200 characters the window stayed 720 points
+  wide, the text scrolled inside 120 points, and Allow and Deny did not move.
+- **One long title cannot do this.** Browser and terminal tab titles are cut to 80 characters before the consent text
+  reads them, by `RunningLabel.clean` in `BrowserApplet.title(of:)` and `TerminalApplet.sanitized(_:limit:)`. Viewer
+  tabs, which are not cut there, were not measured.
+- **The Give Group item does not get wider.** AppKit wraps the subtitle. The menu was 312 to 316 points wide.
+- **The Give Group item does get taller with the tab count.** 10 titles of 80 characters made a 294 point menu. 50
+  titles of 200 characters made a 2954 point menu, shown 436 points high with a scroll arrow. The item's name and the
+  first tabs showed. The other tabs and the next menu item were below the arrow.
+
+So what remains is the menu item alone, when a group holds many tabs. Choosing the item gives the group at once, so a
+user can give tabs whose names they have not scrolled to. Scrolling that menu and clicking it were not tried. No limit
+on the number of tabs was found by a search for likely names.
+
+## Open decision
+
+UTERM-081 records, as the user's decision of 2026-12-15, that the request row and the Give Group subtitle name each tab
+first.
+
+- Keep every name and accept the scrolling menu. This closes the bug as by design.
+- Cut each title shorter in the subtitle only. Every tab is still named, and the menu still grows with the tab count.
+- Past some number of tabs, name the first ones and say how many more. This changes the decision above.
+- Past some number of tabs, have Give Group open a confirmation that lists every tab in a scrolling view. Every tab is
+  named and the buttons stay in view. It adds a step to Give Group.
 
 ## Workarounds
 
