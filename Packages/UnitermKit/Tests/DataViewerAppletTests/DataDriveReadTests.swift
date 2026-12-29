@@ -214,13 +214,16 @@ final class DataDriveReadTests: XCTestCase {
 
   /// An applet whose one tab holds a table that low memory stopped. Its resumed load cannot check
   /// the file, until `failing` is put down or the user asks again.
-  private func resumeThatCannotBeChecked(floor: Int, holdingTryAgain gate: LookupGate? = nil)
+  private func resumeThatCannotBeChecked(
+    floor: Int, holdingTryAgain gate: LookupGate? = nil,
+    text: String = "id,key\n" + (0..<3_000).map { "\($0),\($0 % 7)\n" }.joined(),
+    pageTarget: Int = 1_000
+  )
     async throws -> (
       applet: DataViewerApplet, budget: TableBudget, failing: Flag, held: Int
     )
   {
-    let file = try scratch.write(
-      "a.csv", "id,key\n" + (0..<3_000).map { "\($0),\($0 % 7)\n" }.joined())
+    let file = try scratch.write("a.csv", text)
     let budget = TableBudget(limit: 1 << 30, floor: floor)
     var lookups = SourceLookups.testing()
     let open = lookups.folders.open
@@ -237,7 +240,7 @@ final class DataDriveReadTests: XCTestCase {
     }
 
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: budget, pageTarget: 1_000,
+      startDirectory: nil, budget: budget, pageTarget: pageTarget,
       directories: DirectoryResolver.testing(),
       sources: SourceResolver(lookups: lookups, reads: reads))
     addTeardownBlock { @MainActor in applet.close() }
@@ -273,7 +276,7 @@ final class DataDriveReadTests: XCTestCase {
     XCTAssertEqual(
       view.noticeText,
       DataViewerApplet.uncheckedText(
-        "The drive is not answering.", shown: stopped.held.formatted(), of: "the file"))
+        "The drive is not answering.", shown: stopped.held, of: "the file"))
 
     let sort = SortSpec(column: .named("id"), ascending: false)
     applet.session.setSort(sort)
@@ -310,6 +313,20 @@ final class DataDriveReadTests: XCTestCase {
     XCTAssertFalse(applet.canTryAgain)
     XCTAssertNil(view.noticeText)
     XCTAssertEqual(view.tableView.rows(in: view.tableView.visibleRect).location, top)
+  }
+
+  /// Catches the same resume with one row kept, whose sentence must count it in the singular.
+  func testAResumeThatCouldNotBeCheckedWithOneRowCountsInTheSingular() async throws {
+    let stopped = try await resumeThatCannotBeChecked(
+      floor: 8_000, text: "id\n1\n" + String(repeating: "x", count: 100_000) + "\n",
+      pageTarget: 1)
+
+    XCTAssertEqual(stopped.held, 1)
+    XCTAssertEqual(
+      try XCTUnwrap(stopped.applet.selected.view).noticeText,
+      "Loading stopped because the file could not be checked. The drive is not answering. "
+        + "Showing the first 1 row of the file. Sorting, filtering, and search cover only this row."
+    )
   }
 
   /// Catches a Try Again that keeps the rows and says nothing while its lookup gets no answer. A

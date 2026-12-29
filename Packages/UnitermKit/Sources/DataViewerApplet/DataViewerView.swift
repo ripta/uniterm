@@ -532,10 +532,10 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     guard let session, !filter.isEmpty else { return "" }
 
     let shown = session.visibleCount.formatted()
-    let loaded = session.snapshot.rowCount.formatted()
+    let loaded = DataViewerNotices.rowCount(session.snapshot.rowCount)
     let cut = session.phase == .stoppedAtBudget || session.phase == .stoppedLowMemory
 
-    return cut ? "\(shown) of the first \(loaded) rows" : "\(shown) of \(loaded) rows"
+    return cut ? "\(shown) of the first \(loaded)" : "\(shown) of \(loaded)"
   }
 
   /// The parts of a cell's text the filter matched, ignoring case as the filter does.

@@ -1,7 +1,8 @@
 # A data pane with one row says "1 rows" in the status bar
 
-**Status:** open
+**Status:** fixed 2026-12-28
 **Estimate:** small; no open design decisions
+**Fixed:** 2026-12-28
 **Observed:** 2026-12-23, in a review screenshot from `DataViewerUITests.testADoubleClickOnANestedCellOpensItAsATable`
 
 ## Observed
@@ -59,3 +60,9 @@ No design call.
 
 `DataViewerUITests` asserts "1 rows" for the status bar segment in two sheet tests, and "1 of 1 matches" in
 `testFindWorksWhileTheFilterFieldHasFocus`. Those change with the fix.
+
+## Fix note
+
+Each count in the data viewer now picks its noun by the number beside it, so one row reads "1 row", "0 of 1 row", and
+"1 of 1 match". A load stopped with one row kept says "this row". The row words come from `DataViewerNotices`, and the
+change is there, in `DataViewerApplet.swift`, and in `DataViewerView.swift`.

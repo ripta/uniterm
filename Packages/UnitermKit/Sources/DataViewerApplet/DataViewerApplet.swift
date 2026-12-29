@@ -445,18 +445,19 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     } else {
       let position = (session.currentMatch ?? 0) + 1
       let more = matches.isTruncated ? "+" : ""
-      status = "\(position.formatted()) of \(matches.count.formatted())\(more) matches"
+      let noun = matches.count == 1 && !matches.isTruncated ? "match" : "matches"
+      status = "\(position.formatted()) of \(matches.count.formatted())\(more) \(noun)"
     }
 
-    let loaded = session.snapshot.rowCount.formatted()
+    let loaded = DataViewerNotices.rowCount(session.snapshot.rowCount)
     let visible = session.visibleCount.formatted()
     let cut = session.phase == .stoppedAtBudget || session.phase == .stoppedLowMemory
     let filtered = session.visibleCount != session.snapshot.rowCount
 
     switch (cut, filtered) {
-    case (true, true): status += " in \(visible) of the first \(loaded) rows"
-    case (true, false): status += " in the first \(loaded) rows"
-    case (false, true): status += " in \(visible) of \(loaded) rows"
+    case (true, true): status += " in \(visible) of the first \(loaded)"
+    case (true, false): status += " in the first \(loaded)"
+    case (false, true): status += " in \(visible) of \(loaded)"
     case (false, false): break
     }
 
@@ -871,7 +872,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     guard case .unchecked(let reason)? = session.stopReason else { return nil }
 
     return Self.uncheckedText(
-      reason, shown: session.snapshot.rowCount.formatted(),
+      reason, shown: session.snapshot.rowCount,
       of: session.sheets.isEmpty ? "the file" : "the sheet")
   }
 
@@ -941,9 +942,8 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   nonisolated static let stoppedBeforeAnyRowText =
     "Loading stopped because memory is in short supply, so no rows are shown."
 
-  nonisolated static func uncheckedText(_ reason: String, shown: String, of whole: String) -> String
-  {
-    "Loading stopped because the file could not be checked. \(reason) Showing the first \(shown) rows of \(whole). Sorting, filtering, and search cover only these rows."
+  nonisolated static func uncheckedText(_ reason: String, shown: Int, of whole: String) -> String {
+    "Loading stopped because the file could not be checked. \(reason) Showing the first \(DataViewerNotices.rowCount(shown)) of \(whole). \(DataViewerNotices.coverage(shown))"
   }
 
   /// The level of a load that fails. A viewer holds no edits, so a failed load loses no user
@@ -981,36 +981,34 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   private func notices(of tab: DataTab) -> [AppletNotice] {
     let session = tab.session
     var lines: [String] = []
-    let loaded = session.snapshot.rowCount.formatted()
+    let loaded = DataViewerNotices.rowCount(session.snapshot.rowCount)
+    let cover = DataViewerNotices.coverage(session.snapshot.rowCount)
     let whole = session.sheets.isEmpty ? "the file" : "the sheet"
 
     if session.snapshot.rowCount > 0 {
       switch session.phase {
       case .stoppedAtBudget:
-        lines.append(
-          "Showing the first \(loaded) rows of \(whole). Sorting, filtering, and search cover only these rows."
-        )
+        lines.append("Showing the first \(loaded) of \(whole). \(cover)")
 
       case .stoppedLowMemory:
-        let cover = "Sorting, filtering, and search cover only these rows."
-
         switch session.stopReason {
         case .unchecked(let reason)?:
-          lines.append(Self.uncheckedText(reason, shown: loaded, of: whole))
+          lines.append(
+            Self.uncheckedText(reason, shown: session.snapshot.rowCount, of: whole))
 
         case .ceiling?:
           lines.append(
-            "Loading stopped because the open files together reached the memory limit. Showing the first \(loaded) rows of \(whole). \(cover) Open the file again to load it."
+            "Loading stopped because the open files together reached the memory limit. Showing the first \(loaded) of \(whole). \(cover) Open the file again to load it."
           )
 
         case .pressure? where session.isWaitingForMemory:
           lines.append(
-            "Loading stopped because the system is short of memory. Showing the first \(loaded) rows of \(whole). \(cover) It loads on by itself once memory recovers."
+            "Loading stopped because the system is short of memory. Showing the first \(loaded) of \(whole). \(cover) It loads on by itself once memory recovers."
           )
 
         default:
           lines.append(
-            "Loading stopped because memory is low. Showing the first \(loaded) rows of \(whole). \(cover)"
+            "Loading stopped because memory is low. Showing the first \(loaded) of \(whole). \(cover)"
           )
         }
 
@@ -1075,7 +1073,8 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
       let percent = session.progress.fraction.map { " \(Int($0 * 100))%" } ?? ""
       return [
         AppletSegment(
-          symbolName: "tablecells", text: "Loading\(percent), \(loaded.formatted()) rows")
+          symbolName: "tablecells",
+          text: "Loading\(percent), \(DataViewerNotices.rowCount(loaded))")
       ]
 
     case .loaded:
@@ -1083,8 +1082,8 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
         AppletSegment(
           symbolName: "tablecells",
           text: filtered
-            ? "\(visible.formatted()) of \(loaded.formatted()) rows"
-            : "\(loaded.formatted()) rows")
+            ? "\(visible.formatted()) of \(DataViewerNotices.rowCount(loaded))"
+            : DataViewerNotices.rowCount(loaded))
       ] + cutSegments(of: tab)
 
     case .stoppedAtBudget, .stoppedLowMemory:
@@ -1099,8 +1098,8 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
         AppletSegment(
           symbolName: "tablecells",
           text: filtered
-            ? "\(visible.formatted()) of the first \(loaded.formatted()) rows"
-            : "The first \(loaded.formatted()) rows",
+            ? "\(visible.formatted()) of the first \(DataViewerNotices.rowCount(loaded))"
+            : "The first \(DataViewerNotices.rowCount(loaded))",
           style: .warning)
       ] + cutSegments(of: tab)
     }
