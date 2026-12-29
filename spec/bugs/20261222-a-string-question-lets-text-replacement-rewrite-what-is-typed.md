@@ -48,3 +48,29 @@ Multiline `text` questions hold prose and should stay as they are.
 ## Workarounds
 
 A script can set a `pattern` that the rewritten text fails, or ask with a `url` or `email` question where one fits.
+
+## Triage notes, 2026-12-28
+
+The rewrite reproduces. A contract also says it is intended, so only the user can say whether it is a bug.
+
+### Repro
+
+A temporary package test in `FieldWidgetTests`, run in the VM and removed afterwards. It made a `string` question,
+typed `a@omw ` through the real field editor with text replacement on, and ran the text check. The field held
+`a@On my way! `. The editor already had text replacement and spelling correction on by default in the test process.
+
+### Contract
+
+- `spec/proposals/UTERM-084-form-choices-carry-a-label-and-a-detail-and-forms-ask-for-dates-and-links.md`, lines 379
+  and 380: the `email` and `url` fields keep their text as typed, and "Other fields keep the user's settings."
+- The same proposal, lines 866 to 868: "`string` and `text` fields are unchanged." That entry is marked an
+  autonomous work-queue best guess, not a decision by the user.
+- `testAnEmailOrURLFieldKeepsItsTextAsTyped` in `FieldWidgetTests.swift` asserts that a `string` field of the same
+  window keeps every substitution on.
+- The doc comment of `AsTypedTextField` in `FieldWidget+AsTyped.swift` says the other fields keep the user's settings.
+
+### If it is treated as a bug
+
+The fix is small. The open design call is which fields keep their text as typed, as listed under "Fix". A single-line
+`text` question uses the same plain field as `string`, so the choice has to cover it too. A fix also changes the
+contract above and the test's last assertion.

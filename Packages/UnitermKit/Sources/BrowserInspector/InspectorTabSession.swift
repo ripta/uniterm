@@ -167,15 +167,13 @@ public final class InspectorTabSession {
 
     let mine = tokenSerial
 
-    if feature == .raw, !connection.rawProblems.isEmpty {
+    if feature == .raw, let why = connection.rawDrift[InspectorRawAdmission.resetMethod] {
       listeners[feature] = nil
       tokens[feature] = nil
 
       if opened || listeners.isEmpty { await shutDown() }
 
-      throw InspectorStartFailure(
-        end: .connectFailed(
-          "raw-drift: " + connection.rawProblems.prefix(3).joined(separator: "; ")))
+      throw InspectorStartFailure(end: .connectFailed("raw-drift: \(why)"))
     }
 
     do {

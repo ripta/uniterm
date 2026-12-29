@@ -125,15 +125,20 @@ public struct FileRouter: Sendable {
   /// Every applet that declares a type the file's type conforms to, the likeliest first. An "Open
   /// With" chooser lists these. The order is the winners, then the rest by specificity and rank.
   public func candidates(forType type: String) -> [AppletTypeDeclaration] {
-    let claims = self.claims(forType: type)
-    let best = Self.best(of: claims, types: types)
-    let winners = Self.applets(of: best, in: declarations)
+    var remaining = claims(forType: type)
+    var listed: [AppletTypeDeclaration] = []
 
-    let others = Self.applets(of: claims, in: declarations).filter { applet in
-      !winners.contains { $0.typeID == applet.typeID }
+    while true {
+      let next = Self.applets(of: Self.best(of: remaining, types: types), in: declarations)
+
+      // No claim is best when every one left has a strict subtype among the others.
+      guard !next.isEmpty else { break }
+
+      listed += next
+      remaining.removeAll { claim in next.contains { $0.typeID == claim.appletTypeID } }
     }
 
-    return winners + others
+    return listed + Self.applets(of: remaining, in: declarations)
   }
 
   /// The applet type a saved choice for this exact type names, when it still declares the type.

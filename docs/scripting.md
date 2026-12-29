@@ -1707,19 +1707,21 @@ whose capability is missing is refused with `unsupported`, and the message names
   before anything is sent. A refusal names its class: `frontend-owned` for a domain switch or a target route,
   `typed-route` for what a typed command already owns, `unbounded-bulk`, `shared-scope` for cookies and storage
   writes, `no-reset` for inspector state uniterm cannot take back, `user-visible`, `navigation-or-capture` (which
-  includes the canvas and layer image reads), `unmeasured`, and `unknown`. A call that creates objects uses the object
-  group `uniterm-raw` whatever it sends, and ending raw releases the group. `includeCommandLineAPI` and `saveResult`
-  are refused. `emulateUserGesture` needs `browser-input` as well, and a tab the page opens in answer spends an
-  `opening` turn. A `contextId` or object id, including one in the `arguments` of `callFunctionOn`, must name a
-  page-world context of the tab's main origin, so uniterm's own content worlds are out of reach, and a format the
-  frontend does not know is refused. An object id or style sheet id must be one a raw reply or event handed out, or
-  the call is refused as `not-issued`, so ids that the frontend or the typed debugger hold are out of reach. A `frameId` must be a frame of the main origin, and `Page.getResourceTree` and
-  `CSS.getAllStyleSheets` leave other origins' frames and sheets out of their replies. Storage commands
-  need the main frame's origin, and `IndexedDB.requestData` takes at most 100 results a page. `:worker` names a live
-  dedicated worker the bridge tracks, for the `Runtime` commands only. `DOM.getDocument` answers from the document the
-  frontend holds, since WebKit's own answer would cancel every node id the frontend and the program hold. A call that
-  runs code or changes the page makes the tab count as scripted, so it is rebuilt when the run ends. Four calls run at
-  once, and a fifth is refused with `busy`.
+  includes the canvas and layer image reads), `unmeasured`, `webkit-changed`, and `unknown`. `webkit-changed` means
+  the running WebKit no longer has the command, or takes other parameters for it, and the other commands go on. A call
+  that creates objects uses the object group `uniterm-raw` whatever it sends, and ending raw releases the group.
+  `includeCommandLineAPI` and `saveResult` are refused. `emulateUserGesture` needs `browser-input` as well, and a tab
+  the page opens in answer spends an `opening` turn. A `contextId` or object id, including one in the `arguments` of
+  `callFunctionOn`, must name a page-world context of the tab's main origin, so uniterm's own content worlds are out of
+  reach, and a format the frontend does not know is refused. An object id or style sheet id must be one a raw reply or
+  event handed out, or the call is refused as `not-issued`, so ids that the frontend or the typed debugger hold are out
+  of reach. A `frameId` must be a frame of the main origin, and `Page.getResourceTree` and `CSS.getAllStyleSheets` leave
+  other origins' frames and sheets out of their replies. Storage commands need the main frame's origin, and
+  `IndexedDB.requestData` takes at most 100 results a page. `:worker` names a live dedicated worker the bridge tracks,
+  for the `Runtime` commands only. `DOM.getDocument` answers from the document the frontend holds, since WebKit's own
+  answer would cancel every node id the frontend and the program hold. A call that runs code or changes the page makes
+  the tab count as scripted, so it is rebuilt when the run ends. Four calls run at once, and a fifth is refused with
+  `busy`.
 - A raw reply is checked after WebKit has relayed it whole through the app, so the limits bound what is kept and
   forwarded and not the relay. A reply up to 16 KiB is read inline. A larger one waits in the frontend and the host
   pulls it in chunks, up to 8 MiB. A reply past 8 MiB, or past the frontend's parse limit of 32 Mi characters, is

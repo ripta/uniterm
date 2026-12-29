@@ -103,6 +103,8 @@ extension InspectorConnection {
         script: script)
     } catch { throw RawError.refused(error.name) }
 
+    if let why = rawDrift[method] { throw RawError.refused(RawFailure.drifted(why).name) }
+
     if let worker, !session.liveWorkers.contains(worker) {
       throw RawError.refused("worker-refused")
     }

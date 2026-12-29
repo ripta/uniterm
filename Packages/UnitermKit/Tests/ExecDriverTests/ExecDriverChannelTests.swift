@@ -381,8 +381,9 @@ final class ExecDriverChannelTests: XCTestCase {
       "script", type: NotesFixture.typeID, schema: "1.1",
       [command("set-notes", #"{"text":"abc"}"#), command("clear", "{}")], hosting: notes)
 
-    await waitUntil("the driver sees the cleared event") {
+    await waitUntil("the driver sees the cleared event and its fields") {
       historyTexts.contains("got event notes-cleared")
+        && historyTexts.contains { $0.hasPrefix("event data:") && $0.contains("previous-length") }
     }
 
     XCTAssertTrue(historyTexts.contains(#"event data: {"length":0,"previous-length":3}"#))
@@ -902,8 +903,8 @@ final class ExecDriverChannelTests: XCTestCase {
     XCTAssertTrue(
       channel.pushInvocation(command: "step", pane: "p:another-pane", input: .palette))
 
-    await waitUntil("the driver hears both invocations") {
-      historyTexts.filter { $0.hasPrefix("got invocation") }.count == 2
+    await waitUntil("the driver hears both invocations and logs their inputs") {
+      historyTexts.count { $0.hasPrefix("invocation input:") } == 2
     }
 
     let texts = historyTexts
@@ -936,6 +937,12 @@ final class ExecDriverChannelTests: XCTestCase {
 
     await waitUntil("the host is asked about the second list") { !asked.isEmpty }
 
+    // The driver logs the refusal before it sends the second list. Its stderr is a pipe of its own,
+    // so the line can still arrive after the host is asked.
+    await waitUntil("the refusal's reason arrives") {
+      historyTexts.contains { $0.hasPrefix("error message:") }
+    }
+
     XCTAssertEqual(asked.map { $0.map(\.name) }, [["a"]])
     XCTAssertTrue(historyTexts.contains("got error bad-argument"), "\(historyTexts)")
     XCTAssertTrue(
@@ -957,8 +964,9 @@ final class ExecDriverChannelTests: XCTestCase {
         reply(.failure(AppletCommandError(codes.removeFirst(), "the host says so")))
       })
 
-    await waitUntil("both errors reach the driver") {
+    await waitUntil("both errors and their messages reach the driver") {
       historyTexts.contains("got error refused") && historyTexts.contains("got error busy")
+        && historyTexts.count { $0.hasPrefix("error message:") } == 2
     }
 
     XCTAssertEqual(
@@ -1167,6 +1175,11 @@ final class ExecDriverChannelTests: XCTestCase {
 
     await waitUntil("the host is asked about the last list") { !asked.isEmpty }
 
+    // Stderr is a pipe of its own, so the refusals can arrive after the host is asked.
+    await waitUntil("the reasons of all three refusals arrive") {
+      historyTexts.count { $0.hasPrefix("error message:") } == 3
+    }
+
     XCTAssertEqual(asked.map(\.directories), [["/a"]])
     XCTAssertEqual(
       historyTexts.filter { $0 == "got error bad-argument" }.count, 3, "\(historyTexts)")
@@ -1226,7 +1239,10 @@ final class ExecDriverChannelTests: XCTestCase {
     let paths = try pathsFixtureDriver(
       [#"command:{"name":"read-file","arguments":{"path":"/a.txt"}}"#], reads: nil)
 
-    await waitUntil("the driver is refused") { historyTexts.contains("got error refused") }
+    await waitUntil("the driver is refused with a reason") {
+      historyTexts.contains("got error refused")
+        && historyTexts.contains { $0.hasPrefix("error message:") }
+    }
 
     XCTAssertEqual(paths.lastArguments, [:])
     XCTAssertTrue(
