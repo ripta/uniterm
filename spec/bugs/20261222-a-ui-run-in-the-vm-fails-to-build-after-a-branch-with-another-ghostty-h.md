@@ -2,6 +2,7 @@
 
 **Status:** open
 **Observed:** 2026-12-22, and again on 2026-12-25, each time while two sessions shared the `uniterm-ui` VM
+**Estimate:** small; no open design decisions. Delete `GhosttyKit-*.pcm` before every Xcode build in the Makefile.
 
 ## Observed
 
@@ -45,3 +46,23 @@ steps, or another session's run can put its own module back in between.
 On 2026-12-25 two UI runs in a row failed to build this way, and no test ran. Another session had just run UI tests
 for a worktree branch in the VM. Deleting the three `GhosttyKit-*.pcm` cache files in the VM, with the VM lock held,
 let the third run build and pass.
+
+## Triage, 2026-12-28
+
+Reproduced in `uniterm-ui` with a throwaway checkout in the VM's temp folder. The VM's own checkout was not changed.
+
+- The second Ghostty artifact was a copy of the current one with one more declaration in `ghostty.h`, linked through
+  `GHOSTTY_CACHE_DIR`. Its header was newer than the compiled modules, as a later artifact's is.
+- `make build` on the first artifact passed. `make build` on the second, with a changed `TerminalSurface` source,
+  passed. `make build` back on the first, with that source changed again, failed with "has been modified since the
+  module file" and "size changed from expected 51490 to 51413".
+- Deleting every `GhosttyKit-*.pcm` under `.build/DerivedData` made the same tree build.
+- So `make build` and `.build/DerivedData` are affected too, not only the UI test folder. A run directly on a Mac keeps
+  both folders across branches in the same way.
+- `swift build --target TerminalSurface` passed through the same switches. The package tests are not affected.
+
+Deleting the files before an unchanged `make build` cost nothing measurable: 14 and 16 seconds, against 15 and 17
+without, and no Swift file recompiled.
+
+So delete them before every Xcode build rather than record the artifact key. A branch without the fix can share the VM's
+checkout. It builds its own modules and leaves the recorded key alone, so the next fixed run would keep stale ones.
