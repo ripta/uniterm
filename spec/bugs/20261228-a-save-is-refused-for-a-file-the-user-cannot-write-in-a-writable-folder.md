@@ -35,3 +35,37 @@ It needs a design call, since a file without write permission can be a file its 
 2. Ask before replacing such a file, and replace it with a rename when the folder allows it. The new file then belongs
    to the saving user, and the old owner, ACL, and extended attributes are lost unless they are copied by hand.
 3. Replace it without asking when the folder allows a rename. A file made read-only on purpose is then overwritten.
+
+## Checked 2026-12-29: may be by design
+
+**Is it a bug?** Probably not. The refusal reproduces, but a test asserts it for a locked file, and no doc or recorded
+decision promises a save over a file the user cannot write.
+
+Contract:
+
+- `Packages/UnitermKit/Tests/AtomicFileTests/FileReplacementTests.swift:345`,
+  `testAnUnreadableFileIsReplacedOnlyWhileItStaysAsSeen`. It fails with "replaced a locked file" when a mode 000 file is
+  replaced, and expects the system's error to reach the caller. It does not cover mode 444 or another user's 644 file.
+- `spec/proposals/UTERM-016-map-pin-editing.md:168`: "a failed write leaves the old file whole and says why".
+  This holds.
+
+Ran in the test VM, on the local disk, with temporary package tests that were removed afterwards:
+
+- Refused with errno 13, file unchanged and no temporary file left: own file at mode 444 or 400, root's file at 644,
+  own file with an ACL that denies write, and a file locked with `chflags uchg`.
+- A plain `rename` over the same target worked for all of these but the locked one.
+- Root's file at mode 666 saved. It then belonged to the saving user, so a replace already changes the owner today. The
+  mode and an extended attribute survived.
+- A map at mode 444: Save returns false, the tab stays edited, and an error says "“places.geojson” could not be
+  saved: You don’t have permission to save the file “places.geojson” in the folder “...”."
+- The test above passed.
+
+Not run: the SMB server, and the screenshot, canvas export, and tab file saves. Those three were
+traced to the same write.
+
+For intended: the permission says this user may not write the file, and uniterm does not get around it. Nothing is lost,
+and Save As writes the edits elsewhere. Against: the folder allows a rename, and some tools replace such a file that
+way. The message is macOS's own. It names the folder and does not mention Save As. Neither point breaks a contract.
+
+The refusal comes from inside `replaceItemAt`. uniterm has no check of its own for it. The commit "Key a file's save
+lock by the name it was given" does not change this path.
