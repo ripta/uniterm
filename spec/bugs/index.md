@@ -203,7 +203,7 @@
 | [20261224-the-image-viewers-reload-has-no-key](20261224-the-image-viewers-reload-has-no-key.md) | The image viewer's Reload has no key, while Reload is Cmd-R in the browser and the text viewer | fixed |
 | [20261224-three-applets-declare-their-own-tab-commands](20261224-three-applets-declare-their-own-tab-commands.md) | The terminal, the browser, and the Questions pane each declare their own copy of the tab commands | fixed |
 | [20261224-the-text-and-data-viewers-each-build-a-find-bar](20261224-the-text-and-data-viewers-each-build-a-find-bar.md) | The text viewer and the data viewer each build their own find bar (traced, not run) | open |
-| [20261224-three-sets-of-buttons-refuse-keyboard-focus](20261224-three-sets-of-buttons-refuse-keyboard-focus.md) | Three sets of buttons refuse keyboard focus, so Tab cannot reach them (traced, not run) | open |
+| [20261224-three-sets-of-buttons-refuse-keyboard-focus](20261224-three-sets-of-buttons-refuse-keyboard-focus.md) | Three sets of buttons refuse keyboard focus, so Tab cannot reach them (toolbar run in part) | open |
 | [20261225-a-map-can-still-lose-its-only-copy-after-its-file-is-removed](20261225-a-map-can-still-lose-its-only-copy-after-its-file-is-removed.md) | A map can still lose its only copy after its file is removed | fixed |
 | [20261225-a-map-follows-its-file-into-the-trash](20261225-a-map-follows-its-file-into-the-trash.md) | A map follows its file into the Trash | fixed |
 | [20261225-a-change-of-permissions-alone-is-not-noticed-by-a-file-watch](20261225-a-change-of-permissions-alone-is-not-noticed-by-a-file-watch.md) | A change of permissions alone is not noticed by a file watch | fixed |
