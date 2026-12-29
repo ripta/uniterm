@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-11
-**Updated:** 2026-12-23
+**Updated:** 2026-12-28
 
 ## Dependencies
 
@@ -1179,6 +1179,8 @@ and `next-raw-events`. The measurements and the best guesses are in the Decision
 - Not tested end to end: a worker reply past the frontend's 128 KiB frame parse limit, which the frontend drops and the
   call then times out, and the 8 MiB aggregate with a real run (the unit test injects a small one).
 
+Changed by the user on 2026-12-28; see Decision Log.
+
 ## Decision Log
 
 - 2026-11-11: Drafted from the findings note `spec/reports/20261111-wkwebview-automation-vs-cdp.md`, after UTERM-019.
@@ -1970,6 +1972,12 @@ and `next-raw-events`. The measurements and the best guesses are in the Decision
      build's entry and keeps the others.
   2. `scripts/private-webkit-signatures.sh` reports a Mac's classes and selectors against the table, with no Xcode.
      Reports so far are in `spec/private-webkit-signature-reports.md`.
+- 2026-12-28: Changed by the user. Raw drift: only a raw command that drifted is refused, and the rest of raw goes on.
+  Raw stays off only when `Runtime.releaseObjectGroup` drifted, since ending raw needs it. Before, any mismatch failed
+  the raw attach, by best guess 5 of the 2026-12-01 entry for M9. macOS 27.3 dropped `Canvas.requestNode` and
+  `Canvas.requestClientNodes`, which turned all of raw off there. As built, a command that is missing, or whose
+  signature differs, is refused as `webkit-changed` before anything is sent, and the smoke driver records it by name
+  and goes on.
 
 ## References
 

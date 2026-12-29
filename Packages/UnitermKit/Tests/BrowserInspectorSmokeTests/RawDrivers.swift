@@ -103,7 +103,10 @@ extension WebKitSmokeTests {
         return (value as? String) ?? ""
       }
 
-      check(connection.rawProblems.isEmpty, "live registry differs: \(connection.rawProblems)")
+      measured.append(
+        connection.rawDrift.isEmpty
+          ? "every admitted command as the table has it"
+          : "refused as drifted: \(connection.rawDrift.keys.sorted().joined(separator: ", "))")
 
       let registered = await front(
         """

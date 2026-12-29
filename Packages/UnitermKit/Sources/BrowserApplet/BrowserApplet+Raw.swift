@@ -102,6 +102,9 @@ extension BrowserApplet {
     }
 
     let control = try rawControl(owned)
+
+    if let drifted = control.drift(of: method) { throw Self.rawRefusal(of: drifted) }
+
     let handle = try results.reserve(
       owner: caller, tab: owned.id, kind: command.callerKind, holding: Self.rawReservation)
 

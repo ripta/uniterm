@@ -124,9 +124,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// Receives what the raw lane discarded, by reason.
   var rawLossHandler: (@MainActor (_ reason: String, _ count: Int) -> Void)?
 
-  /// What the live frontend's registrations lack of the raw table, by item. A frontend that
-  /// drifted fails raw readiness only, and every other feature goes on.
-  public internal(set) var rawProblems: [String] = []
+  /// Each raw command the live frontend registers differently from the table, with what differs.
+  /// Such a command is refused, and every other command and feature goes on.
+  var rawDrift: [String: String] = [:]
 
   /// The signature of each raw command the adapter expects. A test sets a different one to make
   /// the frontend look as if it drifted.
@@ -383,7 +383,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
     if !problems.isEmpty { throw InspectorError.metadataMismatch(problems) }
 
-    rawProblems = InspectorRawAdmission.mismatches(
+    rawDrift = InspectorRawAdmission.drift(
       live: ready.registrations.raw, expected: rawExpectations)
 
     guard try inspector.inspectedView() === inspected else { throw InspectorError.notInspectedView }
@@ -754,8 +754,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
       throw endRevalidation(session, InspectorError.metadataMismatch(problems))
     }
 
-    rawProblems = InspectorRawAdmission.mismatches(
-      live: registrations.raw, expected: rawExpectations)
+    rawDrift = InspectorRawAdmission.drift(live: registrations.raw, expected: rawExpectations)
 
     try await validate(session, target: target, epoch: epoch)
 

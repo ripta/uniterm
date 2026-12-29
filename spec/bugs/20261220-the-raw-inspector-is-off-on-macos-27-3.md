@@ -1,6 +1,7 @@
 # The raw inspector is off on macOS 27.3
 
-**Status:** open
+**Status:** fixed 2026-12-28
+**Fixed:** 2026-12-28. Tested with simulated drift, not on macOS 27.3, since no machine here runs it. See "Resolution".
 
 ## Observed
 
@@ -35,3 +36,17 @@ This needs a design call:
 ## Workarounds
 
 On macOS 27.3, use the named commands, such as `evaluate-on-frame`, which do not go through the raw table.
+
+## Resolution
+
+Raw access starts when some admitted commands are missing or changed, and only those are refused. `send-raw` answers
+`method-refused:webkit-changed` at once, with what differs. Raw access still fails to start, with `raw-drift`, when
+`Runtime.releaseObjectGroup` is the one that changed, since nothing else releases what raw calls make.
+
+"Stop turning private browser features off by macOS version" had already kept the compatibility record from turning
+raw off. The check when raw starts still did. The record's entry for 27.3 stays a fail until the smoke tests run there
+again, and it turns nothing off.
+
+The change is in `InspectorRawAdmission.swift`, `InspectorConnection.swift`, `InspectorConnection+Raw.swift`,
+`InspectorTabSession.swift`, `InspectorRaw.swift`, and `BrowserApplet+Raw.swift`.
+`testACommandThatDriftedIsRefusedAloneAndTheRestAnswer` failed before it.

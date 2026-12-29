@@ -1,11 +1,11 @@
 import AppKit
-import BrowserInspector
 import BrowserTestSupport
 import WebKit
 import XCTest
 
 @testable import AppletKit
 @testable import BrowserApplet
+@testable import BrowserInspector
 
 /// A controller's raw protocol against real web views and the hidden inspector, through shared
 /// dispatch, and the raw ring and hub on their own. Each test names the contract it pins.
@@ -226,6 +226,39 @@ final class BrowserRawTests: XCTestCase {
 
     XCTAssertNotNil(answer["channels"])
     XCTAssertTrue(owned.watchesRaw)
+  }
+
+  /// Catches a command this WebKit dropped that answers a handle, or a refusal that does not say
+  /// why. The refusal comes at once and names the command, and the next call works.
+  func testACommandThisWebKitDroppedIsRefusedAtOnceAndTheSessionGoesOn() async throws {
+    let harness = try await make()
+    let driver = controller(harness)
+    let (tab, owned) = try await opened(driver)
+
+    try await started(driver, tab)
+
+    let connection = try XCTUnwrap(owned.inspectorSession?.live)
+
+    connection.rawDrift["Canvas.requestNode"] =
+      "raw command Canvas.requestNode is not registered for the page target"
+
+    let denied = driver.error(
+      driver.send(
+        "send-raw",
+        ["method": .string("Canvas.requestNode"), "params": .object(["canvasId": .string("1")])],
+        on: tab))
+
+    XCTAssertEqual(denied?.code, .refused)
+    XCTAssertTrue(
+      denied?.message.hasPrefix("method-refused:webkit-changed") ?? false,
+      "\(String(describing: denied))")
+    XCTAssertTrue(
+      denied?.message.contains("Canvas.requestNode is not registered") ?? false,
+      "\(String(describing: denied))")
+
+    let answer = try await raw(driver, tab, "Console.getLoggingChannels")
+
+    XCTAssertNotNil(answer["channels"])
   }
 
   /// Catches a result past the inline size that crosses as one piece, and a read that loses bytes.

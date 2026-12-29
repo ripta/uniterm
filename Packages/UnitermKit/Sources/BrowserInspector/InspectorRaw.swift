@@ -56,6 +56,12 @@ public final class RawControl {
     try await connection.rawSubscribe(to: events)
   }
 
+  /// Why this WebKit's registration of `method` keeps it from being sent, or nil when it matches
+  /// the table.
+  public func drift(of method: String) -> RawFailure? {
+    session.live?.rawDrift[method].map { .drifted($0) }
+  }
+
   /// Sends one raw command and returns the reply's JSON.
   ///
   /// A result past the inline size asks `reserve` for room before the host pulls it. A false answer

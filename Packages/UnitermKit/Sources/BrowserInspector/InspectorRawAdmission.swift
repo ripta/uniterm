@@ -64,6 +64,9 @@ public enum RawFailure: Error, Equatable, Sendable, CustomStringConvertible {
   case objectRefused
   case workerRefused(String)
 
+  /// The running WebKit no longer registers the command, or registers it with other parameters.
+  case drifted(String)
+
   public var name: String {
     switch self {
     case .refused(let reason): return "method-refused:\(reason.rawValue)"
@@ -72,6 +75,7 @@ public enum RawFailure: Error, Equatable, Sendable, CustomStringConvertible {
     case .needsBrowserScript: return "needs-browser-script"
     case .objectRefused: return "object-refused"
     case .workerRefused: return "worker-refused"
+    case .drifted: return "method-refused:webkit-changed"
     }
   }
 
@@ -88,6 +92,8 @@ public enum RawFailure: Error, Equatable, Sendable, CustomStringConvertible {
         + "navigate"
     case .objectRefused: return "an object id has a format the frontend does not know"
     case .workerRefused(let why): return "the worker is refused: \(why)"
+    case .drifted(let why):
+      return "the command is refused, since WebKit changed on this version of macOS: \(why)"
     }
   }
 }
@@ -521,21 +527,25 @@ public enum InspectorRawAdmission {
     return lines.joined(separator: "\n")
   }
 
-  /// The live signature of each admitted command the table expects the frontend to register.
-  /// Anything that differs is drift, and fails raw readiness only.
-  static func mismatches(live: [String: String?], expected: [String: String] = signatures)
-    -> [String]
-  {
-    var found: [String] = []
+  /// The command that ends what raw calls made. Raw does not start without it, since nothing else
+  /// releases their objects.
+  static let resetMethod = "Runtime.releaseObjectGroup"
 
-    for name in expected.keys.sorted() {
-      guard let entry = live[name], let signature = entry else {
-        found.append("raw command \(name) is not registered for the page target")
+  /// Each admitted command whose live registration differs from the table, with what differs. A
+  /// drifted command is refused alone, since the table's reading of it no longer holds.
+  static func drift(live: [String: String?], expected: [String: String] = signatures)
+    -> [String: String]
+  {
+    var found: [String: String] = [:]
+
+    for (name, signature) in expected {
+      guard let entry = live[name], let registered = entry else {
+        found[name] = "raw command \(name) is not registered for the page target"
         continue
       }
 
-      if signature != expected[name] {
-        found.append("raw command \(name) is (\(signature)), expected (\(expected[name] ?? ""))")
+      if registered != signature {
+        found[name] = "raw command \(name) is (\(registered)), expected (\(signature))"
       }
     }
 

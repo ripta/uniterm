@@ -206,31 +206,32 @@ final class RawProtocolTests: XCTestCase {
 
     for (name, signature) in InspectorRawAdmission.signatures { live[name] = signature }
 
-    XCTAssertEqual(InspectorRawAdmission.mismatches(live: live), [])
+    XCTAssertEqual(InspectorRawAdmission.drift(live: live), [:])
 
     live["DOM.querySelector"] = .some("nodeId:number,selector:string,extra:number")
     live["Runtime.evaluate"] = .some(nil)
 
-    let found = InspectorRawAdmission.mismatches(live: live)
+    let found = InspectorRawAdmission.drift(live: live)
 
-    XCTAssertEqual(found.count, 2, "\(found)")
-    XCTAssertTrue(found.contains { $0.contains("DOM.querySelector") })
-    XCTAssertTrue(found.contains { $0.contains("Runtime.evaluate is not registered") })
+    XCTAssertEqual(found.keys.sorted(), ["DOM.querySelector", "Runtime.evaluate"])
+    XCTAssertTrue(found["DOM.querySelector"]?.contains("extra:number") ?? false, "\(found)")
+    XCTAssertTrue(found["Runtime.evaluate"]?.contains("is not registered") ?? false, "\(found)")
   }
 
   /// The real frontend registers what the table expects. A change in WebKit that moves a signature
-  /// would show here as a problem, and fail raw readiness alone.
+  /// would show here. The two canvas commands are the ones WebKit 22626 no longer registers.
   func testTheLiveFrontendMatchesTheTable() async throws {
     let rig = try await rig()
 
-    XCTAssertEqual(rig.connection.rawProblems, [])
+    let known: Set<String> = ["Canvas.requestNode", "Canvas.requestClientNodes"]
+
+    XCTAssertEqual(rig.connection.rawDrift.filter { !known.contains($0.key) }, [:])
     await finish(rig)
   }
 
-  /// Catches a raw readiness failure that takes the rest of the session with it. A drifted
-  /// expectation fails the raw attach with its reason, and a console watch on the same view keeps
-  /// delivering.
-  func testDriftFailsRawReadinessOnlyAndTheConsoleWatchKeepsDelivering() async throws {
+  /// Catches a WebKit that drops or changes one command and takes all of raw with it. The changed
+  /// command is refused by name before anything is sent, and the other commands answer.
+  func testACommandThatDriftedIsRefusedAloneAndTheRestAnswer() async throws {
     let server = try await FixtureServer.start(handler: Self.pages)
 
     defer { server.stop() }
@@ -242,6 +243,56 @@ final class RawProtocolTests: XCTestCase {
     var drifted = InspectorRawAdmission.signatures
 
     drifted["DOM.querySelector"] = "nodeId:string,selector:string"
+    drifted["Canvas.noLongerRegistered"] = "canvasId:string"
+
+    let session = InspectorTabSession(
+      view: fixture.webView, timeouts: .init(), makeLink: nil, rawExpectations: drifted)
+    let control: RawControl
+
+    do {
+      control = try await RawControl.start(
+        on: fixture.webView, gate: gate, session: session, onEvent: { _ in }, onLoss: { _, _ in },
+        onEnd: { _ in })
+    } catch let failure as InspectorStartFailure {
+      return XCTFail("raw did not start: \(failure.end)")
+    }
+
+    do {
+      _ = try await control.send(
+        method: "DOM.querySelector", paramsJSON: #"{"nodeId":1,"selector":"p"}"#, worker: nil,
+        activation: .none, script: true)
+
+      XCTFail("a drifted command was sent")
+    } catch let error as RawError {
+      XCTAssertEqual(error, .refused("method-refused:webkit-changed"))
+    }
+
+    let data = try await control.send(
+      method: "Runtime.evaluate", paramsJSON: #"{"expression":"pagev","returnByValue":true}"#,
+      worker: nil, activation: .none, script: true)
+    let answer = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+    XCTAssertEqual(
+      ((answer["result"] as? [String: Any])?["value"] as? NSNumber)?.intValue, 7)
+
+    await control.stop()
+  }
+
+  /// Catches raw access that starts with no way to release what its calls make, and a raw failure
+  /// that takes the rest of the session with it. A drifted reset command fails the raw attach with
+  /// its reason, and a console watch on the same view keeps delivering.
+  func testADriftedResetFailsRawOnlyAndTheConsoleWatchKeepsDelivering() async throws {
+    let server = try await FixtureServer.start(handler: Self.pages)
+
+    defer { server.stop() }
+
+    let fixture = InspectorFixture()
+
+    await fixture.load(url: server.url("/"))
+
+    var drifted = InspectorRawAdmission.signatures
+
+    drifted["Runtime.releaseObjectGroup"] = "objectGroup:number"
 
     let session = InspectorTabSession(
       view: fixture.webView, timeouts: .init(), makeLink: nil, rawExpectations: drifted)
@@ -259,7 +310,7 @@ final class RawProtocolTests: XCTestCase {
     } catch let failure as InspectorStartFailure {
       guard case .connectFailed(let why) = failure.end else { return XCTFail("\(failure)") }
 
-      XCTAssertTrue(why.contains("raw-drift") && why.contains("DOM.querySelector"), why)
+      XCTAssertTrue(why.contains("raw-drift") && why.contains("Runtime.releaseObjectGroup"), why)
     }
 
     _ = try? await fixture.webView.evaluateJavaScript("console.log('after'); 0")
