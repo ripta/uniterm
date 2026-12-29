@@ -1,6 +1,7 @@
 # A slow screenshot copy may overwrite something copied after it was asked for
 
-**Status:** open
+**Status:** fixed 2026-12-28
+**Fixed:** 2026-12-28
 **Estimate:** small; no open design decisions
 **Observed:** 2026-12-23, while checking the terminal's copy commands against the ADRs
 
@@ -66,3 +67,14 @@ and names this bug. Fixing this does not need the ADR.
 - Regression test: the probe above. Add a case where a held earlier copy is released after the clipboard changed.
 - Checks: package classes `ScreenshotCommandTests`, `ScreenshotSaveTests`, `BrowserScreenshotTests`, and
   `ProgramCaptureTests`. No UI test runs a Copy, so no UI class checks this.
+
+## Fix note, 2026-12-28
+
+A Copy Screenshot reads the pasteboard's `changeCount` when its capture begins. It writes only when the count has not
+moved since, whether it writes at once or after being held behind a later copy. A skipped copy posts a warning:
+"Nothing was copied. The clipboard changed while the screenshot of “NAME” was being taken." A copy that a later
+screenshot replaced stays silent. A failed pasteboard write of uniterm's own does not count as a change for the held
+and pending copies.
+
+Changed: `Screenshots/ScreenshotService.swift`, `MainWindowController+Screenshots.swift`,
+`ScreenshotCommandTests.swift`, and `ScreenshotSaveTests.swift`.

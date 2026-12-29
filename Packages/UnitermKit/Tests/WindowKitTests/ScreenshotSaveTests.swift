@@ -360,7 +360,10 @@ final class ScreenshotSaveTests: XCTestCase {
     var wrote = false
 
     let elapsed = ContinuousClock().measure {
-      large.deliverCopy(png, sequence: 1) { wrote = true }
+      large.deliverCopy(
+        png, turn: ScreenshotCopyTurn(sequence: 1, changeCount: pasteboard.changeCount),
+        skipped: {}
+      ) { wrote = true }
     }
 
     XCTAssertTrue(wrote)
