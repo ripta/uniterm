@@ -235,3 +235,4 @@
 | [20261228-a-data-pane-does-not-say-that-the-open-files-together-reached-the-memory-limit](20261228-a-data-pane-does-not-say-that-the-open-files-together-reached-the-memory-limit.md) | A data pane does not say that the open files together reached the memory limit | open |
 | [20261228-a-one-line-text-tab-says-1-lines](20261228-a-one-line-text-tab-says-1-lines.md) | A one-line Markdown file says "1 lines" in the status bar, and a one-character file "1 characters" (traced) | open |
 | [20261228-a-skipped-test-resets-a-flaky-test-streak](20261228-a-skipped-test-resets-a-flaky-test-streak.md) | A skipped test resets a flaky-test streak in `flaky-clean-runs.py` | open |
+| [20261228-a-screenshot-copy-that-cannot-write-the-clipboard-says-nothing](20261228-a-screenshot-copy-that-cannot-write-the-clipboard-says-nothing.md) | A screenshot copy that cannot write the clipboard says nothing (traced, never seen) | open |
