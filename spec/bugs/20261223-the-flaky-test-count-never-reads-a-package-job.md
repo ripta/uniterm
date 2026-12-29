@@ -1,6 +1,10 @@
 # The flaky-test count never reads a package job
 
-**Status:** open
+**Status:** fixed 2026-12-28
+**Fixed:** 2026-12-28. `wants` in `scripts/flaky-clean-runs.py` now takes every job whose name starts with
+`package`, so the logs of `package (0)` and `package (1)` are read, and runs from before the split still are. A
+package test entry's streak now counts the runs since the split. The counter cases in `scripts/test-ci.sh` name the
+jobs as CI does, and keep one run with a plain `package` job. Before the fix they read `WAITING: 1 of 3`.
 **Estimate:** small; no open design decisions
 **Observed:** 2026-12-23, by reading the code during a design review
 
@@ -10,7 +14,8 @@
 package test it requires `job["name"] == "package"`. CI's package job is a matrix of two, and GitHub names its jobs
 `package (0)` and `package (1)`. Pull request 305's checks list both names. No job is named `package`.
 
-So no package job's log is read, and the clean-run streak of a package test entry cannot advance. The UI side uses
+So the log of no package job from after the split is read, and runs since then do not advance the streak of a package
+test entry. Runs from before the split, whose job is named `package`, are still read. The UI side uses
 `startswith("app")`, which matches `app (0)` and the others.
 
 That the streaks do in fact stand still was run on 2026-12-28. See "Confirmed" below.
@@ -54,9 +59,10 @@ standing in for the fix and N 1.
 
 Yes. `spec/flaky-tests.md`, "Rule", says `make ci-waiting-evidence` reports an entry's streak and says FIRED at 3N. The
 docstring of `scripts/flaky-clean-runs.py` says package tests are judged from the package job's log. Six entries with a
-Count line name package tests, and their streaks stay at 0. Whoever runs `make ci-waiting-evidence` sees that,
-including each `/work-queue` run. The error never moves an entry to Fixed too early. Nothing says it is meant: the
-match predates the split of the package job into two.
+Count line name package tests, and no run since the split advances their streaks. A streak can stand still above 0,
+since runs from before the split are still read. Whoever runs `make ci-waiting-evidence` sees that, including each
+`/work-queue` run. The error never moves an entry to Fixed too early. Nothing says it is meant: the match predates the
+split of the package job into two.
 
 ## Triage
 

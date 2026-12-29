@@ -3388,10 +3388,24 @@ counter_run() {
   printf '{"id":%s,"run_attempt":%s,"head_sha":"%s","created_at":"2026-12-02T00:00:00Z"}' "$1" "$2" "$3"
 }
 
+counter_job() {
+  printf '{"id":%s,"name":"%s","conclusion":"failure","status":"completed","run_attempt":%s,"completed_at":"2026-12-02T00:%s:00Z"}' \
+    "$1" "$2" "$3" "$4"
+}
+
+# CI names its two package jobs by shard. The entry's tests run in one, under the given id, and the
+# other's log names none of them.
 counter_jobs() {
   local run="$1" attempt="$2" job="$3" carried="${4:-$2}" minute="$5"
-  printf '{"jobs":[{"id":%s,"name":"package","conclusion":"failure","status":"completed","run_attempt":%s,"completed_at":"2026-12-02T00:%s:00Z"}]}' \
-    "$job" "$carried" "$minute" >"$counter/jobs-$run-$attempt.json"
+  printf '{"jobs":[%s,%s]}' "$(counter_job "$((job + 1))" "package (0)" "$carried" "$minute")" \
+    "$(counter_job "$job" "package (1)" "$carried" "$minute")" >"$counter/jobs-$run-$attempt.json"
+  counter_log "$((job + 1))" "BazTests testC passed"
+}
+
+# A run from before the package tests were split holds one job with no shard in its name.
+counter_jobs_unsplit() {
+  local run="$1" attempt="$2" job="$3" carried="${4:-$2}" minute="$5"
+  printf '{"jobs":[%s]}' "$(counter_job "$job" package "$carried" "$minute")" >"$counter/jobs-$run-$attempt.json"
 }
 
 counter_log() {
@@ -3413,7 +3427,7 @@ counter_jobs 2 1 201 1 02
 counter_log 201 "FooTests testA started" "FooTests testA passed" "FooTests testB passed"
 counter_jobs 3 1 301 1 03
 counter_log 301 "FooTests testA failed" "FooTests testB passed"
-counter_jobs 4 1 401 1 04
+counter_jobs_unsplit 4 1 401 1 04
 counter_log 401 "FooTests testA passed" "FooTests testB passed"
 counter_jobs 5 1 501 1 05
 counter_log 501 "FooTests testA passed"
@@ -3452,7 +3466,7 @@ expect_counter() {
 counter_runs "1:1:old 2:1:new 3:1:new 4:1:new 5:1:new 6:1:new 7:2:new 8:1:new"
 expect_counter "three clean runs since the last failure fire N 1" "FIRED: 3 of 3 consecutive clean runs"
 expect_counter "a failure is listed for reading" "read whether it belongs to this entry: run 3 attempt 1: a test failed"
-expect_counter "a log GitHub would not serve is listed" "log GitHub would not serve: run 7 attempt 1, package"
+expect_counter "a log GitHub would not serve is listed" "log GitHub would not serve: run 7 attempt 1, package (1)"
 FAKE_GH_FLAG=unknown expect_counter "a gh that does not know the escape flag still reads the logs" \
   "FIRED: 3 of 3 consecutive clean runs"
 FAKE_GH_FLAG=nohelp expect_counter "a gh whose help query fails still reads the logs" \

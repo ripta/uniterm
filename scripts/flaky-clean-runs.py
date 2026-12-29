@@ -14,7 +14,7 @@ entry moves to Fixed after about 3N consecutive clean runs. The rules are in "Ru
 A run attempt counts only when its head descends from the fix on main. A pull request's runs from before the fix
 landed hold a copy of the fix with another SHA, so they are left out. That can only undercount.
 
-Each attempt of the CI workflow is judged from the logs of the jobs that ran the entry's tests: the package job for
+Each attempt of the CI workflow is judged from the logs of the jobs that ran the entry's tests: the package jobs for
 package tests, and the app shards for UI tests. A job a rerun carried from an earlier attempt counts only in the
 attempt that ran it. Attempts are ordered by when their last job finished.
 
@@ -231,7 +231,7 @@ def wants(job: dict, tests: list[tuple[str, str]]) -> bool:
     ui = any(cls.endswith("UITests") for cls, _ in tests)
     package = any(not cls.endswith("UITests") for cls, _ in tests)
 
-    return (package and job["name"] == "package") or (ui and job["name"].startswith("app"))
+    return (package and job["name"].startswith("package")) or (ui and job["name"].startswith("app"))
 
 
 def count(github: GitHub, entries: list[Entry]) -> None:
