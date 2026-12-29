@@ -2,7 +2,7 @@
 
 **Status:** open
 **Observed:** 2026-12-24
-**Validation:** traced through the code, not run.
+**Estimate:** small; no open design decisions
 
 ## Observed
 
@@ -32,3 +32,39 @@ carried through each edit, since the patcher knows which positions it removed. C
 `locate(_:)` does, catches the rest. Two pins at one coordinate need the carried position.
 
 No design call.
+
+## Triage, 2026-12-28
+
+A temporary package test in the VM reproduced it, with three pins A, B, C in a window and the pin list open. The test
+was removed afterwards.
+
+- B selected, then A removed by the edit a program's `remove-pin` makes: C is selected. Remove Pin is available, and it
+  removed C.
+- A removed with Remove Pin, then run again: B was selected, and it removed B too.
+- B selected, then a redo that removes A: C is selected.
+- B selected with a second pin at B's coordinate after it, then A removed: the second pin is selected.
+
+Corrections to the text above:
+
+- The pin list does not follow the selection. After every redraw it shows none, even when the map keeps the same pin,
+  such as after an unrelated Add Pin. `removePins` empties the list, and the reselect runs before the list is filled.
+  So a second Remove from the list does nothing. This also needs a fix, in the same function.
+- A reload after another program rewrote the file left nothing selected, so reloads are not a route.
+- The patcher does not know which positions an undo or redo removed, so carrying positions through edits is not enough.
+  Comparing only the coordinate would also drop the selection after the user drags the selected pin.
+
+### Is it a bug?
+
+Yes. The comment on `replacePins` (`MapViewerView.swift:825`) says a selected pin "whose ID is still there stays
+selected", and the code does that. But an ID is a file position, not a pin. The patcher says an address "is refused,
+never applied to another pin" (`GeoJSONPatcher.swift:11`), and the pin list promises to keep the selection "on the same
+pin" (`PinListView.swift:117`). The map shows the moved selection, and Cmd-Z brings a removed pin back. Neither makes
+removing a pin the user did not choose intended.
+
+### Fix shape
+
+- Match the selected pin between the old and new pins, in one testable function. A unique stored ID wins
+  (`PinAddressIndex.uniqueIDs`). Else an unchanged pin that matches only one way, in file order. Else, when the count is
+  the same and only its position differs, the pin now there, which is an edit of it. Else select nothing.
+- Select after the list is filled, or select the list's row afterwards, so the two agree
+  (`UTERM-016`: a pin selected on the map is selected in the list).
