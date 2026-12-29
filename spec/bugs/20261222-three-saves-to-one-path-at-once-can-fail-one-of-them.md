@@ -1,6 +1,7 @@
 # A save can fail with "no such file" when several saves replace one path at the same moment
 
-**Status:** open
+**Status:** fixed 2026-12-28
+**Fixed:** 2026-12-28
 **Estimate:** small; no open design decisions. Key the per-file lock without reading the entry's own name through
 `resolvingSymlinksInPath`. See "Triage on 2026-12-28", which replaces "Cause" and "Fix" below.
 **Observed:** 2026-12-22, in a full package run in the UI test VM
@@ -120,3 +121,21 @@ times, and require one key throughout. `target(of:)` needs to be internal for it
 so the unfixed code fails it with high probability and not with certainty. The fixed code cannot fail it.
 
 Check with `FileReplacementTests` and `KeptCopiesTests`. No UI test checks this behavior.
+
+## Fix note
+
+The lock's key now takes the entry name from the URL itself, and follows a link only when `lstat` says it is one, by
+reading the link. It no longer calls `resolvingSymlinksInPath`, which could answer with the staged file's name while
+the file was being swapped. So writes of one uniterm process to one file take turns again. A link to a file that is
+not there yet now shares that file's lock too. `replaceItemAt` stays.
+
+Files: `Packages/UnitermKit/Sources/AtomicFile/TargetLocks.swift` and
+`Packages/UnitermKit/Tests/AtomicFileTests/TargetLocksTests.swift`.
+
+Two uniterm processes, or another program, can still make the path briefly absent for each other.
+
+A reader in the same process can also still find it absent for a moment. With the fix, a temporary probe saw one key
+and never two writes inside the lock. A thread that only ran `lstat` on the path still found nothing there 5 times in
+44 million looks beside 8 writers, over 116,218 saves. Beside 1 writer and 7 more threads running `lstat`, it did so 2
+times in 16 million looks, over 44,984 saves. No save failed. So the expectation that the path always names a whole file
+is not met by this fix. What `replaceItemAt` does inside to cause this was not traced.

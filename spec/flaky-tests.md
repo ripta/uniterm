@@ -1524,10 +1524,13 @@ fixed ones.
   VM failed 5 rounds in 120,000 with 8 writers, and none with 2 or 3. The test runs 8 writers a round, so it fails
   about once in 600 runs on an idle VM. `ScreenshotSaveTests.testTwoSavesToOnePathEachReportTheirOwnResult` drives
   the same code with two saves, which did not fail in the scratch runs.
-- Changed: nothing yet. The fix needs a design call, laid out in
-  `spec/bugs/20261222-three-saves-to-one-path-at-once-can-fail-one-of-them.md`. The test is right, and it stays as it is.
+- Changed: "Ask again when a file changes while a save waits for an answer" made writes of one process to one file
+  take turns, and the test now saves to a new path, which never calls `replaceItemAt`. The turns could still be missed,
+  since the lock's key could take the staged file's name during a replace. The key now comes from the URL itself. See
+  `spec/bugs/20261222-three-saves-to-one-path-at-once-can-fail-one-of-them.md`.
+  `TargetLocksTests.testAFileBeingReplacedKeepsOneKey` covers the key.
 - N: none. No CI attempt has failed this way.
-- Status: open. Seen once, locally. The cause reproduces outside the test, so it is filed as a bug.
+- Status: fixed. Seen once, locally. No CI failure, so it has no N and stays under Potential.
 
 ### `ImageZoomTests`, a wait for sharp zoomed frames that never held
 
