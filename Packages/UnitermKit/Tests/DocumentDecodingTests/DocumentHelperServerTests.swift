@@ -32,6 +32,9 @@ final class DocumentHelperServerTests: XCTestCase {
   override func tearDownWithError() throws {
     app.shutdownAndClose()
     _ = finished.wait(timeout: .now() + 5)
+
+    // XCTest keeps each test case to the end of the run, and its socket with it.
+    app = nil
     try? FileManager.default.removeItem(at: folder)
   }
 

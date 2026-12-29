@@ -95,7 +95,11 @@ extension FolderAccess {
           modified: Double(found.st_mtimespec.tv_sec)
             + Double(found.st_mtimespec.tv_nsec) / 1_000_000_000)
       },
-      scoped: HelperFolderAccess.over(inProcessLookupPool(system)).scoped)
+      scoped: { path, scope, protected, folder, ask in
+        await withInProcessLookups(system) { pool in
+          await HelperFolderAccess.over(pool).scoped(path, scope, protected, folder, ask)
+        }
+      })
   }
 
   private static func withdrawn(_ path: String) -> SourceAccessError {

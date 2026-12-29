@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import HelperWire
+import ProcessTestSupport
 import XCTest
 
 @testable import HelperHost
@@ -61,14 +62,6 @@ final class HelperProcessTests: XCTestCase {
     return (process, reports)
   }
 
-  private func reapAtEnd(_ pid: pid_t) {
-    addTeardownBlock {
-      var status: Int32 = 0
-
-      while waitpid(pid, &status, 0) < 0, errno == EINTR {}
-    }
-  }
-
   /// Catches the end of the connection reported only once the process is gone, or out of order.
   func testAKillReportsTheClosedConnectionAndThenTheExit() throws {
     let (process, reports) = try spawn(.system)
@@ -124,12 +117,13 @@ final class HelperProcessTests: XCTestCase {
     let count = 40
     let before = Self.threadCount()
     var ended: [(HelperProcess, Reports)] = []
+    let held = HeldReaping()
+
+    addTeardownBlock { held.release() }
 
     for _ in 0..<count {
-      let (process, reports) = try spawn(
-        HelperReaping(reap: { _ in nil }, exitDelay: .milliseconds(1)))
+      let (process, reports) = try spawn(held.reaping(exitDelay: .milliseconds(1)))
 
-      reapAtEnd(process.pid)
       process.kill()
       ended.append((process, reports))
     }

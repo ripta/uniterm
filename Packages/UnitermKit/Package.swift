@@ -523,7 +523,7 @@ let package = Package(
     // The one way a package test signals a process that something other than the test reaps. It
     // signals only the process whose pid and start time the test recorded.
     .target(
-      name: "ProcessTestSupport", dependencies: ["ProcessInspection"],
+      name: "ProcessTestSupport", dependencies: ["HelperHost", "ProcessInspection"],
       path: "Tests/ProcessTestSupport"),
     // The one way a package test starts libghostty and builds a terminal engine, and a reader of
     // the environment a terminal's child saw.
@@ -663,6 +663,7 @@ let package = Package(
         "ImageViewerApplet", "ImageViewerModel", "ImageWire", "ImageDecoding", "ImageDecoderHelper",
         "HelperHost", "AppletKit",
         "StatusKit", "Theme", "SourceAccess", "AppletTestSupport", "ImageTestSupport",
+        "ProcessTestSupport",
       ],
       resources: [.copy("Fixtures")]),
     .testTarget(
@@ -686,7 +687,7 @@ let package = Package(
     .target(
       name: "DocumentTestSupport", dependencies: ["TableTestSupport"],
       path: "Tests/DocumentTestSupport"),
-    .testTarget(name: "HelperHostTests", dependencies: ["HelperHost"]),
+    .testTarget(name: "HelperHostTests", dependencies: ["HelperHost", "ProcessTestSupport"]),
     .testTarget(
       name: "DocumentDecodingTests",
       dependencies: ["DocumentDecoding", "DocumentWire", "DocumentTestSupport"]),
