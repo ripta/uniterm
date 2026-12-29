@@ -186,6 +186,13 @@ final class TextTab: ViewerTab {
   /// The helper decoding now, if one is.
   var activeHelperProcessID: pid_t? { job?.processID ?? aside?.helper?.processID }
 
+  /// The files the tab's reads opened, which a program is judged by beside the tab's path.
+  let readTrail = ReadTrail()
+
+  /// The files the images of the tab's Markdown documents opened, which a program's capture is
+  /// judged by as well. They are kept apart, so an image outside a scope hides only the pixels.
+  let imageTrail = ReadTrail()
+
   /// How many characters the shown RTF or Word document holds.
   private(set) var textLength: Int?
 
@@ -822,10 +829,18 @@ final class TextTab: ViewerTab {
   ) async -> Kept? {
     guard let reads = pane?.sources.reads else { return nil }
 
+    let trail = readTrail
+    let shown = [source.url.path, record.path].compactMap { $0 }
+
     do {
       let made = try await reads.read(
         source, as: loadOrigin == .reload ? .renewal : .view,
-        isSelected: { [weak self] in self?.isSelectedTab ?? false }, waiting: driveWaiting, body,
+        isSelected: { [weak self] in self?.isSelectedTab ?? false }, waiting: driveWaiting,
+        { checked, turn in
+          trail.note(checked, for: shown)
+
+          return try body(checked, turn)
+        },
         then: { [weak self] value in
           // The drive's part of a reload is over. What is left decodes and draws.
           self?.endReloadWait(of: generation)
@@ -975,10 +990,11 @@ final class TextTab: ViewerTab {
     let path = file.path
     let limit = limits.maxMarkdownBytes
     let sent = sentByProgram
+    let images = documentImages(at: [path, record.path].compactMap { $0 })
     let result = await readInTurn(source, name: name, format: .markdown, generation: generation) {
       checked, turn in
       MarkdownLoading.load(
-        checked, path: path, limit: limit, sentByProgram: sent,
+        checked, path: path, limit: limit, sentByProgram: sent, images: images,
         isCancelled: { turn.isCancelled })
     }
 
@@ -1008,6 +1024,12 @@ final class TextTab: ViewerTab {
 
       show(markdown: view, document: document, anchor: anchor)
     }
+  }
+
+  /// Where a document read from the files at `paths` notes the images it opens. They are noted
+  /// under the tab's own path too, which is what a capture asks by.
+  func documentImages(at paths: [String]) -> DocumentImages {
+    DocumentImages(trail: imageTrail, sources: paths)
   }
 
   /// The pane's Markdown page. It is built when the first Markdown document opens and stays until

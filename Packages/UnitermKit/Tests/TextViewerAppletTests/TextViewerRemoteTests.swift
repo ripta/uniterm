@@ -989,11 +989,16 @@ final class TextViewerRemoteTests: XCTestCase {
   /// file under the sent folder is the caller's own, so each is shown with no scope.
   func testInlineAndSentContentAreShownToTheCallerThatSentThem() async throws {
     let scratch = try Scratch(self)
-    let sent = scratch.url.appendingPathComponent("sent")
+    let made = scratch.url.appendingPathComponent("sent")
 
-    try FileManager.default.createDirectory(at: sent, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
 
-    let file = try scratch.write("sent/x.md", Data("one two one\n".utf8))
+    _ = try scratch.write("sent/x.md", Data("one two one\n".utf8))
+
+    // The host names its sent folder by the folder's real path.
+    let sent = URL(
+      fileURLWithPath: try XCTUnwrap(RealPath.of(made.path).value), isDirectory: true)
+    let file = sent.appendingPathComponent("x.md")
     let rig = RemoteRig(applet: Harness.applet(startDirectory: scratch.url.path))
 
     rig.access = ReadAccess(scope: nil, controllerSentRoot: sent.path)

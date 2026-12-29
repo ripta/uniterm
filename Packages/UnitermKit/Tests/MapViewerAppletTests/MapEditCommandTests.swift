@@ -173,7 +173,7 @@ final class MapEditCommandTests: XCTestCase {
   }
 
   private func scope(of scratch: GeoScratch) throws -> ReadAccess {
-    ReadAccess(scope: try ReadScope(directories: [scratch.url.path]))
+    try programReadAccess([scratch.url.path])
   }
 
   // MARK: Edits are the user's edits

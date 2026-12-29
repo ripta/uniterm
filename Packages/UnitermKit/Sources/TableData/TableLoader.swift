@@ -92,6 +92,10 @@ public struct TableRead: Sendable {
 
   /// Gives the read its turn on a drive, and says what a path holds.
   let sources: SourceResolver
+
+  /// Where the read notes the file it opened.
+  let trail: ReadTrail
+
   let isSelected: @MainActor () -> Bool
   let waiting: DriveWaiting?
 
@@ -141,6 +145,9 @@ public enum TableLoader {
           try await sources.reads.read(
             file, as: read.kind, isSelected: read.isSelected, waiting: read.waiting
           ) { checked, turn in
+            // Noted before the first row, so no row is ever shown ahead of it.
+            read.trail.note(checked, for: [url.path])
+
             loadBlocking(
               .file(url, sheet: sheet), lease: lease, pageTarget: target, limits: .standard,
               checked: checked, pages: pages, isCancelled: { turn.isCancelled }

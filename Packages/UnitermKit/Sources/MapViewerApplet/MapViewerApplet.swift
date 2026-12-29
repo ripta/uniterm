@@ -82,6 +82,9 @@ final class MapTab: ViewerTab {
   /// new control generation, and when the tab drops its document.
   private(set) lazy var listings = MapPinListings(currentPath: { [weak self] in self?.record.path })
 
+  /// The files the tab's reads opened, which a program is judged by beside the tab's path.
+  let readTrail = ReadTrail()
+
   private(set) var opening: Task<Void, Never>?
   private var openGeneration = 0
 
@@ -928,6 +931,9 @@ final class MapTab: ViewerTab {
 
     defer { if holdsSlot { gate?.leave() } }
 
+    let trail = readTrail
+    let shown = [path, source.url.path]
+
     let found: Result<Data, GeoJSONFileError>
 
     do {
@@ -936,7 +942,9 @@ final class MapTab: ViewerTab {
           source, as: kind, isSelected: { [weak self] in self?.isSelectedTab ?? false },
           waiting: driveWaiting,
           { checked, turn in
-            RegularFile.readAll(
+            trail.note(checked, for: shown)
+
+            return RegularFile.readAll(
               checked, path: path, limit: limits.maxBytes, into: held,
               isCancelled: { turn.isCancelled })
           },

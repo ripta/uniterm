@@ -77,7 +77,7 @@ extension MapTab {
     let arguments = command.arguments
 
     if Self.editCommands.contains(command.name) {
-      guard command.access.mayShow(source: record.path) else {
+      guard mayShow(record.path, to: command.access) else {
         throw ControlDispatcher.unreadable
       }
     }
@@ -111,6 +111,12 @@ extension MapTab {
 
   static let editCommands: Set<String> = ["add-pin", "remove-pin", "clear-pins", "set-pins"]
 
+  /// Whether the caller may be told of `path`, and of every file the tab read there.
+  private func mayShow(_ path: String?, to access: ReadAccess) -> Bool {
+    access.mayShow(source: path)
+      && readTrail.realPaths(of: path).allSatisfy { access.mayShow(source: $0) }
+  }
+
   // MARK: Commands
 
   /// Snapshots the document for the caller's listing and answers at once with its handle. The
@@ -123,7 +129,7 @@ extension MapTab {
       throw AppletCommandError(.refused, "a listing belongs to a program's grant")
     }
 
-    guard command.access.mayShow(source: record.path) else { throw ControlDispatcher.unreadable }
+    guard mayShow(record.path, to: command.access) else { throw ControlDispatcher.unreadable }
 
     if editBlock == .opening { throw Self.error(for: .blocked(.opening)) }
 
@@ -146,7 +152,8 @@ extension MapTab {
     let access = command.access
 
     return try listings.read(
-      handle: handle, offset: offset, for: command.caller, mayShow: { access.mayShow(source: $0) })
+      handle: handle, offset: offset, for: command.caller,
+      mayShow: { [weak self] in self?.mayShow($0, to: access) ?? false })
   }
 
   /// Puts a pin on the map, or changes one. A stored ID names the pin, and a pin with that ID is
@@ -385,7 +392,7 @@ extension MapTab {
       "source": .string("file"), "tab": .string(id.replyText),
     ]
 
-    if events.access.mayShow(source: record.path), let address = selectedAddress(of: annotation) {
+    if mayShow(record.path, to: events.access), let address = selectedAddress(of: annotation) {
       fields[address.key] = address.value
     }
 

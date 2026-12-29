@@ -144,6 +144,20 @@ public final class TableSession {
   /// Opens the table's file again, and gives its reads their turns.
   private let sources: SourceResolver
 
+  /// The files the session's reads opened. It outlives a new load, since the sheet list and the
+  /// rows of an earlier read can stay.
+  private let readTrail = ReadTrail()
+
+  /// The real paths of the files the session's rows may come from, read as `path` or as the
+  /// session's own path.
+  public func realPaths(readAs path: String?) -> [String] {
+    var own: String?
+
+    if case .file(let url, _)? = source { own = url.path }
+
+    return readTrail.realPaths(of: path) + readTrail.realPaths(of: own)
+  }
+
   /// Told when a read must wait for a place on its file's drive.
   public var waiting: DriveWaiting?
 
@@ -290,7 +304,7 @@ public final class TableSession {
     run(
       TableRead(
         content: content, lease: lease, pageTarget: pageTarget,
-        kind: isResume ? .resumedTableLoad : .tableLoad, sources: sources,
+        kind: isResume ? .resumedTableLoad : .tableLoad, sources: sources, trail: readTrail,
         isSelected: { [weak self] in self?.isSelected ?? false }, waiting: waiting))
   }
 

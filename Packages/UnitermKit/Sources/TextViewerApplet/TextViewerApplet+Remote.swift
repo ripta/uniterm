@@ -110,7 +110,10 @@ extension TextViewerApplet: AppletCommandHandling {
 
       return try remote.wait(
         for: Int(number), milliseconds: milliseconds,
-        mayShow: { [weak self] in self?.mayShow(access, tab: id) ?? false })
+        mayShow: { [weak self] madeFrom in
+          madeFrom.allSatisfy { access.mayShow(source: $0) }
+            && self?.mayShow(access, tab: id) ?? false
+        })
 
     default:
       throw AppletCommandError(.unknownCommand, "the viewer has no such command")
@@ -340,6 +343,12 @@ extension TextViewerApplet: UserFileSourcing {
   public var userFileSource: String? { selected.record.path }
 
   public func userFileSource(of tab: AppletTabID) -> String? { tabByID[tab]?.record.path }
+
+  public func userFileRealPaths(of tab: AppletTabID) -> [String] {
+    guard let tab = tabByID[tab] else { return [] }
+
+    return tab.readTrail.realPaths(of: tab.record.path)
+  }
 
   /// The tab bar a capture draws, so the titles of tabs the caller may not read can be blanked.
   public var captureTabBar: AppletTabBar? { publishedTabs.showsBar ? container.tabBar : nil }

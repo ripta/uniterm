@@ -125,7 +125,20 @@ final class ImageTab: ViewerTab {
   var types: SupportedImageTypes { pane?.types ?? SupportedImageTypes() }
   var phase = Phase.empty
 
-  var folder: OpenedFolder?
+  var folder: OpenedFolder? {
+    didSet {
+      guard let folder, let path = record.path else { return }
+
+      // A folder that may hold a link is noted as the empty path when the system named none,
+      // which no read scope holds.
+      readFolders[path, default: []].insert(folder.realPath ?? "")
+    }
+  }
+
+  /// The real paths of the folders listed as each source path. The names the tab shows come from
+  /// them, and a link left at the path leads a listing anywhere.
+  private(set) var readFolders: [String: Set<String>] = [:]
+
   var openFile: OpenedImageFile?
   var listing = ImageListing(sort: .name)
   var folderNotListed = false

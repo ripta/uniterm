@@ -608,7 +608,8 @@ extension ImageTab {
         }
 
         self.folder = OpenedFolder(
-          SourceFolder(path: folderPath, identity: found.identity), access: sources.folders)
+          SourceFolder(path: folderPath, identity: found.identity), access: sources.folders,
+          realPath: found.realPath)
         self.dropPrefetched()
         self.startScan(reload: true, ask: ask)
 

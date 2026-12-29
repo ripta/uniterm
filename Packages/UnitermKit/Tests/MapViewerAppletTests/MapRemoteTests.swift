@@ -498,7 +498,7 @@ final class MapRemoteTests: XCTestCase {
 
     XCTAssertEqual(recorder.events.last?.data, marker, "no access, no address")
 
-    recorder.readAccess = ReadAccess(scope: try ReadScope(directories: [scratch.url.path]))
+    recorder.readAccess = try programReadAccess([scratch.url.path])
     select("0:0", 20, 10)
 
     XCTAssertEqual(

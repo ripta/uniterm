@@ -45,13 +45,14 @@ final class TextViewerRemote {
     let reply: PendingReply
     let cancelTimer: @MainActor () -> Void
 
-    /// Asked when the reply is built. False hides what came from the pane's file. It holds the
+    /// Asked when the reply is built, with the files the result was made from. False hides what
+    /// came from a file. It holds the
     /// access the caller had when it began to wait, and asks the pane for its source again. A
     /// controller's power can grow while it waits and can never shrink short of ending its run,
     /// which fails the wait. A driver's read grant can end while its run goes on, so the
     /// dispatcher fails a wait built under it when the grant ends. Either way the held access is
     /// never wider than the caller's own.
-    let mayShow: @MainActor () -> Bool
+    let mayShow: @MainActor ([String]) -> Bool
   }
 
   private(set) var table = RemoteHandleTable()
@@ -59,6 +60,13 @@ final class TextViewerRemote {
 
   private var waiters: [Int: [Waiter]] = [:]
   private var nextSerial = 0
+
+  /// The user's files a tab holds content of now. The pane answers it.
+  var filesHeld: @MainActor (AppletTabID) -> [String] = { _ in [] }
+
+  /// The files each ended handle's result was made from. A tab can hold another file, or a
+  /// program's own text, by the time the result is asked for.
+  private var madeFrom: [Int: [String]] = [:]
 
   func hasRoom(for tab: AppletTabID?) -> Bool { table.hasRoom(for: tab) }
 
@@ -98,10 +106,19 @@ final class TextViewerRemote {
   func settle(_ id: Int, _ outcome: RemoteOutcome) {
     guard table.settle(id, outcome), let entry = table.entry(id) else { return }
 
+    madeFrom = madeFrom.filter { table.entry($0.key) != nil }
+    madeFrom[id] = entry.tab.map(filesHeld) ?? []
+
     for waiter in waiters.removeValue(forKey: id) ?? [] {
       waiter.cancelTimer()
-      waiter.reply.complete(RemoteHandleTable.reply(for: entry, redacted: !waiter.mayShow()))
+      waiter.reply.complete(reply(for: entry, id, mayShow: waiter.mayShow))
     }
+  }
+
+  private func reply(
+    for entry: RemoteHandleTable.Entry, _ id: Int, mayShow: @MainActor ([String]) -> Bool
+  ) -> JSONValue {
+    RemoteHandleTable.reply(for: entry, redacted: !mayShow(madeFrom[id] ?? []))
   }
 
   /// Ends the load a command started, if one is running. A load nobody asked for by command has no
@@ -120,16 +137,16 @@ final class TextViewerRemote {
   ///
   /// `mayShow` says whether the waiting caller may see what came from the pane's file. It is asked
   /// when the reply is built, so a pane whose source changed while the caller waited is judged by
-  /// the source it shows then.
+  /// the source it shows then, and by the files the result was made from.
   func wait(
-    for id: Int, milliseconds: Int, mayShow: @escaping @MainActor () -> Bool
+    for id: Int, milliseconds: Int, mayShow: @escaping @MainActor ([String]) -> Bool
   ) throws(AppletCommandError) -> AppletCommandReply {
     guard let entry = table.entry(id) else {
       throw AppletCommandError(.notFound, "there is no result under that handle")
     }
 
     guard !entry.isSettled else {
-      return .immediate(RemoteHandleTable.reply(for: entry, redacted: !mayShow()))
+      return .immediate(reply(for: entry, id, mayShow: mayShow))
     }
 
     guard milliseconds > 0 else { return .immediate(RemoteHandleTable.pendingReply) }
@@ -168,6 +185,7 @@ final class TextViewerRemote {
     let all = waiters.values.flatMap { $0 }
 
     waiters = [:]
+    madeFrom = [:]
     table = RemoteHandleTable()
 
     for waiter in all {

@@ -186,7 +186,8 @@ public enum SourceLoader {
       if opening.isFolder {
         let folder = SourceFolder(path: path, identity: opening.identity)
 
-        return .success(.folder(OpenedFolder(folder, access: sources.folders)))
+        return .success(
+          .folder(OpenedFolder(folder, access: sources.folders, realPath: opening.realPath)))
       }
 
       guard let file = OpenedImageFile(opening, path: path) else {

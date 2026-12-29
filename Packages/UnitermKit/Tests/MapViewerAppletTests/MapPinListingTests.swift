@@ -208,7 +208,7 @@ final class MapPinListingTests: XCTestCase {
     applet.replaceSource(with: file, startDirectory: scratch.url.path)
     await applet.opening?.value
 
-    access = ReadAccess(scope: try ReadScope(directories: [scratch.url.path]))
+    access = try programReadAccess([scratch.url.path])
 
     return applet
   }
@@ -526,8 +526,7 @@ final class MapPinListingTests: XCTestCase {
     XCTAssertEqual(refused.code, .refused)
     XCTAssertFalse(refused.message.contains("away"), refused.message)
 
-    access = ReadAccess(
-      scope: try ReadScope(directories: [inside.url.path, outside.url.path]))
+    access = try programReadAccess([inside.url.path, outside.url.path])
 
     let allowed = read(started.handle, from: applet)
 
@@ -552,7 +551,7 @@ final class MapPinListingTests: XCTestCase {
 
     XCTAssertTrue(saved)
 
-    access = ReadAccess(scope: try ReadScope(directories: [inside.url.path]))
+    access = try programReadAccess([inside.url.path])
 
     let refused = read(started.handle, from: applet)
 
@@ -589,7 +588,7 @@ final class MapPinListingTests: XCTestCase {
     XCTAssertEqual(waiting.code, .refused)
     XCTAssertFalse(waiting.message.contains("away"), waiting.message)
 
-    access = ReadAccess(scope: try ReadScope(directories: [inside.url.path, outside.url.path]))
+    access = try programReadAccess([inside.url.path, outside.url.path])
 
     let later = read(started.handle, from: applet)
 
@@ -652,7 +651,7 @@ final class MapPinListingTests: XCTestCase {
     let file = try scratch.write("places.geojson", GeoFixtures.collection([]))
     let applet = emptyPane()
 
-    access = ReadAccess(scope: try ReadScope(directories: [scratch.url.path]))
+    access = try programReadAccess([scratch.url.path])
 
     applet.replaceSource(with: file, startDirectory: scratch.url.path)
 

@@ -72,11 +72,12 @@ extension ImageTab {
   }
 
   /// The refusal for a program that may read the tab's source but not the image the source opened,
-  /// which a link can lead out of the scope.
+  /// which a link can lead out of the scope. An image the system named no real path for is one no
+  /// scope can be shown to hold.
   fileprivate func imageRefusal(for request: CaptureRequest) -> CaptureFailure? {
-    guard let access = request.caller.readAccess, let real = shot?.realPath,
-      !access.mayShow(source: real)
-    else { return nil }
+    guard let access = request.caller.readAccess, let shot else { return nil }
+
+    if let real = shot.realPath, access.mayShow(source: real) { return nil }
 
     return CaptureFailure(.outsideReadScope)
   }

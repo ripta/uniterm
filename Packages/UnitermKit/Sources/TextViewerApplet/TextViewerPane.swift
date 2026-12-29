@@ -223,6 +223,12 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
 
     for tab in tabs { tab.pane = self }
 
+    remote.filesHeld = { [weak self] id in
+      guard let self else { return [] }
+
+      return [userFileSource(of: id)].compactMap { $0 } + userFileRealPaths(of: id)
+    }
+
     wireTabBar()
     wireKeyboard()
     container.addSubview(parkingLayer, positioned: .below, relativeTo: nil)

@@ -1,4 +1,5 @@
 import AppletKit
+import AppletTestSupport
 import BrowserTestSupport
 import Darwin
 import DirectoryTestSupport
@@ -216,7 +217,7 @@ final class MapEditCostTests: XCTestCase {
     try requireMeasuring()
 
     let scratch = try GeoScratch(self)
-    let access = ReadAccess(scope: try ReadScope(directories: [scratch.url.path]))
+    let access = try programReadAccess([scratch.url.path])
 
     for mebibytes in Self.sizes(default: [16]) {
       let file = scratch.url.appendingPathComponent("commands-\(mebibytes).geojson")

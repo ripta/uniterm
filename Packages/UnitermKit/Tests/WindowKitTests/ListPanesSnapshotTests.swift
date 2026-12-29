@@ -12,8 +12,11 @@ import XCTest
 @MainActor
 private final class SourcedApplet: FakeApplet, UserFileSourcing {
   var userFileSource: String?
+  var realPaths: [String] = []
 
   func userFileSource(of tab: AppletTabID) -> String? { userFileSource }
+
+  func userFileRealPaths(of tab: AppletTabID) -> [String] { realPaths }
 }
 
 /// Stands in for a browser, whose tabs belong to the grants that opened them.
@@ -142,6 +145,33 @@ final class ListPanesSnapshotTests: XCTestCase {
 
     XCTAssertEqual(tabs(of: shown).count, 2)
     XCTAssertEqual(tabs(of: unseen).map { $0["title"] }, [.string(""), .string("")])
+  }
+
+  /// Catches a listing judged by the pane's path alone, which names a pane whose file the applet
+  /// read through a link from outside the caller's scope.
+  func testAPaneThatReadAFileOutsideTheScopeIsListedWithoutItsText() async throws {
+    let fixture = makeFixture()
+
+    fixture.make = {
+      let applet = SourcedApplet()
+      applet.title = "Shown"
+      applet.userFileSource = "/synthetic/inside/file.txt"
+
+      return applet
+    }
+
+    let (_, binding) = try fixture.openWindow()
+    let applet = try XCTUnwrap(fixture.made.last as? SourcedApplet)
+    let access = ReadAccess(scope: try ReadScope(directories: ["/synthetic/inside"]))
+
+    let before = try XCTUnwrap(list(fixture, window: binding.window, access: access).first)
+
+    applet.realPaths = ["/synthetic/inside/file.txt", "/synthetic/outside/file.txt"]
+
+    let after = try XCTUnwrap(list(fixture, window: binding.window, access: access).first)
+
+    XCTAssertEqual(before["title"], .string("Shown"))
+    XCTAssertEqual(after["title"], .string(""))
   }
 
   /// Catches untrusted text that reaches a script as typed. A pane title, a tab title, and a

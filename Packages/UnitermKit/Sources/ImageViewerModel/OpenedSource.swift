@@ -106,14 +106,19 @@ public final class OpenedFolder: Sendable {
   let access: FolderAccess
   private let scope: Scope?
 
+  /// The folder with every link to it followed, as it was when it was opened, or nil when the
+  /// system named none.
+  public let realPath: String?
+
   private struct Scope: Sendable {
     let read: ReadScope
     let protected: ProtectedLocations
   }
 
-  public init(_ folder: SourceFolder, access: FolderAccess) {
+  public init(_ folder: SourceFolder, access: FolderAccess, realPath: String? = nil) {
     self.folder = folder
     self.access = access
+    self.realPath = realPath
     scope = nil
   }
 
@@ -123,6 +128,7 @@ public final class OpenedFolder: Sendable {
 
     folder = SourceFolder(path: path, identity: identity)
     self.access = access
+    realPath = path
     scope = Scope(read: opened.scope, protected: opened.protected)
   }
 

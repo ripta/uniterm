@@ -176,7 +176,7 @@ extension MainWindowController {
 
       if let kind = query.applet, applet.typeID != kind { continue }
 
-      let shown = access.mayShow(source: (applet as? any UserFileSourcing)?.userFileSource)
+      let shown = ListPanesProjection.shown(applet, access: access)
       let paneOwner = ownerKind(of: owner(of: pane), for: finder)
 
       switch query.subject {

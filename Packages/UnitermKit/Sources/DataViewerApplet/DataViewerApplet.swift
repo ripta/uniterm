@@ -1169,5 +1169,11 @@ extension DataViewerApplet: UserFileSourcing {
 
   public var userFileSource: String? { selected.displayed.path }
 
+  public func userFileRealPaths(of tab: AppletTabID) -> [String] {
+    guard let tab = tabByID[tab] else { return [] }
+
+    return tab.session.realPaths(readAs: tab.displayed.path)
+  }
+
   public var captureTabBar: AppletTabBar? { publishedTabs.showsBar ? container.tabBar : nil }
 }

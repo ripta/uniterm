@@ -11,7 +11,7 @@ enum MarkdownLoading {
   /// It reads the file's drive and looks up its folder, so it runs inside the file's turn.
   static func load(
     _ checked: CheckedFile, path: String, limit: Int, sentByProgram: Bool = false,
-    isCancelled: () -> Bool = { false }
+    images: DocumentImages, isCancelled: () -> Bool = { false }
   ) -> Result<MarkdownDocument, FileReadError> {
     let read = RegularFile.readAll(checked, path: path, limit: limit, isCancelled: isCancelled)
 
@@ -27,7 +27,7 @@ enum MarkdownLoading {
       let folder = try? ConfinedFile.Folder.at(path: (path as NSString).deletingLastPathComponent)
         .get()
 
-      return .success(MarkdownDocument(text: data, folder: folder))
+      return .success(MarkdownDocument(text: data, folder: folder, images: images))
     }
   }
 }
