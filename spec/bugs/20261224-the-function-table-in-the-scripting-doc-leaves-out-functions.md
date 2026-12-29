@@ -1,7 +1,7 @@
 # The function table in `docs/scripting.md` leaves out registered functions
 
 **Status:** open
-**Validation:** traced in the code, not run in the app
+**Estimate:** small; no open design decisions
 **Observed:** 2026-12-24
 
 ## Observed
@@ -53,3 +53,34 @@ Add a row for each of the twelve functions, with what it takes and what it answe
 
 The scripting and driver interfaces are external wires at version 0. Under ADR-13, carve-out C1, a rename may land
 in place, without a new version.
+
+## Triage, 2026-12-29
+
+Still a bug. A temporary package test compared `ScriptLint.moduleFunctions()` with the first column of the table, in
+the VM. The module has 45 functions and the table has 32 rows. No row names a function that does not exist.
+
+Thirteen functions have no row, not twelve. The list above misses `api-version`.
+
+Some line numbers above are stale. The table is now on lines 878-913 of `docs/scripting.md`. The `ask-*` mention is on
+line 821.
+
+### Is it a bug?
+
+Yes. `docs/interface-guidelines.md`, line 122, says "Every function uniterm offers has a row in the function table of
+`docs/scripting.md`." ADR-17 P3, cited above, is about names and handling. It does not ask for a row.
+
+An author who reads the docs cannot learn that `read-clipboard` or `write-clipboard` exists. The docstrings in
+`uniterm_janet.c` do describe all thirteen, and `(doc uniterm/ask)` should show them. That was traced, not run. So
+"only by reading the source" above overstates the harm. It does not make the table right.
+
+### Fix
+
+- Add thirteen rows to the table in `docs/scripting.md`, one per function.
+- Add a package test in `ScriptRuntimeTests` that fails when a function of the `uniterm` module has no row, or a row
+  names no function. It reads `ScriptLint.moduleFunctions()`, which is built from the arrays that register the module.
+  The probe took 0.9 seconds. It cannot check what a row says a function takes or answers.
+- The `ask` row takes a struct. `open-form` takes JSON text, so the two rows should not both say "A form".
+- Write a form's handle as "a form's handle", with no type.
+  [Its type is a bug of its own](20261228-a-question-forms-handle-is-a-number.md).
+
+The `uniterm/browser` and `uniterm/canvas` helpers are outside this fix. The table lists the `uniterm` module.
