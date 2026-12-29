@@ -1,6 +1,8 @@
 # Open With lists the applets after the winner in declaration order, not by specificity and rank
 
-**Status:** open
+**Status:** fixed 2026-12-28
+**Fixed:** 2026-12-28. `FileRouter.candidates` now orders the applets after the winners by specificity and rank. See
+"Fix note".
 **Estimate:** small; no open design decisions
 
 ## Observed
@@ -57,3 +59,13 @@ likeliest comes first, and `candidates` says the rest follow by specificity and 
 
 The fix touches `FileRouting/FileRouter.swift` and `Tests/FileRoutingTests/FileRouterTests.swift`. The test named above
 asserts the wrong order, so its expected list changes.
+
+## Fix note
+
+`candidates` in `FileRouting/FileRouter.swift` takes `best` of the remaining claims, lists its applets, drops their
+claims, and repeats. Applets with equal claims keep declaration order. Claims that yield no best one are listed last,
+in declaration order, so no applet is left out. Open With now lists an applet with a narrower claim, or the owner of a
+type, above a broader claim or an alternate that the catalog declares earlier.
+
+`testCandidatesListEveryDeclaringAppletWithTheLikeliestFirst` in `Tests/FileRoutingTests/FileRouterTests.swift` failed
+on both orders before the fix and passes after it.

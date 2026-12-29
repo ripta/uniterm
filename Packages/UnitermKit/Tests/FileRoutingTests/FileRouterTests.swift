@@ -338,12 +338,19 @@ final class FileRouterTests: XCTestCase {
   // MARK: Candidates
 
   /// Catches a chooser list that omits an applet declaring the type, or that puts the likeliest
-  /// last.
+  /// last. Also catches the rest following in declaration order, where the claim on the more
+  /// specific type, or the owner of the same type, is declared later.
   func testCandidatesListEveryDeclaringAppletWithTheLikeliestFirst() {
     let router = FileRouter(declarations: [data, table, map], types: FixtureTypes.standard())
 
     XCTAssertEqual(
-      router.candidates(forType: "com.example.geojson").map(\.typeID), ["map", "data", "table"])
+      router.candidates(forType: "com.example.geojson").map(\.typeID), ["map", "table", "data"])
     XCTAssertEqual(router.candidates(forType: "com.example.notes").map(\.typeID), ["data"])
+
+    let owner = applet("owner", [("com.example.json", .owner)])
+    let ranked = FileRouter(declarations: [table, owner, map], types: FixtureTypes.standard())
+
+    XCTAssertEqual(
+      ranked.candidates(forType: "com.example.geojson").map(\.typeID), ["map", "owner", "table"])
   }
 }
