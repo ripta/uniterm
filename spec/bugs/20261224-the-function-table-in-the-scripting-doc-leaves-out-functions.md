@@ -1,7 +1,8 @@
 # The function table in `docs/scripting.md` leaves out registered functions
 
 **Status:** open
-**Estimate:** small; no open design decisions
+**Estimate:** small; one open design decision, whether the browser and canvas helpers need rows too. See "Critique on
+2026-12-29".
 **Observed:** 2026-12-24
 
 ## Observed
@@ -84,3 +85,31 @@ An author who reads the docs cannot learn that `read-clipboard` or `write-clipbo
   [Its type is a bug of its own](20261228-a-question-forms-handle-is-a-number.md).
 
 The `uniterm/browser` and `uniterm/canvas` helpers are outside this fix. The table lists the `uniterm` module.
+
+## Critique on 2026-12-29
+
+A second reader compared the names in the source and the doc, and ran nothing. The thirteen rows are safe to add. Leaving
+the browser and canvas helpers out settles what a guideline means, so the user decides that part.
+
+`docs/interface-guidelines.md` says "Every function uniterm offers has a row in the function table". Read as written, it
+covers the 54 browser and 12 canvas helpers. Most have a row in a table of their own section:
+
+| Helpers | In a section's table | Only in prose | Nowhere in `docs/` |
+|---|---|---|---|
+| Canvas, 12 | 12 | 0 | 0 |
+| Browser, 54 | 44 | 9 | 1, `await-body` |
+
+### Options
+
+1. **Each module's functions have rows in that module's own table (recommended).** Add the thirteen rows and the ten
+   missing browser rows, and say so in the guideline.
+2. **Add only the thirteen rows now.** It is right under either reading. The ten browser helpers and the guideline's
+   wording stay open.
+3. **Put all 66 helpers in "The Functions".** It meets the sentence as written, and repeats 56 rows that can drift.
+
+### For the build
+
+- The test reads only the text between `## The Functions` and the next heading, and fails on a name with two rows. Its
+  check that each row names a real function covers only names with no module prefix. Otherwise it would forbid option 3.
+- The row for `open-form` changes from "A form", since it takes the form's JSON text and `ask` takes a struct.
+- The line on "the `ask-*` functions" that spend a question turn misses plain `ask`, which spends one too.
