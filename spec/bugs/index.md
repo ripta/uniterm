@@ -238,3 +238,4 @@
 | [20261228-a-screenshot-copy-that-cannot-write-the-clipboard-says-nothing](20261228-a-screenshot-copy-that-cannot-write-the-clipboard-says-nothing.md) | A screenshot copy that cannot write the clipboard says nothing (traced, never seen) | open |
 | [20261228-a-link-in-printed-text-stops-at-some-characters-and-names-another-path](20261228-a-link-in-printed-text-stops-at-some-characters-and-names-another-path.md) | A link in printed text stops at some characters, such as an emoji, and names another path | open |
 | [20261228-a-question-forms-handle-is-a-number](20261228-a-question-forms-handle-is-a-number.md) | A question form's handle is a number, where a handle is a string (traced, not run) | open |
+| [20261228-the-scripting-doc-says-each-event-raises-where-it-returns](20261228-the-scripting-doc-says-each-event-raises-where-it-returns.md) | The scripting doc says `each-event` raises `:timeout` and `:hidden-kind`, and it does neither | open |
