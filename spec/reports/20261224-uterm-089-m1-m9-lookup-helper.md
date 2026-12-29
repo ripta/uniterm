@@ -1106,3 +1106,62 @@ security defect that this work brought in.
 
 ADR candidates: "a question that could not be answered decides nothing" passes the bar, with two open points in the
 Decision Log. "A remembered approval names the path as written" would be an amendment to ADR-14 P10, not a new ADR.
+
+### What the fixes did
+
+- "Test scoped opens through the walk the app uses" deletes the old walk and moves its tests to the real one. The rules
+  were broken in 14 ways in a scratch copy, and each break failed tests. No moved test found a fault in the real walk.
+- "Judge a program's view of a tab by the files it really read" closes gaps that are older than this work. Tests
+  confirmed each before its fix.
+- "Hold the save's own read in the map save race test" fixes a test. It pressed Stop Saving before the save's first
+  question. Nothing was written, and the save did stop. The entry in `spec/flaky-tests.md` has the order of events.
+- "File the download check that can hang on a stuck drive" files the browser's check on the main thread. It is traced,
+  not run.
+
+### What a program could see
+
+A program with read access to a folder and to panes could open a file there, replace it with a link to a file outside,
+and have the tab read it again. Captures, searches, titles, and lists then told it about the outside file. This held for
+text, maps, and tables, and for the names in an image folder. A Markdown file in the folder could also show an image
+from outside it in a capture.
+
+Each read now records the real path of the file it opened, and a program must be allowed every one.
+
+Best guesses:
+
+- A tab stays hidden from the program for that path, even after the file is put back. A data tab is told again once the
+  path is loaded again, since its old rows are gone.
+- The user still sees an image from outside the folder. The program's capture is refused, and stays refused for that
+  document in that tab. Its text and title stay readable. The other choice was to hide such images from the user too.
+- A file whose real path the system cannot name is refused. So can a hard link be, when its other name lies outside the
+  folder.
+
+### The final review
+
+The run has one row, so the last review took the row's fixes, with the ADR check of the same range. Its first pass found
+the Markdown images. Its second pass found no security or data safety defect, two sentences in `docs/scripting.md` that
+said too much, and two rare cases in captures. All are fixed.
+
+`proposals.py freeze` lists older edits in UTERM-003, 017, 037, 042, 058, 062, 071, 072, and 075. This run did not make
+them.
+
+### The last full run
+
+The first full `make test-package` on the reviewed code failed one of 9,310 tests,
+`testAHelperStartedWithALowLimitHoldsHundredsOfWatches`. The test process held 271 descriptors, and the test had set its
+limit to 256. Before the row review's fixes it held 159.
+
+- 95 of the new ones came from the in-process lookup doubles this run added. Nothing ended them. An ended pool closes
+  its sockets, so the pool was not at fault.
+- Most others were older tests that kept their sockets.
+- One was in uniterm. A script's connection outlived its listener while an event stayed unread. The app lets a listener
+  go only as it quits, so no user effect was found. "Release a script's connection once its listener is gone" fixes it.
+
+At the same point the process now holds 20. About 12 closed sockets still stay to the end of a run, and were not traced
+to their tests. The final run passed 9,312 tests, with 50 skipped. It left no crash report on the Mac. The VM's folder
+has four, all from faults that tests inject. Whether two of them are from this run was not checked.
+
+### Test runs and VMs
+
+The user asked that no run wait for a VM while another is free. "Give every VM test run the first free VM in the list"
+ignores `UNITERM_UI_VM`, and drops the preference for the VM used last. `make test-ci` passes.
