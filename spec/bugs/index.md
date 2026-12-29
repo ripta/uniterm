@@ -236,3 +236,4 @@
 | [20261228-a-one-line-text-tab-says-1-lines](20261228-a-one-line-text-tab-says-1-lines.md) | A one-line Markdown file says "1 lines" in the status bar, and a one-character file "1 characters" (traced) | open |
 | [20261228-a-skipped-test-resets-a-flaky-test-streak](20261228-a-skipped-test-resets-a-flaky-test-streak.md) | A skipped test resets a flaky-test streak in `flaky-clean-runs.py` | open |
 | [20261228-a-screenshot-copy-that-cannot-write-the-clipboard-says-nothing](20261228-a-screenshot-copy-that-cannot-write-the-clipboard-says-nothing.md) | A screenshot copy that cannot write the clipboard says nothing (traced, never seen) | open |
+| [20261228-a-link-in-printed-text-stops-at-some-characters-and-names-another-path](20261228-a-link-in-printed-text-stops-at-some-characters-and-names-another-path.md) | A link in printed text stops at some characters, such as an emoji, and names another path | open |
