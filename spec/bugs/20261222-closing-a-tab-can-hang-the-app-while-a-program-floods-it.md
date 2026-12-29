@@ -1,6 +1,7 @@
 # Closing a terminal tab can hang the app while a program floods it with messages
 
-**Status:** open
+**Status:** fixed
+**Fixed:** 2026-12-28
 **Estimate:** medium; no open design decisions
 **Observed:** 2026-12-22, while measuring the command stripes' redraw time
 
@@ -52,3 +53,21 @@ Draining the mailbox from the closing thread is the worse choice. It would run o
 
 The regression test runs the repro through a real session in `TerminalSessionIntegrationTests`. On the unfixed code the
 close never returns, and the test's time limit aborts the run.
+
+## Fixed
+
+`ThirdParty/ghostty-patches/014-close-under-a-flood.patch` does what "Fix" says. `Surface.deinit` marks the surface
+closing before its first join. The mark is set under the app mailbox's own lock, and it wakes every push that waits.
+The closing surface's pushes are dropped, and the memory a dropped message owns is freed. A push from another terminal
+goes back to waiting, so that terminal loses nothing.
+
+The terminal's IO mailbox had the same hang, with a program that floods queries, such as `printf '\033[c'` in a loop.
+The reader waited for room there while the IO thread waited for the child. The IO thread now closes that mailbox before
+it ends the child.
+
+The app also leaked the memory of a message it discarded for a freed surface. It now frees it. No test covers that
+line, since Ghostty's test program builds without an app runtime.
+
+`TerminalSessionIntegrationTests` closes a terminal under a flood of titles, and under a flood of queries. On the
+unfixed code each close hung until the time limit aborted the test process. The patch's own Zig tests cover a push that
+waits as its surface closes, another surface's push that must survive the wake, and a dropped message freed once.

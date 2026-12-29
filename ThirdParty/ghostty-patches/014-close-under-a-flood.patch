@@ -1,0 +1,572 @@
+diff --git i/src/App.zig w/src/App.zig
+--- i/src/App.zig
++++ w/src/App.zig
+@@ -529,10 +529,12 @@ fn surfaceMessage(
+     // tells them apart.
+     if (self.hasSurface(surface) and surface.id == surface_id) {
+         try surface.handleMessage(msg);
++        return;
+     }
+ 
+     // Window was not found, it probably quit before we handled the message.
+-    // Not a problem.
++    // Not a problem, but the message may own memory.
++    msg.deinit();
+ }
+ 
+ fn hasSurface(self: *const App, surface: *const Surface) bool {
+@@ -598,16 +600,6 @@ pub const Mailbox = struct {
+ 
+     rt_app: *apprt.App,
+     mailbox: *Queue,
+-
+-    /// Send a message to the surface.
+-    pub fn push(self: Mailbox, msg: Message, timeout: Queue.Timeout) Queue.Size {
+-        const result = self.mailbox.push(global.io(), msg, timeout);
+-
+-        // Wake up our app loop
+-        self.rt_app.wakeup();
+-
+-        return result;
+-    }
+ };
+ 
+ // Wasm API.
+diff --git i/src/Surface.zig w/src/Surface.zig
+--- i/src/Surface.zig
++++ w/src/Surface.zig
+@@ -73,6 +73,10 @@ id: u64,
+ /// a notification enters the app mailbox. The app thread settles each one it handles.
+ notification_bound: NotificationBound = .{},
+ 
++/// Set once the surface starts to close. From then on its threads drop what
++/// they would send to the app. The app mailbox's mutex guards it.
++closing: bool = false,
++
+ /// Allocator
+ alloc: Allocator,
+ 
+@@ -840,6 +844,13 @@ pub fn init(
+ }
+ 
+ pub fn deinit(self: *Surface) void {
++    // Every join below runs on the thread that drains the app mailbox, so a
++    // thread of ours that waits for room in it would never return.
++    //
++    // The flag stays readable until the renderer is gone, since a frame that
++    // completes late sends a message too.
++    self.app.mailbox.cancel(global.io(), &self.closing);
++
+     // Stop search thread
+     if (self.search) |*s| s.deinit();
+ 
+diff --git i/src/apprt/surface.zig w/src/apprt/surface.zig
+--- i/src/apprt/surface.zig
++++ w/src/apprt/surface.zig
+@@ -4,6 +4,7 @@ const Allocator = std.mem.Allocator;
+ const apprt = @import("../apprt.zig");
+ const build_config = @import("../build_config.zig");
+ const App = @import("../App.zig");
++const global = @import("../global.zig");
+ const Surface = @import("../Surface.zig");
+ const renderer = @import("../renderer.zig");
+ const terminal = @import("../terminal/main.zig");
+@@ -173,6 +174,18 @@ pub const Message = union(enum) {
+     /// Renderer pushed a new frame, redraw this surface.
+     redraw,
+ 
++    /// Free resources owned by a message that will not be processed.
++    /// The message is invalid after this call.
++    pub fn deinit(self: Message) void {
++        switch (self) {
++            .kitty_clipboard_read => |req| req.destroy(),
++            .kitty_clipboard_write => |req| req.destroy(),
++            .clipboard_write => |v| v.req.deinit(),
++            .pwd_change, .remote_host => |v| v.deinit(),
++            else => {},
++        }
++    }
++
+     pub const ReportTitleStyle = enum {
+         csi_21_t,
+ 
+@@ -215,21 +228,42 @@ pub const Mailbox = struct {
+     app: App.Mailbox,
+ 
+     /// Send a message to the surface.
++    ///
++    /// A closing surface takes no message. The result is then `canceled`,
++    /// and the message has been freed. After `full` the caller still owns
++    /// the message.
+     pub fn push(
+         self: Mailbox,
+         msg: Message,
+         timeout: App.Mailbox.Queue.Timeout,
+-    ) App.Mailbox.Queue.Size {
++    ) App.Mailbox.Queue.PushResult {
++        const result = self.enqueue(msg, timeout);
++
++        // Wake up our app loop
++        self.app.rt_app.wakeup();
++
++        return result;
++    }
++
++    /// Push without waking the app loop.
++    fn enqueue(
++        self: Mailbox,
++        msg: Message,
++        timeout: App.Mailbox.Queue.Timeout,
++    ) App.Mailbox.Queue.PushResult {
+         // Surface message sending is actually implemented on the app
+         // thread, so we have to rewrap the message with our surface
+         // pointer and send it to the app thread.
+-        return self.app.push(.{
++        const result = self.app.mailbox.pushUnless(global.io(), .{
+             .surface_message = .{
+                 .surface = self.surface,
+                 .surface_id = self.surface.id,
+                 .message = msg,
+             },
+-        }, timeout);
++        }, timeout, &self.surface.closing);
++
++        if (result == .canceled) msg.deinit();
++        return result;
+     }
+ };
+ 
+@@ -349,3 +383,63 @@ test "copyUtf8Z preserves UTF-8 that fits" {
+ 
+     try std.testing.expectEqualStrings("abcЯ", std.mem.sliceTo(&dst, 0));
+ }
++
++test "a closing surface frees each message it drops once" {
++    const testing = std.testing;
++    const alloc = testing.allocator;
++    const io = global.io();
++
++    const queue = try App.Mailbox.Queue.create(alloc);
++    defer queue.destroy(alloc);
++    while (queue.push(io, .quit, .instant) > 0) {}
++
++    const surface = try alloc.create(Surface);
++    defer alloc.destroy(surface);
++    surface.id = 1;
++    surface.closing = false;
++
++    const mailbox: Mailbox = .{
++        .surface = surface,
++        .app = .{ .rt_app = undefined, .mailbox = queue },
++    };
++
++    const read = read: {
++        var arena: std.heap.ArenaAllocator = .init(alloc);
++        const req = try arena.allocator().create(apprt.ClipboardRequest.KittyRead);
++        req.arena = arena;
++        break :read req;
++    };
++    const write = write: {
++        var arena: std.heap.ArenaAllocator = .init(alloc);
++        const req = try arena.allocator().create(apprt.ClipboardRequest.KittyWrite);
++        req.arena = arena;
++        break :write req;
++    };
++
++    // Too long for the union, so each request allocates.
++    const long: [300]u8 = @splat('x');
++    const data: []const u8 = &long;
++    const messages = [_]Message{
++        .{ .pwd_change = try Message.WriteReq.init(alloc, data) },
++        .{ .remote_host = try Message.WriteReq.init(alloc, data) },
++        .{ .clipboard_write = .{
++            .clipboard_type = .standard,
++            .req = try Message.WriteReq.init(alloc, data),
++        } },
++        .{ .kitty_clipboard_read = read },
++        .{ .kitty_clipboard_write = write },
++    };
++
++    // A full mailbox leaves the message with the caller, which sends the same
++    // one again. The testing allocator fails on a message freed at both sends,
++    // or at neither.
++    for (messages) |msg| {
++        try testing.expectEqual(.full, mailbox.enqueue(msg, .instant));
++    }
++
++    queue.cancel(io, &surface.closing);
++
++    for (messages) |msg| {
++        try testing.expectEqual(.canceled, mailbox.enqueue(msg, .forever));
++    }
++}
+diff --git i/src/datastruct/blocking_queue.zig w/src/datastruct/blocking_queue.zig
+--- i/src/datastruct/blocking_queue.zig
++++ w/src/datastruct/blocking_queue.zig
+@@ -53,6 +53,19 @@ pub fn BlockingQueue(
+             ns: u64,
+         };
+ 
++        /// What became of a push that a flag can cancel.
++        pub const PushResult = enum {
++            /// The queue took the value.
++            pushed,
++
++            /// The queue is full, and the timeout allowed no more waiting.
++            full,
++
++            /// The flag was set. The queue takes nothing more under it, so
++            /// trying again is no use.
++            canceled,
++        };
++
+         /// Our data. The values are undefined until they are written.
+         data: [bounds]T = undefined,
+ 
+@@ -137,13 +150,79 @@ pub fn BlockingQueue(
+                 if (self.full()) return 0;
+             }
+ 
+-            // Add our data and update our accounting
++            self.append(value);
++            return self.len;
++        }
++
++        /// Push a value to the queue, unless `canceled` is set. Setting it
++        /// with `cancel` also ends a push that already waits.
++        ///
++        /// Unlike `push`, a push that waits forever returns only once the
++        /// queue took the value or the flag was set. A `cancel` wakes every
++        /// waiting push, and one with another flag goes back to waiting.
++        pub fn pushUnless(
++            self: *Self,
++            io: std.Io,
++            value: T,
++            timeout: Timeout,
++            canceled: *const bool,
++        ) PushResult {
++            const deadline: std.Io.Timeout = switch (timeout) {
++                .instant, .forever => .none,
++                .ns => |ns| deadline: {
++                    const duration: std.Io.Timeout = .{ .duration = .{
++                        .raw = .fromNanoseconds(ns),
++                        .clock = .awake,
++                    } };
++                    break :deadline duration.toDeadline(io);
++                },
++            };
++
++            self.mutex.lockUncancelable(io);
++            defer self.mutex.unlock(io);
++
++            while (true) {
++                if (canceled.*) return .canceled;
++                if (!self.full()) break;
++                if (timeout == .instant) return .full;
++
++                self.not_full_waiters += 1;
++                defer self.not_full_waiters -= 1;
++
++                if (timeout == .forever) {
++                    self.cond_not_full.waitUncancelable(io, &self.mutex);
++                } else {
++                    compat_thread.waitTimeout(
++                        &self.cond_not_full,
++                        io,
++                        &self.mutex,
++                        deadline,
++                    ) catch return .full;
++                }
++            }
++
++            self.append(value);
++            return .pushed;
++        }
++
++        /// Set a flag that `pushUnless` reads, and end the pushes that wait
++        /// under it. The queue's mutex guards the flag, so no push can read it
++        /// as unset and then miss the wakeup.
++        pub fn cancel(self: *Self, io: std.Io, canceled: *bool) void {
++            self.mutex.lockUncancelable(io);
++            defer self.mutex.unlock(io);
++
++            canceled.* = true;
++            if (self.not_full_waiters > 0) self.cond_not_full.broadcast(io);
++        }
++
++        /// Add a value and update our accounting. This requires the lock to
++        /// be held and the queue to have room.
++        fn append(self: *Self, value: T) void {
+             self.data[self.write] = value;
+             self.write += 1;
+             if (self.write >= bounds) self.write -= bounds;
+             self.len += 1;
+-
+-            return self.len;
+         }
+ 
+         /// Pop a value from the queue without blocking.
+@@ -259,3 +338,99 @@ test "timed push" {
+     // Timed push should fail
+     try testing.expectEqual(@as(Q.Size, 0), q.push(io, 2, .{ .ns = 1000 }));
+ }
++
++/// A push on a thread of its own, for the tests that need one to wait.
++fn TestPusher(comptime Q: type) type {
++    return struct {
++        const Self = @This();
++
++        q: *Q,
++        value: u64,
++        canceled: bool = false,
++        result: Q.PushResult = undefined,
++        done: std.atomic.Value(bool) = .init(false),
++
++        fn run(self: *Self) void {
++            self.result = self.q.pushUnless(
++                std.testing.io,
++                self.value,
++                .forever,
++                &self.canceled,
++            );
++            self.done.store(true, .release);
++        }
++
++        /// Returns once `count` pushes wait and none of them has a wakeup
++        /// left to act on, or once this push is over.
++        fn awaitWaiting(self: *Self, count: usize) void {
++            const io = std.testing.io;
++            while (!self.done.load(.acquire)) : (std.atomic.spinLoopHint()) {
++                self.q.mutex.lockUncancelable(io);
++                defer self.q.mutex.unlock(io);
++
++                const state = self.q.cond_not_full.state.load(.monotonic);
++                if (state.waiters == count and state.signals == 0) return;
++            }
++        }
++    };
++}
++
++test "cancel ends a push that waits and turns away later ones" {
++    const testing = std.testing;
++    const alloc = testing.allocator;
++    const io = testing.io;
++
++    const Q = BlockingQueue(u64, 1);
++    const q = try Q.create(alloc);
++    defer q.destroy(alloc);
++    try testing.expectEqual(@as(Q.Size, 1), q.push(io, 1, .instant));
++
++    var closing: TestPusher(Q) = .{ .q = q, .value = 2 };
++    try testing.expectEqual(.full, q.pushUnless(io, 2, .instant, &closing.canceled));
++    try testing.expectEqual(.full, q.pushUnless(io, 2, .{ .ns = 1000 }, &closing.canceled));
++
++    const thread = try std.Thread.spawn(.{}, TestPusher(Q).run, .{&closing});
++    closing.awaitWaiting(1);
++    try testing.expect(!closing.done.load(.acquire));
++
++    q.cancel(io, &closing.canceled);
++    thread.join();
++    try testing.expectEqual(.canceled, closing.result);
++
++    // Room makes no difference once the flag is set.
++    try testing.expectEqual(@as(?u64, 1), q.pop(io));
++    try testing.expectEqual(.canceled, q.pushUnless(io, 2, .instant, &closing.canceled));
++    try testing.expect(q.pop(io) == null);
++}
++
++test "cancel leaves a push with another flag waiting until there is room" {
++    const testing = std.testing;
++    const alloc = testing.allocator;
++    const io = testing.io;
++
++    const Q = BlockingQueue(u64, 1);
++    const q = try Q.create(alloc);
++    defer q.destroy(alloc);
++    try testing.expectEqual(@as(Q.Size, 1), q.push(io, 1, .instant));
++
++    var closing: TestPusher(Q) = .{ .q = q, .value = 2 };
++    var open: TestPusher(Q) = .{ .q = q, .value = 3 };
++    const closing_thread = try std.Thread.spawn(.{}, TestPusher(Q).run, .{&closing});
++    const open_thread = try std.Thread.spawn(.{}, TestPusher(Q).run, .{&open});
++    open.awaitWaiting(2);
++
++    q.cancel(io, &closing.canceled);
++    closing_thread.join();
++    try testing.expectEqual(.canceled, closing.result);
++
++    // The wakeup reached the open push too. It found no room and waits again.
++    open.awaitWaiting(1);
++    const waited = !open.done.load(.acquire);
++
++    try testing.expectEqual(@as(?u64, 1), q.pop(io));
++    open_thread.join();
++    try testing.expect(waited);
++    try testing.expectEqual(.pushed, open.result);
++    try testing.expectEqual(@as(?u64, 3), q.pop(io));
++    try testing.expect(q.pop(io) == null);
++}
+diff --git i/src/renderer/generic.zig w/src/renderer/generic.zig
+--- i/src/renderer/generic.zig
++++ w/src/renderer/generic.zig
+@@ -1748,7 +1748,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
+                 // get it on the next frame.
+                 if (self.surface_mailbox.push(.{
+                     .scrollbar = self.scrollbar,
+-                }, .instant) > 0) self.scrollbar_dirty = false;
++                }, .instant) == .pushed) self.scrollbar_dirty = false;
+             };
+ 
+             // Let our graphics API do any bookkeeping, etc.
+diff --git i/src/termio/Termio.zig w/src/termio/Termio.zig
+--- i/src/termio/Termio.zig
++++ w/src/termio/Termio.zig
+@@ -433,6 +433,11 @@ pub fn threadEnter(
+ }
+ 
+ pub fn threadExit(self: *Termio, data: *ThreadData) void {
++    // Our thread takes no more messages. The backend waits for its child, which
++    // may not finish exiting until the read thread takes its output. So the read
++    // thread must not wait for room in a mailbox that nobody drains.
++    self.mailbox.close();
++
+     self.backend.threadExit(data);
+ }
+ 
+diff --git i/src/termio/Thread.zig w/src/termio/Thread.zig
+--- i/src/termio/Thread.zig
++++ w/src/termio/Thread.zig
+@@ -440,7 +440,7 @@ fn notificationDropsCallback(
+                 .{ .notification_drops = {} },
+                 .{ .instant = {} },
+             );
+-            if (pushed > 0) break :report false;
++            if (pushed == .pushed) break :report false;
+ 
+             bound.reportFailed();
+             break :report true;
+diff --git i/src/termio/mailbox.zig w/src/termio/mailbox.zig
+--- i/src/termio/mailbox.zig
++++ w/src/termio/mailbox.zig
+@@ -31,6 +31,9 @@ pub const Mailbox = union(enum) {
+     spsc: struct {
+         queue: *Queue,
+         wakeup: xev.Async,
++
++        /// Set by `close`, under the queue's mutex.
++        closed: bool = false,
+     },
+ 
+     /// Init the SPSC writer.
+@@ -54,6 +57,18 @@ pub const Mailbox = union(enum) {
+         }
+     }
+ 
++    /// Close the mailbox to new messages, and end every send that waits for
++    /// room. A message sent from now on is freed. Messages already in the
++    /// queue stay there.
++    ///
++    /// The thread that drains the mailbox calls this once it stops draining,
++    /// since a send that waits would then never return.
++    pub fn close(self: *Mailbox) void {
++        switch (self.*) {
++            .spsc => |*v| v.queue.cancel(global.io(), &v.closed),
++        }
++    }
++
+     /// Sends the given message without notifying there are messages.
+     ///
+     /// If the optional mutex is given, it must already be LOCKED. If the
+@@ -69,7 +84,19 @@ pub const Mailbox = union(enum) {
+             .spsc => |*mb| send: {
+                 // Try to write to the queue with an instant timeout. This is the
+                 // fast path because we can queue without a lock.
+-                if (mb.queue.push(global.io(), msg, .{ .instant = {} }) > 0) break :send;
++                switch (mb.queue.pushUnless(
++                    global.io(),
++                    msg,
++                    .{ .instant = {} },
++                    &mb.closed,
++                )) {
++                    .pushed => break :send,
++                    .full => {},
++                    .canceled => {
++                        msg.deinit();
++                        return;
++                    },
++                }
+ 
+                 // If we enter this conditional, the queue is full. We wake up
+                 // the writer thread so that it can process messages to clear up
+@@ -92,7 +119,12 @@ pub const Mailbox = union(enum) {
+                 // here.
+                 if (mutex) |m| m.unlock(global.io());
+                 defer if (mutex) |m| m.lockUncancelable(global.io());
+-                if (mb.queue.push(global.io(), msg, .{ .forever = {} }) == 0) msg.deinit();
++                if (mb.queue.pushUnless(
++                    global.io(),
++                    msg,
++                    .{ .forever = {} },
++                    &mb.closed,
++                ) != .pushed) msg.deinit();
+             },
+         }
+     }
+@@ -107,3 +139,33 @@ pub const Mailbox = union(enum) {
+         }
+     }
+ };
++
++test "closing the mailbox ends a send that waits and frees its message" {
++    const testing = std.testing;
++    const alloc = testing.allocator;
++    const io = global.io();
++
++    var mailbox = try Mailbox.initSPSC(alloc);
++    defer mailbox.deinit(alloc);
++    const queue = mailbox.spsc.queue;
++    while (queue.push(io, .{ .notification_drops_due = {} }, .instant) > 0) {}
++
++    const long: [300]u8 = @splat('x');
++    const waiting = try termio.Message.writeReq(alloc, @as([]const u8, &long));
++    const late = try termio.Message.writeReq(alloc, @as([]const u8, &long));
++
++    const thread = try std.Thread.spawn(.{}, Mailbox.send, .{ &mailbox, waiting, null });
++    while (true) : (std.atomic.spinLoopHint()) {
++        queue.mutex.lockUncancelable(io);
++        defer queue.mutex.unlock(io);
++        if (queue.not_full_waiters == 1) break;
++    }
++
++    mailbox.close();
++    thread.join();
++
++    // Room makes no difference once the mailbox is closed.
++    while (queue.pop(io)) |msg| try testing.expect(msg == .notification_drops_due);
++    mailbox.send(late, null);
++    try testing.expect(queue.pop(io) == null);
++}
+diff --git i/src/termio/stream_handler.zig w/src/termio/stream_handler.zig
+--- i/src/termio/stream_handler.zig
++++ w/src/termio/stream_handler.zig
+@@ -144,7 +144,10 @@ pub const StreamHandler = struct {
+     ) void {
+         // See messageWriter which has similar logic and explains why
+         // we may have to do this.
+-        if (self.surface_mailbox.push(msg, .{ .instant = {} }) == 0) {
++        //
++        // A closing surface has already dropped the message and freed it, so
++        // only a full mailbox gets the message again.
++        if (self.surface_mailbox.push(msg, .{ .instant = {} }) == .full) {
+             self.renderer_state.mutex.unlock(global.io());
+             defer self.renderer_state.mutex.lockUncancelable(global.io());
+             _ = self.surface_mailbox.push(msg, .{ .forever = {} });
+@@ -1867,7 +1870,7 @@ pub const StreamHandler = struct {
+         var verdict = bound.admit(now);
+         if (verdict == .pass) {
+             const msg: apprt.surface.Message = .{ .desktop_notification = .init(title, body) };
+-            if (self.surface_mailbox.push(msg, .{ .instant = {} }) > 0) return;
++            if (self.surface_mailbox.push(msg, .{ .instant = {} }) == .pushed) return;
+ 
+             verdict = bound.sendFailed(now);
+         }

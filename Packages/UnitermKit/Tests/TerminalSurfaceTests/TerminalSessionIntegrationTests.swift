@@ -1363,6 +1363,55 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     XCTAssertLessThan(elapsed, .seconds(3), "close() blocked the main thread for \(elapsed)")
   }
 
+  /// Catches a close that hangs while the program floods title changes. The reader then waits for
+  /// room in the app's mailbox, which only the main thread empties. While it waits, nothing reads
+  /// the terminal, the child cannot finish exiting, and the free on the main thread waits for the
+  /// child.
+  func testCloseReturnsWhileAProgramFloodsTitles() throws {
+    try assertCloseReturns(whileRunning: "while :; do printf '\\033]0;t\\007'; done") {
+      if case .titleChanged = $0 { true } else { false }
+    }
+  }
+
+  /// Catches the same hang through the terminal's own mailbox. Each query makes the reader queue a
+  /// reply for the IO thread, which stops taking replies once it starts to end the child.
+  func testCloseReturnsWhileAProgramFloodsQueries() throws {
+    try assertCloseReturns(whileRunning: "while :; do printf '\\033[c'; done")
+  }
+
+  /// Closes a session whose program floods the terminal, after the main thread was busy long enough
+  /// for every queue behind it to fill. `arrived` picks an event that shows the flood got through.
+  ///
+  /// A hung close never returns, so the test ends only when the runner's time limit aborts the
+  /// process. No rescue can help. The reader waits inside libghostty, and ending the program does
+  /// not wake it.
+  private func assertCloseReturns(
+    whileRunning script: String, arrived: ((TerminalEvent) -> Bool)? = nil
+  ) throws {
+    let before = Set(children(of: getpid()))
+    let session = try startProgram(["/bin/sh", "-c", script])
+    var arrivals = 0
+    session.onEvent = { if arrived?($0) == true { arrivals += 1 } }
+
+    RunLoop.main.run(until: .now + 1)
+
+    let child = try XCTUnwrap(
+      Set(children(of: getpid())).subtracting(before).first, "the session's child was not found")
+    let members = recordTree(of: child)
+    defer { endTree(members) }
+
+    XCTAssertGreaterThan(members.count, 1, "the program is not running")
+    if arrived != nil { XCTAssertGreaterThan(arrivals, 0, "the flood never arrived") }
+
+    Thread.sleep(forTimeInterval: 2)
+
+    let started = ContinuousClock.now
+    session.close()
+    let elapsed = ContinuousClock.now - started
+
+    XCTAssertLessThan(elapsed, .seconds(3), "close() blocked the main thread for \(elapsed)")
+  }
+
   /// Catches a spawned shell that cannot use the home folder, as a sandbox would force. The shell
   /// writes a file under `$HOME`, reads it back, and the file is removed.
   func testShellCanReadAndWriteHome() async throws {
