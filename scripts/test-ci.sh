@@ -3504,6 +3504,11 @@ echo "PASS: the clean-run counter keeps each flaky entry's streak by the rule"
 # one failed job. Its log carries escape sequences, so the runs prove the report reads it and names a
 # colored failing test under its own name. A name with an escape sequence in it, and a run
 # conclusion with one, must reach the output with no control character.
+#
+# GitHub names no pull request for the commit of one that is open or was closed without merging, so
+# the report matches runs to the list of pull requests. Pull request 1 was closed unmerged. Pull
+# requests 2 and 3 share a branch name, one after the other. Pull request 4 comes from a fork, and 5
+# from another fork under the name of 1's branch, with no run. The last run's fork is deleted.
 report="$scratch/report"
 mkdir -p "$report"
 report_gh="$report/gh"
@@ -3518,7 +3523,9 @@ case "$path" in
   actions/runs\?*) file=empty-runs.json ;;
   actions/runs/*/attempts/*/jobs\?*) run="${path#actions/runs/}"; file="jobs-${run%%/*}.json" ;;
   actions/jobs/*/logs) file=log.txt; is_log=1 ;;
-  commits/*/pulls) file=pulls.json ;;
+  commits/*/pulls) file=commit-pulls.json ;;
+  pulls\?state=all*page=1) file=pulls.json ;;
+  pulls/*/files\?*) file=files.json ;;
   *) exit 2 ;;
 esac
 [[ -f "$FAKE_REPORT/$file" ]] || exit 1
@@ -3528,12 +3535,41 @@ FAKE
 chmod +x "$report_gh"
 
 printf '{"workflow_runs":[]}' >"$report/empty-runs.json"
-printf '[]' >"$report/pulls.json"
-printf '{"workflow_runs":[{"id":1,"name":"ci","run_attempt":1,"conclusion":"failure","created_at":"2026-12-10T00:00:00Z","head_branch":"topic","head_sha":"abc"},{"id":2,"name":"ci","run_attempt":1,"conclusion":"failure\\u001b[2J","created_at":"2026-12-11T00:00:00Z","head_branch":"other","head_sha":"def"}]}' \
+printf '[]' >"$report/commit-pulls.json"
+printf '[]' >"$report/files.json"
+
+report_run() {
+  local id="$1" conclusion="$2" created="$3" branch="$4" repository="$5"
+  [[ "$repository" == null ]] || repository="{\"full_name\":\"$repository\"}"
+  printf '{"id":%s,"name":"ci","run_attempt":1,"conclusion":"%s","created_at":"%s","head_branch":"%s","head_sha":"sha%s","head_repository":%s}' \
+    "$id" "$conclusion" "$created" "$branch" "$id" "$repository"
+}
+
+report_pull() {
+  local number="$1" created="$2" closed="$3" branch="$4" repository="$5"
+  [[ "$closed" == null ]] || closed="\"$closed\""
+  printf '{"number":%s,"created_at":"%s","closed_at":%s,"merged_at":null,"head":{"ref":"%s","repo":{"full_name":"%s"}}}' \
+    "$number" "$created" "$closed" "$branch" "$repository"
+}
+
+printf '{"workflow_runs":[%s,%s,%s,%s]}' \
+  "$(report_run 1 failure 2026-12-10T00:00:00Z topic example/repo)" \
+  "$(report_run 2 'failure\\u001b[2J' 2026-12-11T00:00:00Z other example/repo)" \
+  "$(report_run 3 success 2026-12-12T00:00:00Z patch fork/repo)" \
+  "$(report_run 4 success 2026-12-13T00:00:00Z gone null)" \
   >"$report/runs.json"
+printf '[%s,%s,%s,%s,%s]' \
+  "$(report_pull 1 2026-12-09T00:00:00Z 2026-12-15T00:00:00Z topic example/repo)" \
+  "$(report_pull 2 2026-12-02T00:00:00Z 2026-12-03T00:00:00Z other example/repo)" \
+  "$(report_pull 3 2026-12-10T12:00:00Z null other example/repo)" \
+  "$(report_pull 4 2026-12-11T12:00:00Z null patch fork/repo)" \
+  "$(report_pull 5 2026-12-09T00:00:00Z null topic stranger/repo)" \
+  >"$report/pulls.json"
 printf '{"jobs":[{"id":11,"name":"app (0)","conclusion":"failure","started_at":"2026-12-10T00:00:00Z","completed_at":"2026-12-10T00:12:00Z","labels":["macos-26"]}]}' \
   >"$report/jobs-1.json"
 sed 's/"id":11/"id":21/' "$report/jobs-1.json" >"$report/jobs-2.json"
+sed 's/"id":11/"id":31/; s/"failure"/"success"/' "$report/jobs-1.json" >"$report/jobs-3.json"
+sed 's/"id":11/"id":41/; s/"failure"/"success"/' "$report/jobs-1.json" >"$report/jobs-4.json"
 printf "\033[36;1m2026-12-10T00:05:00.0Z Test Case '-[FooModule.FooTests testA]' failed (1.000 seconds).\033[0m\n" >"$report/log.txt"
 printf "2026-12-10T00:05:01.0Z Test Case '-[FooModule.BarTests ev\033[2Jil]' failed (1.000 seconds).\n" >>"$report/log.txt"
 
@@ -3549,7 +3585,8 @@ expect_report() {
 
   local expected
   for expected in "Failed jobs: 2, of which 0 have a log GitHub no longer serves" "Distinct failing tests: 2" \
-    "FooTests/testA" "BarTests/ev"; do
+    "FooTests/testA" "BarTests/ev" "by the target graph, over 3 pull requests:" \
+    "pull request runs that match no pull request: 1"; do
     if ! grep -qF -- "$expected" "$report/out"; then
       echo "FAIL: report: $name: expected \"$expected\"" >&2
       cat "$report/out" >&2

@@ -1,6 +1,7 @@
 # The CI first-try report leaves unmerged pull requests out of its test selection estimate
 
-**Status:** open
+**Status:** fixed 2026-12-29
+**Fixed:** 2026-12-29
 **Estimate:** small; no open design decisions
 
 ## Observed
@@ -38,6 +39,13 @@ not measured.
 Match each run to its pull request by the run's head repository and head branch, from `pulls?state=all`. A run's head
 commit may be an older head of its pull request, so matching on the current head commit alone is not enough. Key the
 saved answers by `--until`, as the file lists are.
+
+## Fix note
+
+`scripts/ci-first-try-report.py` reads `pulls?state=all` and matches each run by head repository, head branch, and the time
+the pull request was open. The selection estimate now covers unmerged pull requests, and the report prints how many runs
+matched none. The list's saved answers are named by `--until`. The regression test is in the first-try report section of
+`scripts/test-ci.sh`.
 
 ## Triage, 2026-12-29
 
