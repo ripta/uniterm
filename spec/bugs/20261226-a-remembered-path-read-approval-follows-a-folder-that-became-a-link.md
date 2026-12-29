@@ -1,8 +1,8 @@
 # A remembered path-read approval follows a folder that became a link
 
-**Status:** open
+**Status:** fixed
 **Observed:** 2026-12-26
-**Validation:** traced through the code, not run
+**Validation:** reproduced by tests run on the unfixed code. See "Fixed"
 
 ## Observed
 
@@ -22,33 +22,36 @@ The reads then resolve the folder, in `Packages/UnitermKit/Sources/WindowKit/Sco
 root may lie in a protected place, since only places strictly inside a root are left out. So the reads reach the target
 of the link.
 
-A remembered host launch compares real paths. A package driver's remembered read powers do too.
+A remembered host launch had the same gap. It resolves the approved folder and the requested one at the time of the
+launch, so a link that took the approved folder's place led both to the same target. A package driver's remembered
+read powers name the real paths, and do not have the gap.
 
 ## Repro
 
-Not run. A test would trust a controller that reads a folder, replace the folder with a link into a protected place, and
+A test would trust a controller that reads a folder, replace the folder with a link into a protected place, and
 start the controller again.
 
-## Fix
+## Fixed
 
-The choice is the user's. It changes what a saved approval means.
-
-The user set one requirement on 2026-12-27: an approval given through a link keeps working when the link later leads
-elsewhere. The first two choices below break that as they are written, since both ask again when a link moves.
-
-The user decided the fix on 2026-12-27. A saved approval records whether the folder was reached through a link:
+The user decided on 2026-12-27 that a saved approval records how each folder was reached:
 
 1. Approved through a link: the approval follows the link wherever it leads, with no new question.
 2. Approved as a real folder that later becomes a link: uniterm asks once more.
 3. Approvals saved before this change: uniterm asks once more, since they do not record which kind they were.
 
-It is not built yet. The choices considered were:
+A `path-read` and a `host-launch` scope in `policy.json` now carry `links`: for each folder, the parts of its
+written path that were links, taken from the lookup the review sheet was shown with. One record for the whole path
+would not do, since a real folder under a linked parent could then become a link with no question. Each part is judged
+by itself, in the lookup of the policy, and in a live run when it reads and when it launches. That covers a tab's run,
+a run outside a tab, identity and version approvals, a folder below an approved one, and Allow for This Run.
+"Remembered Folders and Links" in `docs/scripting.md` has the behavior, and `docs/saved-state.md` has what an older
+build makes of the file.
 
-- Compare real paths, and save real paths from now on. A saved approval of a folder that was already reached through a
-  link stops matching, and asks once more. A link that moves later asks again.
-- Save both the written and the real path, and ask again when either differs. Old approvals hold no real path, so each
-  one asks once more, or is trusted as before until it is saved again. It needs a new field in the saved policy.
-- Ask again only when the real path lies in a protected place that the approved path does not. A link to any other
-  folder still moves the approval.
-- Keep the behavior and say so in the review and in `docs/scripting.md`. Nothing asks again, and a repository the user
-  trusts once can widen what its controller reads.
+A trust given while part of a path cannot be reached keeps what was recorded of that part. A drive that does not
+answer behind an approved link starts the run, which reads nothing there until the drive answers.
+
+Package drivers and input folders compare real paths, and are unchanged.
+
+`LinkedApprovalTests` has the cases, with real links in temporary folders. On the unfixed code, a run was admitted
+with no question after a folder it was approved for became a link: for a read scope, a folder below one, a host
+launch, a link higher on the path, and Allow for This Run.

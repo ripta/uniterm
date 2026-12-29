@@ -10,33 +10,44 @@ public final class OpenedImageFile: @unchecked Sendable {
   public let modified: Double
   public let size: Int
 
+  /// The device of the drive that holds the file, which decides how its bytes reach the decoder.
+  public let device: UInt64
+
+  /// True for a copy on this Mac of a file of another drive.
+  public let isLocalCopy: Bool
+
   /// The real path of the opened file, as the system reports it. It differs from `path` when a
   /// link led to the file. A controller is told about an image only when this lies in its scope.
   public let realPath: String?
 
   /// Set when the descriptor belongs to a file a lookup helper opened, which closes it off the main
   /// thread. This file then closes nothing.
-  private let owner: AnyObject?
+  private let owner: LookupFile?
 
   fileprivate init(
-    descriptor: Int32, path: String, modified: Double, size: Int, realPath: String? = nil,
-    owner: AnyObject? = nil
+    descriptor: Int32, path: String, modified: Double, size: Int, device: UInt64,
+    realPath: String?, owner: LookupFile? = nil, isLocalCopy: Bool = false
   ) {
     self.descriptor = descriptor
     self.path = path
     self.modified = modified
     self.size = size
+    self.device = device
     self.owner = owner
-    self.realPath = realPath ?? DescriptorPath.read(descriptor)
+    self.isLocalCopy = isLocalCopy
+    self.realPath = realPath
   }
 
   /// A file a lookup helper opened and passed, with what the helper said of it.
   fileprivate convenience init(
-    passed file: LookupFile, path: String, modified: timespec, size: Int, realPath: String? = nil
+    passed file: LookupFile, path: String, modified: Double, size: Int, device: UInt64,
+    realPath: String? = nil
   ) {
+    let descriptor = file.withDescriptor { $0 }
+
     self.init(
-      descriptor: file.withDescriptor { $0 }, path: path,
-      modified: OpenedFolder.seconds(modified), size: size, realPath: realPath, owner: file)
+      descriptor: descriptor, path: path, modified: modified, size: size, device: device,
+      realPath: realPath ?? DescriptorPath.read(descriptor), owner: file)
   }
 
   /// Nil when the open gave no file, as for a folder.
@@ -44,8 +55,8 @@ public final class OpenedImageFile: @unchecked Sendable {
     guard !opening.isFolder, let file = opening.file else { return nil }
 
     self.init(
-      passed: file, path: path, modified: opening.modified, size: opening.size,
-      realPath: opening.realPath)
+      passed: file, path: path, modified: OpenedFolder.seconds(opening.modified),
+      size: opening.size, device: opening.identity.device, realPath: opening.realPath)
   }
 
   deinit {
@@ -53,6 +64,25 @@ public final class OpenedImageFile: @unchecked Sendable {
   }
 
   public var name: String { (path as NSString).lastPathComponent }
+
+  /// The largest image the viewer reads, which is the largest the decoder maps.
+  public static let maxBytes = 1 << 30
+
+  /// A copy of this file on this Mac, for a decoder that must never hold a file of a drive that can
+  /// stop answering. It reads the drive, so it runs inside the file's turn. The copy keeps the
+  /// name, the time, and the real path of the file it was made from.
+  public func localCopy(
+    held: LocalCopy.Held, isCancelled: () -> Bool
+  ) throws -> OpenedImageFile {
+    let source = owner ?? LookupFile.passed(dup(descriptor))
+    let copy = try LocalCopy.make(
+      of: source, path: path, size: size, limit: Self.maxBytes, held: held,
+      isCancelled: isCancelled)
+
+    return OpenedImageFile(
+      descriptor: copy.file.withDescriptor { $0 }, path: path, modified: modified, size: copy.size,
+      device: device, realPath: realPath, owner: copy.file, isLocalCopy: true)
+  }
 }
 
 /// A folder that was looked at. It holds no descriptor. Its listing and its members are asked for by
@@ -181,11 +211,18 @@ public enum SourceOpener {
   public static func open(_ checked: CheckedFile, path: String) -> Result<
     OpenedSource, SourceAccessError
   > {
-    RegularFile.info(of: checked, path: path).map { info in
+    func opened(_ modified: timespec, _ size: Int) -> OpenedSource {
       .file(
         OpenedImageFile(
-          passed: checked.file, path: path, modified: info.modified, size: info.size))
+          passed: checked.file, path: path, modified: OpenedFolder.seconds(modified), size: size,
+          device: checked.identity.device, realPath: checked.facts?.realPath))
     }
+
+    // What the helper read is used, since a look at the file can block on a drive that stopped
+    // answering, and no turn is held here.
+    if let facts = checked.facts { return .success(opened(facts.modified, facts.size)) }
+
+    return RegularFile.info(of: checked, path: path).map { opened($0.modified, $0.size) }
   }
 
   /// The file of a scoped open. A file a helper passed is kept as it is, and no copy is made.
@@ -198,7 +235,9 @@ public enum SourceOpener {
 
     if let passed = opened.checkedFile {
       return .success(
-        OpenedImageFile(passed: passed.file, path: path, modified: info.modified, size: info.size))
+        OpenedImageFile(
+          passed: passed.file, path: path, modified: OpenedFolder.seconds(info.modified),
+          size: info.size, device: passed.identity.device))
     }
 
     return regularFile(descriptor: opened.takeDescriptor(), path: path)
@@ -216,7 +255,8 @@ public enum SourceOpener {
       return .success(
         OpenedImageFile(
           descriptor: descriptor, path: path, modified: OpenedFolder.seconds(info.modified),
-          size: info.size))
+          size: info.size, device: MountTable.device(ofOpen: descriptor),
+          realPath: DescriptorPath.read(descriptor)))
     }
   }
 }

@@ -77,6 +77,28 @@ final class DataDriveReadTests: XCTestCase {
     XCTAssertNil(tab.readWait.text)
   }
 
+  /// Catches opening words that name no drive for a file that a link leads to another drive.
+  func testTheOpeningWordsNameADriveThatTheLookupReachesLater() async throws {
+    let reads = LateDriveName().reads()
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: SourceResolver(lookups: .testing(), reads: reads))
+    addTeardownBlock { @MainActor in applet.close() }
+    let file = try scratch.write("a.csv", "n\n1\n")
+    let held = await HeldDrive(reads, device: try device(of: file))
+
+    applet.addTab(opening: file, startDirectory: scratch.url.path, for: nil)
+    let tab = applet.selected
+
+    await settle("the drive in the words") {
+      tab.view?.body
+        == .loading("Opening a.csv on \u{201C}share\u{201D}\u{2026}", fraction: nil)
+    }
+
+    await held.release()
+    await settle("the table") { tab.session.phase == .loaded && reads.held == 0 }
+  }
+
   /// Catches a Try Again that drops the saved sort and filter, where the path answered and only the
   /// open of the file did not.
   func testTryAgainAfterAnUncheckedOpenKeepsTheSavedSortAndFilter() async throws {

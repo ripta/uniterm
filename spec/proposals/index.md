@@ -92,6 +92,7 @@
 | [UTERM-088](UTERM-088-ci-runs-the-tests-a-change-can-reach.md) | A pull request runs only the package tests and UI tests its changed files can affect, in place of every test for every change that needs a build | accepted |
 | [UTERM-089](UTERM-089-folder-and-file-lookups-run-in-a-helper-uniterm-can-end.md) | Folder and file lookups run in a helper process, so a dead network drive ties up a process that uniterm can end, not uniterm itself | accepted |
 | [UTERM-090](UTERM-090-live-reload-in-every-viewer.md) | Every viewer shows the new version when its file changes on disk, tables and images included | draft |
+| [UTERM-091](UTERM-091-read-and-write-files-in-helpers.md) | Files are read and written in helper processes, so a drive that stops answering never keeps uniterm from quitting and starting again | draft |
 
 ## Dependency Graph
 
@@ -169,6 +170,7 @@ UTERM-086 ← UTERM-003, UTERM-004, UTERM-021, UTERM-028, UTERM-048, UTERM-063, 
 UTERM-087 ← UTERM-001, UTERM-013, UTERM-015, UTERM-018, UTERM-050, UTERM-054, UTERM-062, UTERM-083
 UTERM-089 ← UTERM-050, UTERM-087
 UTERM-090 ← UTERM-007, UTERM-070, UTERM-089
+UTERM-091 ← UTERM-087, UTERM-089
 ```
 
 ## Not Yet Filed

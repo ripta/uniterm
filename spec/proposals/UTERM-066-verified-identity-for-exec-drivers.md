@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-26
-**Updated:** 2026-12-05
+**Updated:** 2026-12-28
 
 ## Dependencies
 
@@ -192,6 +192,8 @@ Rationale: a signed driver cannot know the user's project folder, and a declared
 which gives up verification. Remembering the declared form itself would let a later layout request start the same
 version at `/` and reach it with no review, against ADR-14 P10 and UTERM-065's rule that the launch approval never
 grants the scope. Storing the resolved folder keeps the granted scope the same type UTERM-065 defines.
+
+Changed by the user on 2026-12-28; see Decision Log.
 
 ### Trust covers what uniterm verified, and says so
 
@@ -855,6 +857,18 @@ None.
 - 2026-12-05: The ADR-14 P15 entry said UTERM-075 would close it once built. UTERM-075 M2 is built: a driver's
   commands, on its own pane and on every other pane it commands, spend one budget per kind, keyed by the run, and the
   budget ends with the run. The entry now says so. It stays as the record that the gap existed. (run best guess)
+
+- 2026-12-28: Changed by the user. A remembered approval of a package driver follows links as a controller's approval
+  does. It saves each folder, the start folder among them, by the path as it is written, and records which parts were
+  links. "A package may declare its starting folder as a read scope" says a remembered approval stores the resolved
+  absolute folder. A link that was there at the approval is now followed wherever it leads later. A part that was a real
+  folder and becomes a link asks once more, and so does an approval saved before links were recorded. A run's working
+  directory is still the resolved folder.
+  Run best guess, not the user's: a driver's folder that reaches no link now is also covered when it is inside where an
+  approved link of the same controller leads now, outside the protected places. It is not one of the user's three rules. A driver starts in a folder's
+  real path and names real paths, so it can ask for the approved place without naming the link. An input file's folder
+  gets the same, since it is read where it really is. A controller's own declared folders do not, since a controller
+  names them as its declaration writes them.
 
 ## References
 

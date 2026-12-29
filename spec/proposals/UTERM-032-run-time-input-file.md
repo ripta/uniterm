@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-15
-**Updated:** 2026-12-01
+**Updated:** 2026-12-28
 
 ## Dependencies
 
@@ -249,6 +249,8 @@ folder an older build revoked, since a policy record has no room for a stronger 
 beside the per-policy revoke. The cap's message names the policy instead. An edition raised with the list would
 ask again for every folder policy, and make a build that lacks the newest edition keep every folder policy unread. Every power of every folder policy
 would then stop working there. Recording names instead asks again only for the folders a change touched.
+
+Changed by the user on 2026-12-28; see Decision Log.
 
 ### What a denial covers
 
@@ -664,6 +666,18 @@ Superseded in part by UTERM-034; see Decision Log.
     folder are still refused before anything blocks.
   - M1's As built sentence "It refuses a path under `/dev`, a FIFO, a folder, a file over 8 MiB, and text that is not
     UTF-8". A folder is not refused. The size cap and the UTF-8 check apply to text input only.
+
+- 2026-12-28: Changed by the user. A remembered input folder follows links as a controller's approval does. "The stored
+  approval" covers a request by its canonical folder. An approval now saves the folder as the command was given it and
+  records which parts were links. A link that was there at the approval is followed wherever it leads later. A part that
+  was a real folder and becomes a link asks once more, and so does an approval saved before links were recorded. An
+  input file that is itself a link still counts by the folder of the file it leads to. The declaration message carries
+  the folder as written beside the canonical one, under a new tag, 23, and tag 18 is retired by name.
+  Run best guess, not the user's: an input folder that reaches no link now is also covered when it is inside where an
+  approved link of the same controller leads now, outside the protected places. It is not one of the user's three rules. An input file is read where
+  its folder really is, and the command sends a file link's real folder, so a run can name that place with no link at
+  all. A package driver's folders get the same, since a driver starts in a folder's real path and names real paths. A
+  controller's own declared folders do not, since a controller names them as its declaration writes them.
 
 ## References
 

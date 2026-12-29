@@ -97,6 +97,12 @@ public struct ControllerPolicyDocument: Equatable, Sendable {
 /// Each scope is spelled as a descriptor spells the permission, with its kind and scope, and adds
 /// the edition the approval was made at.
 ///
+/// A `path-read`, `host-launch`, or `input-folder` scope also has `links`, which lists for each
+/// directory the written paths, down to the directory, that were links when it was approved. An
+/// empty list says that every part was real. A directory approved before that was recorded has no
+/// list, and a scope with no list is written without the member. An entry that has it is one a
+/// build that does not know it keeps and grants nothing from.
+///
 /// An approval made on the sheet of a run started outside a tab also lists `external`, the scopes
 /// that cover such runs. An approval with none is written without the member, so a build that
 /// does not know the member reads it as before. A build that does not know it keeps an entry that
@@ -407,15 +413,17 @@ public enum ControllerPolicyFile {
     case "host-launch":
       fields = try value.members(
         of: "a host-launch scope",
-        required: ["kind", "edition", "executable", "directory", "environment"])
+        required: ["kind", "edition", "executable", "directory", "environment"],
+        optional: ["links"])
 
     case "path-read":
       fields = try value.members(
-        of: "a path-read scope", required: ["kind", "edition", "directories"])
+        of: "a path-read scope", required: ["kind", "edition", "directories"], optional: ["links"])
 
     case "input-folder":
       fields = try value.members(
-        of: "an input-folder scope", required: ["kind", "edition", "folder", "recorded"])
+        of: "an input-folder scope", required: ["kind", "edition", "folder", "recorded"],
+        optional: ["links"])
 
     case "controller-commands":
       fields = try value.members(
@@ -522,7 +530,10 @@ public enum ControllerPolicyFile {
             + "lowercase names")
       }
 
-      permission = .inputFolder(InputFolderScope(folder: folder, recorded: names))
+      permission = .inputFolder(
+        InputFolderScope(
+          folder: folder, recorded: names,
+          approvedLinks: try readLinks(fields["links"], of: [folder])[folder]))
 
     case "controller-commands":
       if let refusal = ControllerPermissionPlacement.refusal(of: kind, in: .store) {
@@ -550,26 +561,61 @@ public enum ControllerPolicyFile {
 
     case "path-read":
       do {
+        let scope = try ReadScope(
+          approved: try fields["directories"]!.array("a read scope's directories").map {
+            try $0.string("a read scope's directory")
+          })
+
         permission = .pathRead(
-          try ReadScope(
-            approved: try fields["directories"]!.array("a read scope's directories").map {
-              try $0.string("a read scope's directory")
-            }))
+          scope.approved(links: try readLinks(fields["links"], of: scope.directories)))
       } catch let error as ReadScopeError {
         throw ControllerPolicyFileError.unreadable(error.description)
       }
 
     default:
-      permission = .hostLaunch(
-        try HostLaunchScope(
-          executable: try fields["executable"]!.string("a host launch's executable"),
-          directory: try fields["directory"]!.string("a host launch's directory"),
-          environmentKeys: try fields["environment"]!.array("a host launch's environment").map {
-            try $0.string("an environment key")
-          }))
+      var scope = try HostLaunchScope(
+        executable: try fields["executable"]!.string("a host launch's executable"),
+        directory: try fields["directory"]!.string("a host launch's directory"),
+        environmentKeys: try fields["environment"]!.array("a host launch's environment").map {
+          try $0.string("an environment key")
+        })
+
+      scope.approvedLinks = try readLinks(fields["links"], of: [scope.directory])[scope.directory]
+      permission = .hostLaunch(scope)
     }
 
     return ControllerPermission(permission, edition: edition)
+  }
+
+  private static func linkList(_ links: Set<String>) -> JSONText {
+    .array(links.sorted().map(JSONText.string))
+  }
+
+  /// Which parts of each directory's path were links. Each is named by the written path up to and
+  /// including it, so it must be the directory or lie above it.
+  private static func readLinks(
+    _ value: StrictJSON?, of directories: [String]
+  ) throws -> [String: Set<String>] {
+    guard let value else { return [:] }
+
+    let fields = try value.members(
+      of: "a scope's links", required: [], optional: Set(directories))
+
+    return try Dictionary(
+      uniqueKeysWithValues: fields.map { directory, value in
+        let parts = try value.array("a directory's links").map {
+          try $0.string("a directory's link")
+        }
+
+        for part in parts
+        where PathComparison.plainComponents(of: part) == nil
+          || directory != part && !directory.hasPrefix(part + "/")
+        {
+          throw ControllerPolicyFileError.unreadable("a link is not on its directory's path")
+        }
+
+        return (directory, Set(parts))
+      })
   }
 
   /// The date parser, made the first time a read meets an approval time in another spelling and
@@ -789,6 +835,10 @@ public enum ControllerPolicyFile {
         ("recorded", .array(scope.recorded.map(JSONText.string))),
       ]
 
+      if let links = scope.approvedLinks {
+        members.append(("links", .object([(scope.folder, linkList(links))])))
+      }
+
     case .controllerCommands(let set):
       members.append(("keys", .array(set.keys.map(\.spelling).sorted().map(JSONText.string))))
 
@@ -802,8 +852,18 @@ public enum ControllerPolicyFile {
         ("executable", .string(scope.executable)),
       ]
 
+      if let links = scope.approvedLinks {
+        members.append(("links", .object([(scope.directory, linkList(links))])))
+      }
+
     case .pathRead(let scope):
       members.append(("directories", .array(scope.directories.map(JSONText.string))))
+
+      let links = scope.directories.compactMap { directory in
+        scope.approvedLinks[directory].map { (directory, linkList($0)) }
+      }
+
+      if !links.isEmpty { members.append(("links", .object(links))) }
     }
 
     members.append(("edition", .integer(permission.edition)))

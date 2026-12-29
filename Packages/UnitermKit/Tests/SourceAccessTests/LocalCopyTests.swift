@@ -76,6 +76,37 @@ final class LocalCopyTests: XCTestCase {
     XCTAssertEqual(writes.withLock { $0 }, 0)
   }
 
+  /// Catches a cancelled copy that keeps its bytes while a read of a dead drive does not return.
+  func testDroppingACopyUnderAStuckReadLetsItsBytesGo() throws {
+    let size = 3 << 20
+    let (file, _) = try source(String(repeating: "x", count: size))
+    let held = LocalCopy.Held()
+    var reads = 0
+    var before = 0
+    var during = -1
+
+    XCTAssertThrowsError(
+      try LocalCopy.make(
+        of: file, path: "/a/b", size: size, limit: size, held: held,
+        read: { source, bytes, count, offset in
+          reads += 1
+
+          // The second read stands for one that the drive has not answered.
+          if reads == 2 {
+            before = held.count
+            held.drop()
+            during = held.count
+          }
+
+          return source.withDescriptor { pread($0, bytes, count, offset) }
+        })
+    ) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+
+    XCTAssertGreaterThan(before, 0)
+    XCTAssertEqual(during, 0)
+    XCTAssertEqual(reads, 2)
+  }
+
   /// Catches a file that grew past the limit since its size was read, copied whole.
   func testAFileThatGrewPastTheLimitIsRefused() throws {
     let (file, _) = try source("0123456789")

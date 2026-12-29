@@ -236,9 +236,16 @@ public struct DriverPackageReview: Equatable, Sendable {
   /// What each declared power lets the driver ask for, in the order the review lists them.
   public let powers: [String]
 
-  /// The folder the driver starts in, resolved once, when the package declares it as its read
-  /// scope. The driver's working directory is this same path.
+  /// The folder the driver starts in, as it was written, when the package declares it as its read
+  /// scope.
   public let startFolder: String?
+
+  /// Where that folder leads, when it is not as written. The driver's working directory is this
+  /// path.
+  var startFolderTarget: String?
+
+  /// What the prompt says of the links on the declared folders' paths.
+  var folderNotes: LinkedFolderNotes?
 
   /// The declared powers a remembered approval already covers, in the order the review lists them.
   /// A use of one asks nothing.

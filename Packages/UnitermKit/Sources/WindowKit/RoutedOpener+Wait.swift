@@ -167,10 +167,27 @@ struct HoldingWindow {
   let frame: NSRect
 }
 
+/// The banner row of one open that waits, once it has one.
+@MainActor
+private final class BannerRow {
+  var id: UInt64?
+}
+
 extension RoutedOpener {
   /// How long a file may take before the window says that it waits.
   public static let halfSecond: OpenPatience = {
     try? await Task.sleep(for: .milliseconds(500))
+  }
+
+  /// What the drive of `path` is called in the banner, or nil on the startup disk and where no name
+  /// is known.
+  private func driveName(_ path: String) -> String? { reads.driveName(of: path) }
+
+  /// The one drive of every one of `paths`, or nil where they differ or one has no name.
+  private func driveName(ofAll paths: [String]) -> String? {
+    let names = Set(paths.map(driveName))
+
+    return names.count == 1 ? names.first ?? nil : nil
   }
 
   /// Looks at every file at once.
@@ -211,12 +228,20 @@ extension RoutedOpener {
   /// window's banner under `name`, where Cancel withdraws it. Nil once it was withdrawn, there or
   /// by the program's end.
   func noticed<Value: Sendable>(
-    _ name: String, in controller: MainWindowController,
+    _ name: String, at path: String, in controller: MainWindowController,
     _ work: @escaping @MainActor () async -> Value
   ) async -> Value? {
     var isDone = false
+    let banner = BannerRow()
+    let steps = OpenSteps { [weak self, weak controller, banner] paths in
+      Task { @MainActor in
+        guard let self, let row = banner.id else { return }
+
+        controller?.openWaits.name(row, drive: self.driveName(ofAll: paths))
+      }
+    }
     let task = Task { @MainActor in
-      let value = await work()
+      let value = await OpenSteps.$current.withValue(steps) { await work() }
       isDone = true
 
       return value
@@ -238,16 +263,21 @@ extension RoutedOpener {
       timer.cancel()
       done.cancel()
 
-      var row: UInt64?
-
       if !isDone, windows.holds(controller) {
-        row =
-          controller.openWaits.add([(name: name, cancel: { @MainActor in task.cancel() })]).first
+        let present = steps.present
+
+        banner.id =
+          controller.openWaits.add([
+            (
+              name: name, drive: driveName(ofAll: present.isEmpty ? [path] : present),
+              cancel: { @MainActor in task.cancel() }
+            )
+          ]).first
       }
 
       let value = await task.value
 
-      if let row { controller.openWaits.finish(row) }
+      if let row = banner.id { controller.openWaits.finish(row) }
 
       return task.isCancelled ? nil : value
     } onCancel: {
@@ -456,10 +486,13 @@ extension RoutedOpener {
       // With no window to show the wait in, the open is given up, and the user hears of it.
       for look in looks {
         look.task.cancel()
+        let on = driveName(look.file.path).map { " on \($0)" } ?? ""
+
         windows.post(
           level: .warning,
           text:
-            "\u{201C}\(look.file.lastPathComponent)\u{201D} is not answering, and was not opened.")
+            "\u{201C}\(look.file.lastPathComponent)\u{201D}\(on) is not answering, and was not opened."
+        )
       }
 
       return []
@@ -469,6 +502,7 @@ extension RoutedOpener {
       looks.map { look in
         (
           name: look.file.lastPathComponent,
+          drive: driveName(look.file.path),
           cancel: { @MainActor [weak self, weak controller] in
             look.task.cancel()
 

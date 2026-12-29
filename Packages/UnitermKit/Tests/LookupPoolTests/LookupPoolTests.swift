@@ -349,6 +349,55 @@ final class LookupPoolTests: XCTestCase {
     XCTAssertEqual(rig.helpers.count, 0)
   }
 
+  /// Catches a share that stopped answering named by nothing, or by its path, and the startup disk
+  /// named at all.
+  func testAShareThatDoesNotAnswerIsNamedAsFinderNamesIt() {
+    let rig = Rig()
+    let found = rig.info("/Volumes/share/a")
+    let share = rig.greeted(0)
+
+    share.reply(.failed(request: rig.sent(share)[0].request, failure: .posix(EIO)))
+    rig.pool.settle()
+
+    XCTAssertEqual(found.all, ["unchecked failed(\(EIO)) on \u{201C}share\u{201D}"])
+    XCTAssertEqual(
+      LookupUnchecked.onDrive("\u{201C}share\u{201D}", .failed(EIO)).message,
+      "The drive \u{201C}share\u{201D} is not answering.")
+
+    let near = rig.info("/a")
+    let local = rig.greeted(1)
+
+    local.reply(.failed(request: rig.sent(local)[0].request, failure: .posix(EIO)))
+    rig.pool.settle()
+
+    XCTAssertEqual(near.all, ["unchecked failed(\(EIO))"])
+  }
+
+  /// Catches a link into a share that names no drive, and a name said for the drive that holds the
+  /// link.
+  func testALookupStillOutNamesTheDriveItHasReached() {
+    let rig = Rig()
+    let path = LookupPath("/Users/a/link/file")!
+
+    XCTAssertNil(rig.pool.drive(waitingOn: path))
+
+    let found = rig.info("/Users/a/link/file")
+    let local = rig.greeted(0)
+
+    XCTAssertEqual(rig.pool.drive(waitingOn: path), .unnamed)
+
+    local.reply(
+      .linked(
+        request: rig.sent(local)[0].request,
+        link: LookupLink(name: 2, target: Data("/Volumes/share/inner".utf8))))
+
+    XCTAssertEqual(rig.pool.drive(waitingOn: path), .named("share"))
+
+    rig.withdraw(found)
+
+    XCTAssertNil(rig.pool.drive(waitingOn: path))
+  }
+
   // MARK: Stuck helpers
 
   /// Catches a helper ended while somebody still waits on it, however long, or ended at once, or
@@ -459,8 +508,8 @@ final class LookupPoolTests: XCTestCase {
 
     let late = rig.info("/Volumes/share/c", for: .noPane)
 
-    XCTAssertEqual(early.all, ["unchecked driveNotAnswering"])
-    XCTAssertEqual(late.all, ["unchecked driveNotAnswering"])
+    XCTAssertEqual(early.all, ["unchecked driveNotAnswering on \u{201C}share\u{201D}"])
+    XCTAssertEqual(late.all, ["unchecked driveNotAnswering on \u{201C}share\u{201D}"])
     XCTAssertEqual(pane.all, [])
     XCTAssertEqual(rig.helpers.count, 1)
 

@@ -837,6 +837,7 @@ final class ControllersWindowTests: XCTestCase {
 
     try store.update { _ in [policy] }
     host.folderResolver = folders.resolving
+    host.linkResolver = host.folderResolver
     folders.lose(link.path)
 
     let controller = ControllersWindowController(scriptHost: host)
@@ -864,5 +865,302 @@ final class ControllersWindowTests: XCTestCase {
     }
 
     XCTAssertTrue(detail.stringValue.contains(link.path), detail.stringValue)
+  }
+
+  /// Catches a row that does not say where a folder that is a link leads, one that says so of a
+  /// real folder, and one that keeps showing where the link led before it moved.
+  func testAFolderThatIsALinkShowsWhereItLeadsNow() async throws {
+    let store = ControllerTrustStore(directory: folder.appendingPathComponent("trust"))
+    let pointer = try XCTUnwrap(realpath(folder.path, nil))
+    let base = String(cString: pointer)
+
+    free(pointer)
+
+    let link = base + "/shown"
+    let plain = base + "/plain"
+
+    for name in ["one", "two", "plain"] {
+      try FileManager.default.createDirectory(
+        atPath: base + "/" + name, withIntermediateDirectories: true)
+    }
+
+    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: base + "/one")
+    try store.update { _ in
+      [
+        ControllerPolicy(
+          selector: .fileVersion(version: String(repeating: "6", count: 64)), name: "Reader",
+          scopes: [.pathRead(try! ReadScope(approved: [link, plain]))],
+          approved: "2026-12-01T10:00:00Z")
+      ]
+    }
+    host.folderResolver = diskFolders
+    host.linkResolver = host.folderResolver
+
+    let controller = ControllersWindowController(scriptHost: host)
+    let content = try XCTUnwrap(controller.window?.contentView)
+
+    addTeardownBlock { @MainActor in controller.close() }
+
+    try await bounded("the window reads the policies") { await controller.settle() }
+
+    guard let table = content.firstDescendant(identifier: "controllers-table") as? NSTableView,
+      let detail = content.firstDescendant(identifier: "controllers-detail") as? NSTextField
+    else { return XCTFail("the window lacks its table or detail") }
+
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    try await waitOrFail("the row says where the link leads") {
+      detail.stringValue.contains("\(link) is a link to \(base)/one")
+    }
+
+    XCTAssertFalse(detail.stringValue.contains("\(plain) leads"), detail.stringValue)
+
+    try FileManager.default.removeItem(atPath: link)
+    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: base + "/two")
+    controller.refresh()
+
+    try await waitOrFail("the row follows the moved link") {
+      detail.stringValue.contains("\(link) is a link to \(base)/two")
+    }
+  }
+
+  /// Catches an input folder's row that does not say the folder was approved through a link.
+  func testAnInputFolderThatIsALinkShowsWhereItLeadsNow() async throws {
+    let store = ControllerTrustStore(directory: folder.appendingPathComponent("trust"))
+    let pointer = try XCTUnwrap(realpath(folder.path, nil))
+    let base = String(cString: pointer)
+
+    free(pointer)
+
+    let link = base + "/shown"
+
+    try FileManager.default.createDirectory(
+      atPath: base + "/one", withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: base + "/one")
+    try store.update { _ in
+      [
+        ControllerPolicy(
+          selector: .fileVersion(version: String(repeating: "7", count: 64)), name: "Presenter",
+          scopes: [.inputFolder(link, recorded: [])], approved: "2026-12-01T10:00:00Z")
+      ]
+    }
+    host.folderResolver = diskFolders
+    host.linkResolver = host.folderResolver
+
+    let controller = ControllersWindowController(scriptHost: host)
+    let content = try XCTUnwrap(controller.window?.contentView)
+
+    addTeardownBlock { @MainActor in controller.close() }
+
+    try await bounded("the window reads the policies") { await controller.settle() }
+
+    guard let table = content.firstDescendant(identifier: "controllers-table") as? NSTableView,
+      let detail = content.firstDescendant(identifier: "controllers-detail") as? NSTextField
+    else { return XCTFail("the window lacks its table or detail") }
+
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    try await waitOrFail("the row says where the link leads") {
+      detail.stringValue.contains("\(link) is a link to \(base)/one")
+    }
+  }
+
+  /// Catches a row that names a protected place which only another row's folder leads into. The
+  /// window looks every row's folders up into one table.
+  func testAScopeNamesOnlyThePlacesItsOwnFoldersLeadInto() throws {
+    let home = NSHomeDirectory()
+    let scope = try ReadScope(directories: [home + "/notes"])
+
+    let lines = ControllerReviewText.protectedLines(
+      of: scope, resolved: [home + "/other": home + "/Documents/other"], indent: "")
+
+    XCTAssertEqual(lines, [])
+  }
+
+  /// Catches a first review that does not say a folder is a link, so the user approves following
+  /// it without knowing, and one that promises to follow it when nothing is saved.
+  func testAFirstReviewSaysWhereALinkLeadsAndThatTrustKeepsFollowingIt() throws {
+    let scope = try ReadScope(approved: ["/w/shown", "/w/plain", "/tmp/uniterm-pictures"])
+    var reading = ControllerReview(
+      id: 9, name: "Reader",
+      identity: ControllerIdentity(
+        controllerID: "dev.uniterm.fixture.reader", version: String(repeating: "2", count: 64),
+        keyFingerprint: nil),
+      requested: [.pathRead(scope)], added: [.pathRead(scope)], revises: nil, canRemember: true,
+      notice: nil, waiting: [(1, 100)])
+
+    reading.folders = [
+      "/w/shown": .real(
+        path: "/w/target", comparison: .exact, isFolder: true,
+        links: [LinkPart(path: "/w/shown", target: "/w/target")]),
+      "/w/plain": .real(path: "/w/plain", comparison: .exact, isFolder: true),
+      "/tmp/uniterm-pictures": .real(
+        path: "/private/tmp/uniterm-pictures", comparison: .exact, isFolder: true,
+        links: [LinkPart(path: "/tmp", target: "/private/tmp")]),
+    ]
+
+    var text = ControllerReviewText.summary(reading)
+
+    XCTAssertTrue(text.contains("/w/shown is a link to /w/target."), text)
+    XCTAssertTrue(
+      text.contains("The folder /tmp/uniterm-pictures leads through the system's /tmp link."), text)
+    XCTAssertTrue(text.contains("If you trust this"), text)
+    XCTAssertFalse(text.contains("/w/plain is"), text)
+    XCTAssertFalse(text.contains("/private/tmp"), text)
+
+    var once = ControllerReview(
+      id: 10, name: "Reader", identity: reading.identity, requested: [.pathRead(scope)],
+      added: [.pathRead(scope)], revises: nil, canRemember: false, notice: nil,
+      waiting: [(1, 100)])
+
+    once.folders = reading.folders
+    text = ControllerReviewText.summary(once)
+
+    XCTAssertTrue(text.contains("/w/target"), text)
+    XCTAssertFalse(text.contains("If you trust this"), text)
+  }
+
+  /// Catches a reason that does not name a link standing in for the sentence that does, so trust
+  /// records a link the user was never told of.
+  func testAReasonThatNamesNoLinkLeavesTheSentenceThatDoes() throws {
+    let scope = try ReadScope(approved: ["/w/shown/notes"])
+
+    for reason in [
+      FolderAskedAgain.unseen(path: "/w/shown", folder: "/w/shown/notes"),
+      .homeUnchecked(folder: "/w/shown/notes", approved: "/w/shown"),
+    ] {
+      var review = ControllerReview(
+        id: 11, name: "Reader",
+        identity: ControllerIdentity(
+          controllerID: "dev.uniterm.fixture.reader", version: String(repeating: "2", count: 64),
+          keyFingerprint: nil),
+        requested: [.pathRead(scope)], added: [.pathRead(scope)], revises: nil, canRemember: true,
+        notice: nil, waiting: [(1, 100)])
+
+      review.folders = [
+        "/w/shown/notes": .real(
+          path: "/w/target/notes", comparison: .exact, isFolder: true,
+          links: [LinkPart(path: "/w/shown", target: "/w/target")])
+      ]
+      review.askedAgain = [reason]
+
+      let text = ControllerReviewText.summary(review)
+
+      XCTAssertTrue(
+        text.contains("/w/shown, on the path of /w/shown/notes, is a link to /w/target."), text)
+    }
+  }
+
+  /// Catches link lines, or many reasons, that push what trust means and what is asked for out of
+  /// the sheet's view, since its buttons work without scrolling.
+  func testLongNamesCannotPushWhatTrustMeansOutOfView() throws {
+    let folders = (0..<8).map { "/w/" + String(repeating: "n", count: 200) + "-\($0)" }
+    let scope = try ReadScope(approved: folders)
+    var review = ControllerReview(
+      id: 12, name: "Reader",
+      identity: ControllerIdentity(
+        controllerID: "dev.uniterm.fixture.reader", version: String(repeating: "2", count: 64),
+        keyFingerprint: nil),
+      requested: [.pathRead(scope)], added: [.pathRead(scope)], revises: nil, canRemember: true,
+      notice: nil, waiting: [(1, 100)])
+
+    for folder in folders {
+      review.folders[folder] = .real(
+        path: "/t", comparison: .exact, isFolder: true,
+        links: [LinkPart(path: folder, target: "/t")])
+    }
+
+    review.askedAgain = folders.map {
+      .linked(folder: $0, link: LinkPart(path: $0, target: "/t"), before: .real)
+    }
+
+    let lines = ControllerReviewText.summary(review).components(separatedBy: "\n")
+    let keeps = try XCTUnwrap(lines.firstIndex { $0.contains("keeps following") })
+    let asks = try XCTUnwrap(lines.firstIndex(of: "Asks for:"))
+
+    XCTAssertLessThan(keeps, asks)
+    XCTAssertLessThan(lines[..<keeps].joined().count, 600, lines[..<keeps].joined(separator: "\n"))
+
+    // Every link is still said in full.
+    for folder in folders {
+      XCTAssertTrue(
+        lines.contains("\(folder) is now a link to /t, so uniterm asks again."), folder)
+    }
+  }
+
+  /// Catches the sentence about trust pointing at "that link" before any link is named.
+  func testWhatTrustMeansPointsAtWhereTheLinksAreNamed() throws {
+    func keeps(_ folders: [String], named: [String]) throws -> String? {
+      var review = ControllerReview(
+        id: 13, name: "Reader",
+        identity: ControllerIdentity(
+          controllerID: "dev.uniterm.fixture.reader", version: String(repeating: "2", count: 64),
+          keyFingerprint: nil),
+        requested: [.pathRead(try ReadScope(approved: folders))], added: [], revises: nil,
+        canRemember: true, notice: nil, waiting: [(1, 100)])
+
+      for folder in folders {
+        review.folders[folder] = .real(
+          path: "/t", comparison: .exact, isFolder: true,
+          links: [LinkPart(path: folder, target: "/t")])
+      }
+
+      review.askedAgain = named.map {
+        .linked(folder: $0, link: LinkPart(path: $0, target: "/t"), before: .real)
+      }
+
+      return ControllerReviewText.summary(review).components(separatedBy: "\n")
+        .first { $0.hasPrefix("If you trust this") }
+    }
+
+    let start = "If you trust this, uniterm keeps following "
+
+    XCTAssertEqual(
+      try keeps(["/a"], named: []), start + "the link named below, wherever it leads later.")
+    XCTAssertEqual(
+      try keeps(["/a", "/b"], named: []),
+      start + "the links named below, wherever they lead later.")
+    XCTAssertEqual(try keeps(["/a"], named: ["/a"]), start + "that link wherever it leads later.")
+    XCTAssertEqual(
+      try keeps(["/a", "/b"], named: ["/a", "/b"]),
+      start + "those links wherever they lead later.")
+    XCTAssertEqual(
+      try keeps(["/a", "/b"], named: ["/a"]),
+      start + "the links this sheet names, wherever they lead later.")
+  }
+
+  /// Catches a review that asks again without saying why, one that calls a link new when the
+  /// approval recorded nothing, and a path that fakes a line of the sheet.
+  func testAReviewThatAsksAgainSaysWhy() {
+    func linked(_ folder: String, _ path: String, _ target: String?) -> FolderAskedAgain {
+      .linked(folder: folder, link: LinkPart(path: path, target: target), before: .real)
+    }
+
+    XCTAssertEqual(
+      ControllerReviewText.askedAgainLines([
+        .linked(
+          folder: "/a/pics", link: LinkPart(path: "/a/pics", target: "/b"), before: .unrecorded)
+      ]),
+      ["/a/pics is a link to /b, so uniterm asks again."])
+
+    XCTAssertEqual(
+      ControllerReviewText.askedAgainLines([
+        linked("/a/pics", "/a/pics", "/b"), linked("/a/pics", "/a", nil),
+      ]),
+      [
+        "/a/pics is now a link to /b, so uniterm asks again.",
+        "/a, on the path of /a/pics, is now a link to a folder that cannot be opened, so uniterm "
+          + "asks again.",
+      ])
+    XCTAssertEqual(
+      ControllerReviewText.askedAgainLines([.unrecorded]),
+      [
+        "uniterm asks again because your approval was saved before it recorded which folders "
+          + "are links."
+      ])
+
+    let forged = ControllerReviewText.askedAgainLines([linked("/a", "/a", "/b\nAsks for:")])
+
+    XCTAssertFalse(forged.joined().contains("\n"), forged.joined())
   }
 }

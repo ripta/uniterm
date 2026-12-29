@@ -865,3 +865,98 @@ M9 is built in six parts.
 - Every viewer follows its file in the same way. Tables and images will reload by themselves. That is UTERM-090, a draft
   with four open questions.
 - Highlighted rows of a table follow the rows. A waiting open names its drive.
+
+### Remembered approvals and links
+
+The user's three rules of 2026-12-27 are built. An approval records which parts of a folder's path were links. A part
+that was a link is followed wherever it leads later, with no question. A part that was real, and is a link now, asks
+once. An approval saved before this change asks once. Remembered approvals to start programs in a folder had the same
+gap, and follow the same rules.
+
+Three review rounds and a last look, all for security, changed the design. The first version recorded one kind for the
+whole path, so a real folder under /tmp could become a link with no question. A drive that stops answering behind an
+approved link asked again, and so did a parent folder that was missing for a while. A record of one folder's link could
+reach another folder's approval. Each has a test that failed first.
+
+Best guesses, which the rules do not settle: a part that does not exist at the approval counts as real. A link that a
+new target brings in at a written part asks once. When the link itself cannot be seen, uniterm asks. Allow for This Run
+on a folder that could not be checked follows it. An older build keeps an entry with links as it is, and grants nothing
+from it.
+
+UTERM-004 is implemented, so its text stays. Three of its lines say that an unchanged request reuses its approval, which
+is no longer always so. A correction of fact there is the user's call.
+
+Checks: 9,184 package tests on a clean build, with 50 skipped, and 16 UI tests in the consent, run, and pane inspector
+classes. Two small fixes came after that. For them, 174 package tests and the 14 consent UI tests ran. The next change
+runs the full package tests over them. The crash reports all came from faults that tests inject into helpers.
+
+Bugs: the missing module names in Package.swift, which crashed the canvas tests on an incremental build, are fixed. A
+driver's live read grant follows a link that moves during the run. It is filed, and the change that lets drivers and
+input folders follow approved links covers it.
+
+The 36 UI tests that part 2 of M9 still owed passed after its commit: 2 for files opened by other apps, 26 for maps, and
+8 for presentations.
+
+### Images, and naming the drive
+
+Every image off the startup disk takes its turn for its drive. It is then copied to an unnamed local file before the
+decoder gets it, so the decoder never holds a file of a dead drive. The limit is 1 GiB. An image on the startup disk
+takes no turn, since the decoder maps it. Markdown and run-folder images are read inside turns too, with their checks
+unchanged.
+
+An open that waits or is stuck now names the drive, as the user decided on 2026-12-27. The name comes from the mount
+table in memory, or from the drive that the lookup has reached. When it is not known, the words stay without one.
+
+The review found one regression before the commit. A step onto a neighbor whose copy was under way threw the copy away
+and started again. The step now takes over that copy. A prefetch also never takes the last place of a drive.
+
+Measured on a disk image mounted in the VM, in a debug build, over three rounds each. A 201 MB picture showed after 0.18
+to 0.24 s, against 0.55 to 0.66 s before this part. Ten steps through 50 MB files took 0.58 to 0.62 s, against 1.49 to
+1.62 s. A network drive was not measured.
+
+Known gaps, also under As built: a lookup that reaches the drive only after half a second leaves a viewer's opening
+words as they were. A link from one share into another can show the first share's name for a moment. The text for a PDF
+page index that fails to read has no test, since nothing can inject a failed read there.
+
+Best guesses: USB disks are copied too. The waiting folder view asks for the name again a few times over about 7.5
+seconds, then stops. A failed prefetch says nothing. A name longer than 40 characters loses its middle.
+
+Checks: 9,211 package tests on a clean build, with 50 skipped, 37 helper sandbox tests, and 84 UI tests. The last fixes
+to the drive names came after that. For them, 2,557 package tests, with 12 skipped, and 76 UI tests ran. The screenshot
+review class passed before the review fixes, and did not run again. The crash reports all came from faults that tests
+inject into helpers. No UI run reached a process outside the build.
+
+### Driver and input folder approvals
+
+Approvals of driver packages and of input folders now follow links by the rules the user set for controllers on
+2026-12-28. A driver's read grant holds its links while it runs, which fixes the driver bug filed that day. The user
+also settled what happens when the input file itself is a link. The approval is then for the real folder of the file,
+and another folder asks again. At the user's request, `docs/scripting.md` shows the rules in a table with examples and
+reasons.
+
+The command now sends the input folder as it was written, next to its real folder, under message tag 23. Tag 18 is
+refused by name.
+
+The review found one hole before the commit. When uniterm could not check that the written folder leads to the real
+folder a program sent, it took the program's word. The sheet could then name one folder while images came from another.
+uniterm now uses the real folder only after its own lookup confirms it. The first full package run also caught an image
+served from a folder that differs by case alone. Both are fixed, with tests that failed first.
+
+The driver read panel now lists the folders right after its first sentence, with a count when there is more than one.
+The launch prompt shows why it asks again, and that a trust choice follows links, right under the package name. The
+controllers' sheet shows these after its identity lines, so the two differ in order. The sentence that a listed link is
+followed when it moves during a run still needs scrolling in the read panel.
+
+Best guesses: a real path without links is covered while it lies where an approved link leads now, outside the protected
+places. This holds for drivers and input files, and controllers have no such case. A relative path starts at the real
+path of the working directory, so `cd ~/slides` and then `deck.md` records the real folder. An input folder that could
+not be checked is followed wherever it leads for a run the user allows, as a controller's path read is. A driver that
+names another spelling of a folder behind an approved link asks once more.
+
+Not reproduced: a mount folder whose name differs by case from the volume's own name. The VM answered with the folder's
+name on APFS and HFS+. The test supplies the other answer itself, so it pins the guard and not a real mount.
+
+Checks: 9,246 package tests on a clean build, with 50 skipped, and 79 UI tests. After the last two small fixes, 3,374
+package tests, with 5 skipped, and 15 UI tests ran. The 37 fuzz tests passed before the review fixes, which changed only
+a comment in the wire files. The crash reports all came from faults that tests inject into helpers. No UI run reached a
+process outside the build.

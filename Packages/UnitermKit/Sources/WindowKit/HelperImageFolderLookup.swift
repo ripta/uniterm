@@ -11,15 +11,23 @@ enum HelperImageFolderLookup {
 
       guard !names.isEmpty, !request.name.hasPrefix("/"),
         !request.relative.contains(where: { $0.isEmpty || $0 == ".." || $0.contains("/") }),
-        let scope = try? ReadScope(approved: [request.folder])
+        let approved = try? ReadScope(approved: [request.folder])
       else { return nil }
 
       let folder = request.folder == "/" ? "" : request.folder
-      let path = folder + "/" + (request.relative + names).joined(separator: "/")
+      let path =
+        if let base = request.base {
+          (base == "/" ? "" : base) + "/" + names.joined(separator: "/")
+        } else {
+          folder + "/" + (request.relative + names).joined(separator: "/")
+        }
+
+      let scope = approved.following(request.hold.map { [request.folder: $0] } ?? [:])
 
       var waiting = ScopedLookupOpen.Waiting()
       waiting.asker = .pane
-      waiting.approval = request.comparison
+      waiting.comparison = request.comparison
+      waiting.unheld = request.hold == nil
 
       return try? await ScopedLookupOpen.open(
         path: path, in: scope, over: pool, protected: request.protected, waiting: waiting

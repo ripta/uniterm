@@ -20,6 +20,9 @@ final class OpenWaits {
   struct Waiting {
     let id: UInt64
     let name: String
+
+    /// The quoted name of the file's drive, or nil where none is known.
+    var drive: String?
     let cancel: @MainActor () -> Void
   }
 
@@ -53,17 +56,26 @@ final class OpenWaits {
   var isEmpty: Bool { waiting.isEmpty && unchecked.isEmpty && ready.isEmpty }
 
   /// Adds files that wait, as one change. Each `cancel` withdraws its file's look.
-  func add(_ files: [(name: String, cancel: @MainActor () -> Void)]) -> [UInt64] {
+  func add(_ files: [(name: String, drive: String?, cancel: @MainActor () -> Void)]) -> [UInt64] {
     let added = files.map { file in
       lastID += 1
 
-      return Waiting(id: lastID, name: file.name, cancel: file.cancel)
+      return Waiting(id: lastID, name: file.name, drive: file.drive, cancel: file.cancel)
     }
 
     waiting += added
     onChange?()
 
     return added.map(\.id)
+  }
+
+  /// The wait for a file has moved on to another drive.
+  func name(_ id: UInt64, drive: String?) {
+    guard let index = waiting.firstIndex(where: { $0.id == id }), waiting[index].drive != drive
+    else { return }
+
+    waiting[index].drive = drive
+    onChange?()
   }
 
   /// The file answered, so it waits no more.
@@ -178,7 +190,7 @@ final class OpenWaits {
   var waitingText: String? {
     guard let first = waiting.first else { return nil }
 
-    let name = Self.quoted(first.name)
+    let name = Self.quoted(first.name) + (first.drive.map { " on \($0)" } ?? "")
 
     return waiting.count == 1
       ? "Still opening \(name)." : "Still opening \(waiting.count) files, including \(name)."

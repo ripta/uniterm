@@ -720,11 +720,13 @@ final class ExecPackageDriverTests: XCTestCase {
 
     let request = try XCTUnwrap(authority.requests.first)
 
-    XCTAssertEqual(request.review?.startFolder, resolved)
+    XCTAssertEqual(request.review?.startFolder, link.path)
     XCTAssertEqual(request.launch.directory, resolved)
-    XCTAssertTrue(
-      LaunchApprovalText.request(request.launch, pane: "Pane", review: request.review)
-        .contains("Read scope: \(resolved)"))
+
+    let prompt = LaunchApprovalText.request(request.launch, pane: "Pane", review: request.review)
+
+    XCTAssertTrue(prompt.contains("Read scope: \(link.path)"), prompt)
+    XCTAssertTrue(prompt.contains("  which leads to \(resolved)"), prompt)
 
     authority.decide(request.id, .allowOnce)
 
@@ -856,6 +858,7 @@ final class ExecPackageDriverTests: XCTestCase {
     let directory = fixture.scratch.path
 
     fixture.windows.folderResolver = folders.resolving
+    fixture.windows.linkResolver = fixture.windows.folderResolver
     folders.lose(directory)
 
     let (controller, pane) = try await start(

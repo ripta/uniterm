@@ -20,6 +20,7 @@ extension ImageTab {
   func togglePlayback() {
     if isPlaying {
       stopSlideshow()
+      withdrawSlide()
     } else {
       startSlideshow()
     }
@@ -42,6 +43,27 @@ extension ImageTab {
 
     isPlaying = false
     refresh()
+  }
+
+  /// Takes back the open of a slide that the user stopped before it could show, so it leaves its
+  /// drive's line, and selects the image on screen again.
+  private func withdrawSlide() {
+    guard let slide = slideName, loadingName == slide, navTask != nil else { return }
+
+    navTask?.cancel()
+    navTask = nil
+    navGeneration += 1
+    loadingName = nil
+
+    if let committedName { listing.select(name: committedName) }
+
+    if let held = shot {
+      record.current = held.name
+      record.currentModified = held.modified
+    }
+
+    refresh()
+    reopenLostSource()
   }
 
   /// Stops the timer and keeps the intent to play.
@@ -85,6 +107,7 @@ extension ImageTab {
 
     travelsForward = true
     listing.select(target)
+    slideName = listing.current?.name
     refresh()
     pump()
   }

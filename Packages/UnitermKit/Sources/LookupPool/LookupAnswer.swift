@@ -165,6 +165,30 @@ public enum LookupUnchecked: Sendable, Equatable {
   /// uniterm is quitting.
   case quitting
 
+  /// A reason that says the drive does not answer, with what Finder calls that drive, in quotes.
+  indirect case onDrive(String, LookupUnchecked)
+
+  /// The reason without the drive's name, for code that decides by the reason.
+  public var unnamed: LookupUnchecked {
+    if case .onDrive(_, let reason) = self { return reason }
+
+    return self
+  }
+
+  /// True for a reason that says the drive does not answer.
+  var saysNoAnswer: Bool {
+    switch self {
+    case .driveNotAnswering:
+      return true
+
+    case .failed(let code):
+      return LookupDriveKey.silentErrnos.contains(code)
+
+    default:
+      return false
+    }
+  }
+
   /// What to show a user.
   public var message: String {
     switch self {
@@ -193,20 +217,17 @@ public enum LookupUnchecked: Sendable, Equatable {
       return "Earlier drags still wait for files that do not answer."
 
     case .failed(let code):
-      switch code {
-      case ETIMEDOUT, EIO, ESTALE, ENXIO, ENOTCONN, ECONNRESET, EHOSTDOWN, EHOSTUNREACH, ENETDOWN,
-        ENETUNREACH:
-        return "The drive is not answering."
-
-      default:
-        return "The lookup failed: \(String(cString: strerror(code)))."
-      }
+      return saysNoAnswer
+        ? "The drive is not answering." : "The lookup failed: \(String(cString: strerror(code)))."
 
     case .withdrawn:
       return "The lookup was cancelled."
 
     case .quitting:
       return "uniterm is quitting."
+
+    case .onDrive(let drive, let reason):
+      return reason.saysNoAnswer ? "The drive \(drive) is not answering." : reason.message
     }
   }
 }

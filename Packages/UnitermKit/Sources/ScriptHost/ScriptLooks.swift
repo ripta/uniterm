@@ -1,4 +1,5 @@
 import ControllerPackage
+import ScriptWire
 import SourceAccess
 
 /// Who waits on a lookup the script host makes.
@@ -19,20 +20,60 @@ struct InputFolderLook: Sendable {
   /// Why the input folder could not be checked, or nil when it was, or there is none.
   var unchecked: String?
 
-  static func of(_ folder: String?, using resolve: @escaping FolderResolving) async
-    -> InputFolderLook
-  {
-    guard let folder else { return InputFolderLook(home: .current) }
+  /// What was found of the folder as written, with the links on its path, by that writing. The
+  /// remembered approvals are judged by this answer, and a review shows and records it.
+  var found: [String: FolderResolution] = [:]
+
+  /// True when the folder as written no longer leads where the command read the input file.
+  var changed = false
+
+  /// The real folder of the input file, once this look has confirmed it. Nil when it could not, and
+  /// then nothing but the written folder may be named, granted, or read. A sheet shows the written
+  /// folder, so a real one taken on a program's word could be any folder at all.
+  var canonical: String?
+
+  /// True when the folder could not be followed past a link, which an approval of that link may
+  /// still cover.
+  var stoppedAtLink = false
+
+  /// Looks at the folder `written`. `claimed` is where the command or an earlier look says it
+  /// leads, or nil when nothing does.
+  static func of(
+    written: String?, claimed: String?, using resolve: @escaping FolderResolving,
+    trace: @escaping FolderResolving
+  ) async -> InputFolderLook {
+    guard let written else { return InputFolderLook(home: .current) }
 
     async let places = ProtectedLocations.current.looked(using: resolve)
-    let found = await resolve(folder)
+    let found = await trace(written)
     var look = InputFolderLook(home: await places)
 
+    look.found = [written: found]
+
     switch found {
-    case .real(_, let rule, _): look.comparison = rule
-    case .unchecked(let reason): look.unchecked = reason
-    case .notUTF8: look.unchecked = FolderResolution.notUTF8Reason
-    case .gone: break
+    case .real(let path, let rule, _, _):
+      look.comparison = rule
+      look.changed =
+        claimed.map {
+          !rule.isSamePath(
+            PathComparison.plainComponents(of: path) ?? [],
+            PathComparison.plainComponents(of: $0) ?? [])
+        } ?? false
+
+      if !look.changed { look.canonical = claimed ?? path }
+
+    case .unchecked(let reason):
+      look.unchecked = reason
+
+    case .unfollowed(let reason, _):
+      look.unchecked = reason
+      look.stoppedAtLink = true
+
+    case .notUTF8:
+      look.unchecked = FolderResolution.notUTF8Reason
+
+    case .gone, .missing:
+      look.changed = claimed.map { $0 != written } ?? false
     }
 
     return look
@@ -42,7 +83,7 @@ struct InputFolderLook: Sendable {
   var protected: ProtectedLocations { home ?? .current }
 
   /// The places a remembered approval is judged by, or nil when none may cover the input folder.
-  var judged: ProtectedLocations? { unchecked == nil ? home : nil }
+  var judged: ProtectedLocations? { unchecked == nil || stoppedAtLink ? home : nil }
 }
 
 extension ScriptHost {

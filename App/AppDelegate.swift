@@ -98,6 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     self.directories = Self.makeDirectoryResolver(debugEnvironment, looking: lookupPool)
     super.init()
 
+    HelperFolderLooker.nameWaits(over: lookupPool)
+
     #if DEBUG
       ImageViewerScrollLog.enabled = debugEnvironment["UNITERM_DEBUG_SCROLL"] == "1"
     #endif
@@ -425,6 +427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       })
 
     host.folderResolver = LookupFolderResolver.resolving(over: lookupPool)
+    host.linkResolver = LookupFolderResolver.tracing(over: lookupPool)
     host.installMenuBar(presenter: StatusItemMenuBar(route: menuBarTintRoute))
     host.onMenuBarIconHidden = { [weak windows] controller in
       windows?.post(
@@ -851,6 +854,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     windows.scopedOpener = WindowScripting.scopedOpener(over: lookupPool)
     windows.imageFolderLookup = WindowScripting.imageFolderLookup(over: lookupPool)
     windows.folderResolver = LookupFolderResolver.resolving(over: lookupPool)
+    windows.linkResolver = LookupFolderResolver.tracing(over: lookupPool)
 
     // UI tests set `UNITERM_PRESENTER_DISPLAYS` to `one`. The presenter then sees one display, so a
     // test run never moves a window onto a second screen or into full screen on the host.

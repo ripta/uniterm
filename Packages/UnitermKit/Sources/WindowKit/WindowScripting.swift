@@ -1095,7 +1095,7 @@ public final class WindowScripting: ScriptWindowAPI {
 
         var source: PreparedSource
 
-        let read = await router.noticed(name, in: place.controller) {
+        let read = await router.noticed(name, at: real, in: place.controller) {
           await router.read(handed, type: type, typeID: typeID)
         }
 
@@ -1290,7 +1290,7 @@ public final class WindowScripting: ScriptWindowAPI {
     in controller: MainWindowController, as name: String,
     stillAllowed: @MainActor () throws -> Void
   ) async throws -> OpenedPath {
-    let opened = await router.noticed(name, in: controller) { [self] in
+    let opened = await router.noticed(name, at: path, in: controller) { [self] in
       await walk([("path", path)], for: caller.connection, in: access)
     }
 
@@ -1543,9 +1543,7 @@ public final class WindowScripting: ScriptWindowAPI {
             identity: grant, permissions: Self.appletPermissions(powers()),
             standing: standing.map { Self.appletPermissions($0()) },
             inputFolder: inputFolder().map {
-              AppletInputFolder(
-                folder: $0.folder, comparison: $0.comparison, protected: .current,
-                lookup: findsImages)
+              Self.appletInputFolder($0, finding: findsImages)
             },
             budget: budget,
             ownsPaneGroup: controller?.owner(of: pane) == GroupOwner(connection: caller.connection))
@@ -1883,7 +1881,7 @@ public final class WindowScripting: ScriptWindowAPI {
     }
 
     let name = OpenApprovalText.display((first.path as NSString).lastPathComponent)
-    let opened = await router.noticed(name, in: controller) { [self] in
+    let opened = await router.noticed(name, at: first.path, in: controller) { [self] in
       await walk(paths, for: caller.connection, in: access)
     }
 
@@ -1958,6 +1956,19 @@ public final class WindowScripting: ScriptWindowAPI {
   /// of the grant's end by owner finds the same value.
   static func grant(of caller: ScriptCaller) -> AppletCaller {
     AppletCaller(grant: GroupOwner(connection: caller.connection).description)
+  }
+
+  /// A run's input folder as a command is handed it: read at its real folder, or by the written
+  /// one through the links the run follows. A run holds no links to a folder it could not check.
+  static func appletInputFolder(
+    _ scope: InputFolderScope, finding lookup: @escaping ImageFolderLookup
+  ) -> AppletInputFolder {
+    AppletInputFolder(
+      folder: scope.realFolder, written: scope.folder,
+      hold: scope.followed,
+      leadsUnconfirmed: scope.canonical == nil && scope.followed?.links.isEmpty != true,
+      comparison: scope.comparison,
+      protected: .current, lookup: lookup)
   }
 
   /// The browser powers among the permissions a caller holds, by the permission's name.

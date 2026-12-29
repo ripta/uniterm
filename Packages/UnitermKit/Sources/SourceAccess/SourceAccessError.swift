@@ -60,8 +60,19 @@ public enum SourceAccessError: Error, Equatable, Sendable, LocalizedError {
       return .permissionDenied(path: path)
 
     default:
-      return .unreadable(path: path, reason: String(cString: strerror(code)))
+      return .unreadable(
+        path: path, reason: ReadDrive.stoppedReason(code) ?? String(cString: strerror(code)))
     }
+  }
+
+  /// The reason, where it says that a drive, by its name, stopped answering. A caller with words of
+  /// its own for every other failure says this one as it is.
+  public var stoppedDriveReason: String? {
+    guard case .unreadable(_, let reason) = self, reason.hasPrefix(ReadDrive.stoppedPrefix) else {
+      return nil
+    }
+
+    return reason
   }
 
   /// What a file mode other than a regular file is called in a message.

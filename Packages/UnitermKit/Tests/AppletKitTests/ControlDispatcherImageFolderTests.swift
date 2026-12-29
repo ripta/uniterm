@@ -1,6 +1,7 @@
 import AppKit
 import AppletFixtures
 import AppletTestSupport
+import SourceTestSupport
 import XCTest
 
 @testable import AppletKit
@@ -113,6 +114,94 @@ final class ControlDispatcherImageFolderTests: XCTestCase {
     XCTAssertEqual(spy.reads.first?.relative, ["talk", "deck"])
     XCTAssertEqual(spy.reads.first?.name, "a.png")
     XCTAssertEqual(spy.reads.first?.limit, 100)
+  }
+
+  /// Catches a base folder named as the input folder was written being refused, a read that does
+  /// not go by that writing, and a protected place reached under the other name.
+  func testABaseFolderNamedAsTheInputFolderWasWrittenIsAccepted() async {
+    let spy = Spy()
+    let applet = PathsFixture()
+    let folder = AppletInputFolder(
+      folder: "/g/home", written: "/shown", hold: FolderHold(links: ["/shown"]),
+      protected: ProtectedLocations(home: "/g/home"),
+      lookup: diskImageFolderLookup, reader: { await spy.read($0) })
+
+    for path in ["/shown/deck", "/g/home/deck"] {
+      let result = submit(base(path), to: applet) {
+        CommandCaller(identity: nil, inputFolder: folder)
+      }
+
+      XCTAssertEqual(result, .success(.object([:])), path)
+
+      _ = await applet.imageFolder?.readImage(named: "a.png", limit: 100)
+
+      XCTAssertEqual(spy.reads.last?.folder, "/shown", path)
+      XCTAssertEqual(spy.reads.last?.relative, ["deck"], path)
+    }
+
+    let under = AppletInputFolder(
+      folder: "/g", written: "/shown", hold: FolderHold(links: ["/shown"]),
+      protected: ProtectedLocations(home: "/g"),
+      lookup: diskImageFolderLookup, reader: { await spy.read($0) })
+    let refused = submit(base("/shown/Documents"), to: applet) {
+      CommandCaller(identity: nil, inputFolder: under)
+    }
+
+    XCTAssertNotEqual(refused, .success(.object([:])))
+  }
+
+  /// Catches a folder that follows no link being read under another spelling of its name, which
+  /// its lookup would refuse.
+  func testAFolderThatFollowsNoLinkIsReadWhereItWasFound() {
+    let folder = AppletInputFolder(
+      folder: "/g/pics", written: "/g/Pics", lookup: diskImageFolderLookup)
+
+    XCTAssertEqual(folder.written, "/g/pics")
+  }
+
+  /// Catches a read of a granted folder outside its drive's turns, and one that serves what it
+  /// read after the grant was revoked.
+  func testAGrantRevokedWhileItsReadWaitsServesNothing() async throws {
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-grant-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+    let canonical = try XCTUnwrap(realpath(folder.path, nil).map { String(cString: $0) })
+    let file = folder.appendingPathComponent("a.png")
+    try Data("image".utf8).write(to: file)
+
+    var found = stat()
+    XCTAssertEqual(stat(file.path, &found), 0)
+
+    let reads = DriveReads()
+    let applet = PathsFixture()
+    let held = Cell<AppletInputFolder?>(nil)
+
+    held.value = AppletInputFolder(
+      folder: canonical, comparison: .exact, protected: ProtectedLocations(home: "/g/home"),
+      lookup: diskImageFolderLookup, reads: reads)
+
+    _ = submit(base(canonical), to: applet) {
+      CommandCaller(identity: nil, inputFolder: held.value)
+    }
+
+    let grant = try XCTUnwrap(applet.imageFolder)
+    let standing = await grant.readImage(named: "a.png", limit: 100)
+
+    XCTAssertEqual(standing, Data("image".utf8))
+
+    let stuck = await HeldDrive(reads, device: FileIdentity(found).device)
+    let read = Task { await grant.readImage(named: "a.png", limit: 100) }
+
+    while reads.waiting == 0 { await Task.yield() }
+
+    held.value = nil
+    await stuck.release()
+
+    let revoked = await read.value
+
+    XCTAssertNil(revoked)
   }
 
   /// Catches a base folder outside the grant that gets as far as a read. Each outside spelling is

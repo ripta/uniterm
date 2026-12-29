@@ -154,7 +154,8 @@ public enum ScriptEvent: Sendable {
 
   /// A helper reported what the file it sent declares, as JSON text. The app reads it strictly
   /// before it believes any of it. `file` is what the app received and hashed itself.
-  case fileDeclared(ScriptConnection, json: String, inputFolder: String?, file: ReceivedFile)
+  case fileDeclared(
+    ScriptConnection, json: String, inputFolder: SentInputFolder?, file: ReceivedFile)
 
   /// The command passed a PDF input's descriptor. The descriptor is nil when the message came with
   /// no descriptor or with more than one, which the app refuses by name.

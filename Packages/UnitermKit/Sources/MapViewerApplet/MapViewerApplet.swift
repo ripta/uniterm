@@ -94,6 +94,7 @@ final class MapTab: ViewerTab {
 
   /// The file the aside load is opening, while it runs. The status bar names it.
   private var openingFile: URL?
+  private let openingRedraw = OpeningRedraw()
 
   /// What the current load reads its file from, when it was handed one.
   private(set) var currentSource: SourceFile?
@@ -1377,11 +1378,26 @@ final class MapTab: ViewerTab {
 
     if paneSaysFailure, let fileFailure { lines.append(fileFailure) }
 
-    if opening != nil { lines.append("Opening\u{2026}") }
+    if opening != nil {
+      lines.append(pane?.sources.reads.openingText(of: record.path) ?? "Opening\u{2026}")
+    }
 
     if let watchGivenUp { lines.append(watchGivenUp) }
 
     return lines
+  }
+
+  /// Draws the words once more for an open whose drive a link may still hide from them.
+  private func redrawOpeningWords() {
+    var opens: [String] = []
+
+    if opening != nil, let path = record.path { opens.append(path) }
+
+    if let openingFile { opens.append(openingFile.path) }
+
+    guard !opens.isEmpty, let reads = pane?.sources.reads else { return openingRedraw.end() }
+
+    openingRedraw.after(opens, in: reads) { [weak self] in self?.refresh() }
   }
 
   func refresh() {
@@ -1390,9 +1406,15 @@ final class MapTab: ViewerTab {
     // The bar of a refused save is about edits, and goes with them.
     if !isDirty { saveRefusal = nil }
 
+    redrawOpeningWords()
+
     var newSegments = [AppletSegment(symbolName: "map", text: Self.name(of: record.style))]
 
-    if let openingFile { newSegments.append(.opening(openingFile)) }
+    if let openingFile {
+      let drive = pane?.sources.reads.driveName(of: openingFile.path)
+
+      newSegments.append(.opening(openingFile, drive: drive))
+    }
 
     if isDirty {
       newSegments.append(AppletSegment(symbolName: "pencil", text: "Edited"))

@@ -1,6 +1,7 @@
 import ControllerPackage
 import ControllerTrust
 import Foundation
+import SourceAccess
 
 /// Which remembered choice a user made for a verified driver package.
 public enum DriverTrustChoice: Sendable, Equatable {
@@ -28,7 +29,24 @@ public struct DriverTrustLookup: Sendable, Equatable {
   /// Why the store grants nothing, for the user. Nil when it was read.
   public var notice: String?
 
+  /// Why an approval that holds a declared folder as written asks again, in a stable order.
+  public var askedAgain: [FolderAskedAgain] = []
+
+  /// What was looked up of the declared folders and of the approved ones that bear on them.
+  public var found: [String: FolderResolution] = [:]
+
   public static let none = DriverTrustLookup(held: [], uncovered: [], offers: [], notice: nil)
+}
+
+/// What the remembered approvals of a driver say of some powers, once the folders they name are
+/// looked up.
+public struct DriverCoverage: Sendable {
+  public let held: Set<ControllerPermission>
+  public let uncovered: [ControllerPermission]
+  public let askedAgain: [FolderAskedAgain]
+
+  /// The held powers as a run holds them, each folder with what it is held to.
+  public let grant: Set<ControllerPermission>
 }
 
 /// The remembered approvals of verified driver packages, as the windows use them.
@@ -73,9 +91,13 @@ public final class DriverTrust {
   }
 
   /// Reads the store off the main actor, makes its driver entries the live policy, and says which
-  /// of `declared` they cover.
+  /// of `declared` they cover. `found` holds what the caller looked up of the declared folders,
+  /// with their links. The approved folders that bear on them are looked up with `trace`, and the
+  /// home folder with `resolve`.
   public func lookUp(
-    declared: Set<ControllerPermission>, for identity: ControllerIdentity
+    declared: Set<ControllerPermission>, for identity: ControllerIdentity,
+    found: [String: FolderResolution], trace: @escaping FolderResolving,
+    resolve: @escaping FolderResolving
   ) async -> DriverTrustLookup {
     guard let store else {
       return DriverTrustLookup(
@@ -88,23 +110,79 @@ public final class DriverTrust {
 
     adoptRead(state.policies, sequence: sequence)
 
-    let uncovered = Self.uncovered(declared, in: matching(identity))
-    let held = declared.subtracting(uncovered)
+    var looked = found
+    let more = foldersToLook(for: declared, identity).subtracting(looked.keys)
+
+    looked.merge(await FolderResolution.of(more, using: trace)) { first, _ in first }
+
+    let places = await places(for: declared, identity, using: resolve)
+    let coverage = coverage(of: declared, for: identity, found: looked, places: places)
 
     var offers: [DriverTrustChoice] = []
 
-    if state.writable, !uncovered.isEmpty {
+    if state.writable, !coverage.uncovered.isEmpty {
       offers.append(.version)
 
       if identity.keyFingerprint != nil { offers.append(.identity) }
     }
 
-    return DriverTrustLookup(
-      held: held, uncovered: uncovered.sorted(), offers: offers, notice: state.notice)
+    var lookup = DriverTrustLookup(
+      held: coverage.held, uncovered: coverage.uncovered, offers: offers, notice: state.notice)
+
+    lookup.askedAgain = coverage.askedAgain
+    lookup.found = looked
+
+    return lookup
   }
 
-  /// The declared powers a remembered approval covers now. It reads no disk, so a use of a power
-  /// can ask it at the effect.
+  /// The approved folders to look up, beyond the asked ones, to judge `requested`.
+  public func foldersToLook(
+    for requested: Set<ControllerPermission>, _ identity: ControllerIdentity
+  ) -> Set<String> {
+    FolderCoverage.folders(of: requested, approvedBy: approved(identity), drivers: true)
+  }
+
+  /// The protected places to judge `requested` by, with the home folder's links resolved, or nil
+  /// when home could not be checked. It is looked up only when an approved folder may bear.
+  public func places(
+    for requested: Set<ControllerPermission>, _ identity: ControllerIdentity,
+    using resolve: @escaping FolderResolving
+  ) async -> ProtectedLocations? {
+    let kinds = Set(requested.filter { !$0.linkedFolders.isEmpty }.map(\.kindName))
+
+    guard approved(identity).contains(where: { kinds.contains($0.kindName) }) else {
+      return .current
+    }
+
+    return await ProtectedLocations.current.looked(using: resolve)
+  }
+
+  /// What the live policy says of `requested`, by what was found of its folders and of the approved
+  /// ones. It reads no disk, so it is judged against the policy as it stands at the call.
+  public func coverage(
+    of requested: Set<ControllerPermission>, for identity: ControllerIdentity,
+    found: [String: FolderResolution], places: ProtectedLocations?
+  ) -> DriverCoverage {
+    let approved = approved(identity)
+    let folders = FolderCoverage.of(
+      requested, approvedBy: approved, found: found, places: places, drivers: true)
+    let written = PermissionContainment.uncovered(
+      requested, by: approved, protected: places ?? .current
+    )
+    .filter { !folders.reachedByRealPath.contains($0) }
+    let uncovered = Set(written).union(folders.uncovered)
+
+    return DriverCoverage(
+      held: requested.subtracting(uncovered), uncovered: uncovered.sorted(),
+      askedAgain: folders.reasons.sorted(), grant: folders.grant)
+  }
+
+  private func approved(_ identity: ControllerIdentity) -> Set<ControllerPermission> {
+    matching(identity).reduce(into: Set<ControllerPermission>()) { $0.formUnion($1.scopes) }
+  }
+
+  /// The declared powers a remembered approval covers now, by how their folders are written. It
+  /// reads no disk, so a use of a power that names no folder can ask it at the effect.
   public func held(
     among declared: Set<ControllerPermission>, for identity: ControllerIdentity
   ) -> Set<ControllerPermission> {
@@ -112,11 +190,12 @@ public final class DriverTrust {
   }
 
   /// Remembers `powers` for the identity, as a version or as an identity. Returns why it could not,
-  /// for the user.
+  /// for the user. `unreached` says, by folder, where the lookup behind `powers` stopped, so what
+  /// an earlier approval records at or below there is kept.
   @discardableResult
   public func remember(
     _ choice: DriverTrustChoice, identity: ControllerIdentity, name: String,
-    powers: Set<ControllerPermission>
+    powers: Set<ControllerPermission>, unreached: [String: String] = [:]
   ) async -> String? {
     guard let store else { return "uniterm cannot save the trust now." }
 
@@ -141,7 +220,7 @@ public final class DriverTrust {
 
     let outcome = await StoreWrite.run("uniterm could not save the trust") {
       try store.update { policies throws(ControllerTrustStoreError) in
-        ScriptHost.trusting(policy, replacing: [], in: policies)
+        ScriptHost.trusting(policy, replacing: [], in: policies, unreached: unreached)
       }
     }
 

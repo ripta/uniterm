@@ -42,6 +42,15 @@ enum ControllerReviewText {
           + "again.")
     }
 
+    // The review's buttons work without scrolling, so why it asks again and what trusting means
+    // stay at the top, whatever the program named its folders. Names in full come further down.
+    let notes = review.folderNotes
+    let reasons = notes.reasons
+    let brief = notes.brief
+
+    lines += brief
+    lines += notes.trustLines
+
     if review.revises != nil, !review.added.isEmpty {
       lines.append("New since you trusted it:")
       lines += review.added.flatMap {
@@ -54,6 +63,13 @@ enum ControllerReviewText {
       permissionLines(
         for: $0, prefix: "  ", resolved: review.resolvedReadDirectories,
         protected: review.protectedLocations)
+    }
+
+    lines += notes.linkedPartLines
+
+    if brief != reasons {
+      lines.append("Why uniterm asks again, in full:")
+      lines += reasons
     }
 
     if review.requested.contains(where: { $0.kindName == "path-read" }) {
@@ -230,11 +246,13 @@ enum ControllerReviewText {
 
     if case .inputFolder(let scope) = permission.kind {
       let indent = String(repeating: " ", count: prefix.count + 2)
-      let names = PathComparison.plainComponents(of: scope.folder)
+      // A folder written through a link is read where the link leads, so the places there count.
+      let names = [scope.folder, resolved[scope.folder] ?? scope.canonical]
+        .compactMap { $0.flatMap(PathComparison.plainComponents(of:)) }
       let inside = Self.once(
-        names.map { protected.labels(lyingIn: $0, using: scope.comparison) } ?? [])
+        names.flatMap { protected.labels(lyingIn: $0, using: scope.comparison) })
       let outside = Self.once(
-        names.map { protected.labels(leftOutOf: $0, using: scope.comparison) } ?? [])
+        names.flatMap { protected.labels(leftOutOf: $0, using: scope.comparison) })
       let labels = (lyingIn: inside, leftOut: outside.filter { !inside.contains($0) })
 
       if !labels.lyingIn.isEmpty {
@@ -278,12 +296,86 @@ enum ControllerReviewText {
     return lines + protectedLines(of: scope, resolved: resolved, indent: indent)
   }
 
+  /// Why a folder the approval covers as written is asked about again, one plain sentence each.
+  /// The paths are escaped, since the program chose the written one.
+  static func askedAgainLines(
+    _ reasons: [FolderAskedAgain], naming shown: (String) -> String = LaunchApprovalText.escaped
+  ) -> [String] {
+    // Two permissions can ask about one link. It was a real part when either says so.
+    let real = Set(
+      reasons.compactMap { reason -> String? in
+        if case .linked(let folder, let link, .real) = reason {
+          folder + "\0" + link.path
+        } else {
+          nil
+        }
+      })
+    var said: Set<String> = []
+
+    return reasons.compactMap { reason -> String? in
+      switch reason {
+      case .unrecorded:
+        return
+          "uniterm asks again because your approval was saved before it recorded which folders "
+          + "are links."
+
+      case .linked(let folder, let link, _):
+        let key = folder + "\0" + link.path
+
+        guard said.insert(key).inserted else { return nil }
+
+        return linkSentence(link, on: folder, isNew: real.contains(key), naming: shown)
+          + ", so uniterm asks again."
+
+      case .protectedBelow(let folder, let approved, let target):
+        return "The folder \(shown(folder)) now lies in a protected place, at \(shown(target)), "
+          + "which your approval of \(shown(approved)) left out, so uniterm asks again."
+
+      case .homeUnchecked(let folder, let approved):
+        return "uniterm could not check your home folder, so it cannot tell whether "
+          + "\(shown(folder)), below your approved folder \(shown(approved)), is in a protected "
+          + "place, and asks again."
+
+      case .unseen(let path, let folder):
+        return path == folder
+          ? "uniterm could not check \(shown(folder)) when it looked, so it asks again."
+          : "uniterm could not see where your approved folder \(shown(path)) leads, so it asks "
+            + "again about \(shown(folder))."
+      }
+    }
+  }
+
+  /// Names one link of an asked folder's path and where it leads, with no period.
+  static func linkSentence(
+    _ link: LinkPart, on folder: String, isNew: Bool,
+    naming shown: (String) -> String = LaunchApprovalText.escaped
+  ) -> String {
+    let name = shown(link.path)
+    let onPath = link.path == folder ? "" : ", on the path of \(shown(folder)),"
+    let target = link.target.map(shown) ?? "a folder that cannot be opened"
+
+    return "\(name)\(onPath) is \(isNew ? "now " : "")a link to \(target)"
+  }
+
+  /// Which parts of a permission's folders are links, by what was found, and where each leads.
+  static func linkLines(
+    of permission: ControllerPermission, found: [String: FolderResolution], indent: String
+  ) -> [String] {
+    permission.linkedFolders.flatMap { folder in
+      (found[folder]?.links ?? []).map { link in
+        indent + linkSentence(link, on: folder, isNew: false)
+      }
+    }
+  }
+
   /// The lines that name the protected locations a read scope lies in or names, and the ones it
   /// leaves out. The sheet and the Pending Requests panel word them alike.
   static func protectedLines(
     of scope: ReadScope, resolved: [String: String] = [:], indent: String
   ) -> [String] {
-    let labels = scope.protectedLabels(resolved: resolved)
+    // The caller's table may hold other folders' answers too.
+    let labels = scope.protectedLabels(
+      resolved: resolved.filter { scope.directories.contains($0.key) })
     var lines: [String] = []
 
     if !labels.lyingIn.isEmpty {

@@ -52,7 +52,9 @@ final class ScriptWireFuzzTests: XCTestCase {
       ScriptHelperMessage.questionBegin.frame(),
       ScriptHelperMessage.identity(codeDirectoryHash: Data(repeating: 0x77, count: 20)).frame(),
       ScriptHelperMessage.fileDeclaration(
-        #"{"permissions":[{"kind":"input-file"}]}"#, inputFolder: "/Users/synthetic/talks"
+        #"{"permissions":[{"kind":"input-file"}]}"#,
+        inputFolder: SentInputFolder(
+          written: "/Users/synthetic/talks", canonical: "/private/synthetic/talks")
       ).frame(),
       ScriptHelperMessage.request(id: 3, call: .postStatus(level: .warning, text: "synthetic"))
         .frame(),

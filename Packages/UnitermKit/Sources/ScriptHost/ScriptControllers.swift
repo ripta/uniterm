@@ -162,10 +162,14 @@ extension ScriptHost {
     let request = pending.request
     let revision = trustRemovals
     let external = !connection.isBound
+    let resolve = folderResolver
+    let trace = linkResolver
 
     Task { @MainActor [weak self] in
       let outcome = await Task.detached {
-        Self.admit(received, request: request, settings: settings, external: external)
+        await Self.admit(
+          received, request: request, settings: settings, external: external, resolve: resolve,
+          trace: trace)
       }.value
 
       self?.finishController(connection, request, outcome: outcome, trustRevision: revision)
@@ -189,6 +193,16 @@ extension ScriptHost {
     /// What `nearest` leaves uncovered of the request, worked out where the lookup ran. A folder's
     /// coverage resolves the home folder's links, which the main actor does not.
     var nearestUncovered: [ControllerPermission] = []
+
+    /// The request as a run the covering policy admits holds it.
+    var grant: Set<ControllerPermission> = []
+
+    /// What was looked up of the folders the policies and the request name. A review shows and
+    /// records from these answers, so a folder is never looked up twice for one question.
+    var folders: [String: FolderResolution] = [:]
+
+    /// Why `nearest` no longer reaches folders it covers as they are written.
+    var askedAgain: Set<FolderAskedAgain> = []
 
     /// The version approvals of the same thing at other versions, which trusting this version
     /// offers to replace.
@@ -245,15 +259,22 @@ extension ScriptHost {
   /// Reads the policy file, and finds the policy that covers the request. Only an approval this
   /// build reads in full is ever covering, or the nearest to what a run asks for. `versionOf` is
   /// what the run is a version of, and only finds the older versions to offer to replace.
+  ///
+  /// A policy covers a folder when it covers it as written, and the links on its path are still
+  /// ones the policy's approval recorded. An input folder is also covered when it is inside where an
+  /// approved folder leads now. See `FolderCoverage`. `known` holds what the caller has already
+  /// looked up, which is not looked up again.
   nonisolated static func lookUp(
     _ requested: Set<ControllerPermission>, for identity: ControllerIdentity,
     versionOf: String? = nil, external: Bool = false, in store: ControllerTrustStore?,
-    protected: ProtectedLocations?
-  ) -> TrustLookup {
+    protected: ProtectedLocations?, known: [String: FolderResolution] = [:],
+    resolve: @escaping FolderResolving, trace: @escaping FolderResolving
+  ) async -> TrustLookup {
     guard let store, !requested.isEmpty else {
       var none = TrustLookup.none
 
       none.external = external
+      none.folders = known
 
       return none
     }
@@ -276,10 +297,34 @@ extension ScriptHost {
       return (rest + requested.filter(\.isInputFolder)).sorted()
     }
 
-    let covering = matching.filter { uncovered($0).isEmpty }.min { first, _ in
-      first.selector.kindName == "version"
+    func scopes(_ policy: ControllerPolicy) -> Set<ControllerPermission> {
+      external ? policy.externalScopes : policy.scopes
     }
-    let nearest = matching.min { uncovered($0).count < uncovered($1).count }
+
+    let wanted = matching.reduce(into: Set<String>()) {
+      $0.formUnion(FolderCoverage.folders(of: requested, approvedBy: scopes($1)))
+    }
+    let found = await FolderResolution.of(wanted.subtracting(known.keys), using: trace)
+      .merging(known) { _, answer in answer }
+    let places =
+      wanted.isEmpty ? .current : await ProtectedLocations.current.looked(using: resolve)
+
+    let judged = matching.map { policy in
+      let folders = FolderCoverage.of(
+        requested, approvedBy: scopes(policy), found: found, places: places)
+      let written = uncovered(policy).filter {
+        protected == nil || !folders.reachedByRealPath.contains($0)
+      }
+
+      return (
+        policy: policy, written: written, folders: folders,
+        count: written.count + folders.uncovered.count { !written.contains($0) }
+      )
+    }
+    let covering = judged.filter { $0.count == 0 }.min { first, _ in
+      first.policy.selector.kindName == "version"
+    }
+    let nearest = judged.min { $0.count < $1.count }
 
     var extended = Set<ControllerReviewChoice>()
 
@@ -300,25 +345,27 @@ extension ScriptHost {
       } ?? []
 
     return TrustLookup(
-      covering: covering?.selector, nearest: nearest,
-      nearestUncovered: nearest.map(uncovered) ?? [], older: older, writable: state.writable,
-      external: external, extendedChoices: extended, notice: state.notice,
-      unreadable: state.unreadable)
+      covering: covering?.policy.selector, nearest: nearest?.policy,
+      nearestUncovered: nearest?.written ?? [], grant: covering?.folders.grant ?? [],
+      folders: found, askedAgain: nearest?.folders.reasons ?? [], older: older,
+      writable: state.writable, external: external, extendedChoices: extended,
+      notice: state.notice, unreadable: state.unreadable)
   }
 
   /// Looks up what the policies say of a package whose bytes verified, and reads a native entry's
   /// code identity from its snapshot.
   nonisolated static func admit(
     _ received: ReceivedPackage, request: ControllerBegin, settings: ControllerSettings,
-    external: Bool = false
-  ) -> Admission {
+    external: Bool = false, resolve: @escaping FolderResolving,
+    trace: @escaping FolderResolving
+  ) async -> Admission {
     let controller = received.controller
     let artifact = PackageArtifact(controller: controller, snapshot: received.snapshot)
     // A package has no input folder, so no protected place bears on what covers it.
-    let trust = lookUp(
+    let trust = await lookUp(
       requested(controller.descriptor, capabilities: request.capabilities),
       for: controller.identity, versionOf: controller.identity.controllerID, external: external,
-      in: settings.trust, protected: nil)
+      in: settings.trust, protected: nil, resolve: resolve, trace: trace)
 
     guard let snapshot = received.snapshot else {
       return .admitted(artifact, entryHash: nil, entryPath: nil, trust: trust)
@@ -442,6 +489,8 @@ extension ScriptHost {
     switch decision {
     case .admitRemembered:
       guard let selector = trust.covering else { return queueReview(waiting, trust: trust) }
+
+      waiting.requested = trust.grant
 
       admitRun(waiting, approval: .remembered(selector), standing: waiting.requested)
 

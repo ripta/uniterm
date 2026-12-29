@@ -520,7 +520,8 @@ extension TextTab {
 
     guard
       let made = await MarkdownView.make(
-        assets: assets, limits: settings.limits, pageDrawer: pageDrawer)
+        assets: assets, limits: settings.limits, pageDrawer: pageDrawer,
+        reads: pane?.sources.reads ?? .shared)
     else {
       return nil
     }

@@ -21,6 +21,15 @@ public struct ReadScope: Hashable, Sendable {
   /// Sorted, with no directory twice.
   public let directories: [String]
 
+  /// The parts of each directory's path that were links when it was approved, as the written paths
+  /// that end in them. A directory with no record was approved before uniterm recorded it. A scope
+  /// as a descriptor declares it records none.
+  public private(set) var approvedLinks: [String: Set<String>] = [:]
+
+  /// What a live run holds each directory to. A directory with no entry is held to nothing, as one
+  /// that could not be checked when the run was allowed.
+  public private(set) var followed: [String: FolderHold] = [:]
+
   /// Checks every directory. Each must be a plain absolute path, so one folder has one spelling
   /// and no path climbs out of another.
   public init(directories: [String]) throws(ReadScopeError) {
@@ -61,7 +70,31 @@ public struct ReadScope: Hashable, Sendable {
   /// The directories of both scopes, with no limit on their number. Approvals add up, and the
   /// count limit is for what one descriptor declares.
   public func union(_ other: ReadScope) -> ReadScope {
-    ReadScope(unchecked: Array(Set(directories).union(other.directories)))
+    var union = ReadScope(unchecked: Array(Set(directories).union(other.directories)))
+
+    // The other scope is the newer answer, so it wins for a directory both recorded.
+    union.approvedLinks = approvedLinks.merging(other.approvedLinks) { $1 }
+    union.followed = followed.merging(other.followed) { $1 }
+
+    return union
+  }
+
+  /// The scope with what an approval records of its directories.
+  public func approved(links: [String: Set<String>]) -> ReadScope {
+    var scope = self
+
+    scope.approvedLinks = links.filter { directories.contains($0.key) }
+
+    return scope
+  }
+
+  /// The scope as a live run holds it.
+  public func following(_ followed: [String: FolderHold]) -> ReadScope {
+    var scope = self
+
+    scope.followed = followed.filter { directories.contains($0.key) }
+
+    return scope
   }
 
   private var names: [[String]] {

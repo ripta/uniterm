@@ -1,14 +1,16 @@
 import AppKit
 import AppletFixtures
 import AppletKit
+import AppletTestSupport
 import ControllerPackage
 import LookupTestSupport
 import PaneModel
-import ScriptHost
+import ScriptTestSupport
 import ScriptWire
 import SourceAccess
 import XCTest
 
+@testable import ScriptHost
 @testable import TextViewerApplet
 @testable import WindowKit
 
@@ -102,7 +104,12 @@ final class SlideImageWindowTests: XCTestCase {
   }
 
   private func scope() -> Cell<InputFolderScope?> {
-    Cell(InputFolderScope(folder: base + "/grant", recorded: [], comparison: .exact))
+    var scope = InputFolderScope(
+      folder: base + "/grant", recorded: [], comparison: .exact, canonical: base + "/grant")
+
+    scope.followed = FolderHold(links: [])
+
+    return Cell(scope)
   }
 
   private func json(_ text: String) -> String {
@@ -110,6 +117,100 @@ final class SlideImageWindowTests: XCTestCase {
   }
 
   // MARK: Hand-off
+
+  /// Catches a window that hands dispatch another folder than the run holds, or drops the links
+  /// the run follows.
+  func testTheRunsFolderReachesDispatchAsTheRunHoldsIt() {
+    var scope = InputFolderScope(
+      folder: "/shown", recorded: [], comparison: .exact, canonical: "/real")
+
+    scope.followed = FolderHold(links: ["/shown"])
+
+    let through = WindowScripting.appletInputFolder(scope, finding: diskImageFolderLookup)
+
+    XCTAssertEqual(through.folder, "/real")
+    XCTAssertEqual(through.written, "/shown")
+    XCTAssertEqual(through.hold, scope.followed)
+
+    scope.followed = FolderHold(links: [])
+
+    let plain = WindowScripting.appletInputFolder(scope, finding: diskImageFolderLookup)
+
+    XCTAssertEqual(plain.written, "/real")
+    XCTAssertEqual(plain.hold, FolderHold(links: []))
+
+    scope.followed = nil
+
+    let unheld = WindowScripting.appletInputFolder(scope, finding: diskImageFolderLookup)
+
+    XCTAssertEqual(unheld.written, "/shown")
+    XCTAssertNil(unheld.hold)
+  }
+
+  /// Catches an image read from the folder a program claims its input folder leads to, when
+  /// uniterm could not confirm the claim.
+  func testAnUnconfirmedClaimIsNeverRead() async throws {
+    let written = base + "/grant/deck"
+    let look = await InputFolderLook.of(
+      written: written, claimed: base + "/outside", using: diskFolders,
+      trace: { _ in .unchecked("Its drive did not answer.") })
+
+    XCTAssertNil(look.canonical)
+
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, applet) = try pathsPane(controller)
+    let folder = Cell<InputFolderScope?>(
+      InputFolderScope(folder: written, comparison: look.comparison, canonical: look.canonical))
+
+    _ = try await send(
+      fixture, controller, pane, type: PathsFixture.typeID, command: "show-images",
+      arguments: #"{"base":\#(json(written))}"#, folder: folder, allowed: Cell(true))
+
+    let grant = try XCTUnwrap(applet.imageFolder)
+    let own = await grant.readImage(named: "a.png", limit: 1 << 20)
+    let claimed = await grant.readImage(named: "b.png", limit: 1 << 20)
+
+    XCTAssertEqual(own, Self.png(width: 5))
+    XCTAssertNil(claimed)
+  }
+
+  /// Catches a folder behind a link that uniterm could not check, allowed for the run, whose images
+  /// never load, or one that serves an image from outside where the written folder leads. A command
+  /// names the base folder by where the folder leads, or as it was written.
+  func testAFolderThatWasNotCheckedIsFollowedWhereverItLeads() async throws {
+    let shown = base + "/shown"
+
+    try FileManager.default.createSymbolicLink(
+      atPath: shown, withDestinationPath: base + "/grant/deck")
+
+    let allowed = ControllerPermission(.inputFolder(InputFolderScope(folder: shown, recorded: [])))
+      .followingAsShown([shown: .unchecked("Its drive did not answer.")])
+    guard case .inputFolder(let scope) = allowed.kind else { return XCTFail("no input folder") }
+
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, applet) = try pathsPane(controller)
+
+    func show(_ folder: String) async throws -> ImageFolderGrant {
+      _ = try await send(
+        fixture, controller, pane, type: PathsFixture.typeID, command: "show-images",
+        arguments: #"{"base":\#(json(folder))}"#, folder: Cell(scope), allowed: Cell(true))
+
+      return try XCTUnwrap(applet.imageFolder)
+    }
+
+    for folder in [shown, base + "/grant/deck"] {
+      let image = await (try await show(folder)).readImage(named: "a.png", limit: 1 << 20)
+
+      XCTAssertEqual(image, Self.png(width: 5), folder)
+    }
+
+    let outside = await (try await show(base + "/outside"))
+      .readImage(named: "b.png", limit: 1 << 20)
+
+    XCTAssertNil(outside)
+  }
 
   /// Catches a window that hands no read to the applet, or one that never asks the host again. The
   /// read serves a file under the base folder while the run holds its folder. It serves nothing

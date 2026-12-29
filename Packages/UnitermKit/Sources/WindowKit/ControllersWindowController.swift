@@ -41,6 +41,7 @@ public final class ControllersWindowController: NSWindowController {
   /// thread when a row first shows them, and the detail follows.
   private var resolvedReads: [String: String] = [:]
   private var askedReads: Set<String> = []
+  private var readAnswers: [String: FolderResolution] = [:]
 
   /// The directories shown that the last look could not check. The next refresh looks again.
   private var uncheckedReads: Set<String> = []
@@ -273,20 +274,20 @@ public final class ControllersWindowController: NSWindowController {
       case .run(let run): permissions = run.scopes
       }
 
-      for case .pathRead(let scope) in permissions.map(\.kind) {
-        wanted.formUnion(scope.directories)
-      }
+      wanted.formUnion(permissions.flatMap(\.linkedFolders))
     }
 
     resolveProtectedLocations()
 
+    // A link can move between two looks, so each refresh asks again. A folder whose look is still
+    // out is not asked twice.
     let fresh = wanted.subtracting(askedReads)
 
     guard !fresh.isEmpty else { return }
 
     askedReads.formUnion(fresh)
 
-    let resolve = scriptHost.folderResolver
+    let resolve = scriptHost.linkResolver
 
     // Each folder has its own look, so one on a drive that does not answer holds up no other.
     for folder in fresh {
@@ -295,12 +296,15 @@ public final class ControllersWindowController: NSWindowController {
 
         guard let self else { return }
 
+        askedReads.remove(folder)
+
         if found.isUnchecked {
-          askedReads.remove(folder)
           uncheckedReads.insert(folder)
+          readAnswers[folder] = nil
         } else {
           uncheckedReads.remove(folder)
           resolvedReads[folder] = found.realPath
+          readAnswers[folder] = found
         }
 
         updateDetail()
@@ -362,6 +366,15 @@ public final class ControllersWindowController: NSWindowController {
     var lines = shown.sorted().map { folder in
       "\(LaunchApprovalText.escaped(folder)) could not be checked, so a protected place it leads "
         + "into is not named."
+    }
+
+    let started = permissions.flatMap(\.linkedFolders).filter {
+      directories.contains($0) && !shown.contains($0)
+    }
+
+    lines += Set(started).sorted().map { folder in
+      "\(LaunchApprovalText.escaped(folder)) could not be checked, so whether it leads through a "
+        + "link is not shown."
     }
 
     if homeUnchecked, permissions.contains(where: { $0.isInputFolder }) {
@@ -514,8 +527,8 @@ public final class ControllersWindowController: NSWindowController {
         if case .policy(let policy) = row { siblings = Self.siblings(of: policy, in: rows) }
 
         let described = Self.describe(
-          row, resolved: resolvedReads, sharing: sharing, protected: protectedLocations,
-          siblings: siblings)
+          row, resolved: resolvedReads, found: readAnswers, sharing: sharing,
+          protected: protectedLocations, siblings: siblings)
         let unchecked = Self.uncheckedLines(
           of: row, directories: uncheckedReads, homeUnchecked: homeUnchecked)
 
@@ -561,8 +574,8 @@ public final class ControllersWindowController: NSWindowController {
   /// `sharing` is how many approvals the window lists for the row's selector. Revoke removes them
   /// all, and the detail says so.
   static func describe(
-    _ row: Row, resolved: [String: String] = [:], sharing: Int = 1,
-    protected: ProtectedLocations = .current, siblings: [ControllerPolicy] = []
+    _ row: Row, resolved: [String: String] = [:], found: [String: FolderResolution] = [:],
+    sharing: Int = 1, protected: ProtectedLocations = .current, siblings: [ControllerPolicy] = []
   ) -> String {
     switch row {
     case .policy(let policy):
@@ -623,6 +636,7 @@ public final class ControllersWindowController: NSWindowController {
         + policy.scopes.sorted().flatMap {
           ControllerReviewText.permissionLines(
             for: $0, prefix: "  ", resolved: resolved, protected: protected)
+            + ControllerReviewText.linkLines(of: $0, found: found, indent: "    ")
         })
         .joined(separator: "\n")
 
@@ -661,6 +675,7 @@ public final class ControllersWindowController: NSWindowController {
           ControllerReviewText.permissionLines(
             for: $0, prefix: "  ", suffix: run.standing.contains($0) ? "" : ", asks each time",
             resolved: resolved, protected: protected)
+            + ControllerReviewText.linkLines(of: $0, found: found, indent: "    ")
         }).joined(separator: "\n")
     }
   }

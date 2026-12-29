@@ -409,8 +409,22 @@ public enum ControllerPermissionPlacement {
 
 /// The folder of a run's input file and the protected locations its sheet left out.
 public struct InputFolderScope: Hashable, Sendable {
-  /// The canonical folder.
+  /// The folder as it was written, links and all. An approval saves this path.
   public let folder: String
+
+  /// Where the folder led when the command read the input file, which is the folder's real path. It
+  /// is nil for a folder read from the store, which only says how the folder was written.
+  public let canonical: String?
+
+  /// The parts of the written path that were links when the folder was approved, as the written
+  /// paths that end in them. Nil when the approval was saved before uniterm recorded them.
+  public var approvedLinks: Set<String>?
+
+  /// What a live run holds the folder to. A run with none follows no link.
+  public var followed: FolderHold?
+
+  /// Where the folder leads, as far as this value knows.
+  public var realFolder: String { canonical ?? folder }
 
   /// The names of the protected locations inside the folder that its sheet excluded, sorted. A
   /// build treats a name it does not know as opaque, keeps it as it is, and asks again for the
@@ -423,31 +437,42 @@ public struct InputFolderScope: Hashable, Sendable {
   /// equality, so two records of one folder stay equal.
   public let comparison: PathComparison
 
-  public init(folder: String, recorded: [String], comparison: PathComparison = .exact) {
+  public init(
+    folder: String, recorded: [String], comparison: PathComparison = .exact,
+    canonical: String? = nil, approvedLinks: Set<String>? = nil
+  ) {
     self.folder = folder
     self.recorded = recorded
     self.comparison = comparison
+    self.canonical = canonical
+    self.approvedLinks = approvedLinks
   }
 
-  /// The folder with the names `protected` lists inside it.
+  /// The folder with the names `protected` lists inside it, by how it is written and by where it
+  /// leads.
   public init(
-    folder: String, protected: ProtectedLocations = .current, comparison: PathComparison = .exact
+    folder: String, protected: ProtectedLocations = .current, comparison: PathComparison = .exact,
+    canonical: String? = nil
   ) {
+    let names = [folder, canonical].compactMap { $0.flatMap(PathComparison.plainComponents(of:)) }
+
     self.folder = folder
     self.comparison = comparison
-    recorded =
-      PathComparison.plainComponents(of: folder).map {
-        protected.names(strictlyInside: $0)
-      } ?? []
+    self.canonical = canonical
+    recorded = Set(names.flatMap { protected.names(strictlyInside: $0) }).sorted()
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.folder == rhs.folder && lhs.recorded == rhs.recorded
+    lhs.folder == rhs.folder && lhs.recorded == rhs.recorded && lhs.realFolder == rhs.realFolder
+      && lhs.approvedLinks == rhs.approvedLinks && lhs.followed == rhs.followed
   }
 
   public func hash(into hasher: inout Hasher) {
     hasher.combine(folder)
     hasher.combine(recorded)
+    hasher.combine(realFolder)
+    hasher.combine(approvedLinks)
+    hasher.combine(followed)
   }
 
   /// True when every recorded name is on `protected`'s list. A name the build does not know means
@@ -608,10 +633,12 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
 
   public static func inputFolder(
     _ folder: String, protected: ProtectedLocations = .current,
-    comparison: PathComparison = .exact
+    comparison: PathComparison = .exact, canonical: String? = nil
   ) -> ControllerPermission {
     ControllerPermission(
-      .inputFolder(InputFolderScope(folder: folder, protected: protected, comparison: comparison)))
+      .inputFolder(
+        InputFolderScope(
+          folder: folder, protected: protected, comparison: comparison, canonical: canonical)))
   }
 
   public static func inputFolder(_ folder: String, recorded: [String]) -> ControllerPermission {
@@ -712,6 +739,13 @@ public struct HostLaunchScope: Hashable, Sendable {
 
   /// Sorted, with no key twice.
   public let environmentKeys: [String]
+
+  /// The parts of the directory's path that were links when it was approved, or nil when the
+  /// approval recorded nothing.
+  public var approvedLinks: Set<String>?
+
+  /// What a live run holds the directory to.
+  public var followed: FolderHold?
 
   /// The most environment keys one scope names.
   public static let maxEnvironmentKeys = 64

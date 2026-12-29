@@ -4,6 +4,7 @@ import DocumentTestSupport
 import LookupWire
 import SourceAccess
 import SourceTestSupport
+import WebKit
 import XCTest
 
 @testable import TextViewerApplet
@@ -73,6 +74,105 @@ final class TextDriveReadTests: XCTestCase {
 
   private func rtf(_ name: String, _ body: String) throws -> URL {
     try scratch.write(name, DocumentFixtures.rtf(body: body))
+  }
+
+  /// Catches opening words that name no drive for a file that a link leads to another drive.
+  func testTheOpeningWordsNameADriveThatTheLookupReachesLater() async throws {
+    let reads = LateDriveName().reads()
+    let applet = Harness.applet(
+      startDirectory: scratch.url.path,
+      sources: SourceResolver(lookups: .testing(), reads: reads))
+    addTeardownBlock { @MainActor in applet.close() }
+    let file = try rtf("a.rtf", "a")
+    let held = await HeldDrive(reads, device: device(of: file))
+    let named = "Opening \u{201C}a.rtf\u{201D} on \u{201C}share\u{201D}\u{2026}"
+
+    applet.addTab(opening: file, startDirectory: scratch.url.path, for: nil)
+
+    await settle("the drive in the words") {
+      applet.content.body == .message(named, offersOpen: false, offersReload: false)
+    }
+
+    await held.release()
+    await settle("the place back") { reads.held == 0 && reads.waiting == 0 }
+  }
+
+  /// Catches an image of a Markdown page read outside its drive's turns, one that stays in its
+  /// drive's line after the page stopped wanting it, and a withdrawn one answered as missing.
+  func testAMarkdownImageWaitsItsTurnAndLeavesTheLineWhenWithdrawn() async throws {
+    guard case .success(let assets) = MarkdownAssets.shared else {
+      throw XCTSkip("the bundled web assets are missing")
+    }
+
+    try Pixels.png(width: 2).write(to: scratch.url.appendingPathComponent("a.png"))
+
+    let folder = try ConfinedFile.Folder.at(path: scratch.url.path).get()
+    let handler = MarkdownSchemeHandler(assets: assets, limits: .standard, reads: reads)
+    handler.document = MarkdownDocument(text: Data(), folder: folder)
+
+    let web = WKWebView()
+    let url = try XCTUnwrap(URL(string: "\(MarkdownScheme.name)://app/image?p=a.png"))
+    let held = await HeldDrive(reads, device: device(of: scratch.url))
+
+    let withdrawn = SchemeTask(url: url)
+    handler.webView(web, start: withdrawn)
+    await settle("the read in line") { self.reads.waiting == 1 }
+
+    handler.cancelDraws()
+
+    await settle("the line is empty") { self.reads.waiting == 0 }
+    XCTAssertEqual(handler.pendingImageReads, 0)
+
+    let stopped = SchemeTask(url: url)
+    handler.webView(web, start: stopped)
+    await settle("the read in line") { self.reads.waiting == 1 }
+
+    handler.webView(web, stop: stopped)
+
+    await settle("the line is empty") { self.reads.waiting == 0 }
+
+    let answered = SchemeTask(url: url)
+    handler.webView(web, start: answered)
+    await settle("the read in line") { self.reads.waiting == 1 }
+
+    await held.release()
+
+    await settle("the image") { answered.finished }
+    XCTAssertEqual(answered.body, try Pixels.png(width: 2))
+    XCTAssertNil(withdrawn.status)
+    XCTAssertNil(stopped.status)
+  }
+
+  /// Catches a PDF page of a Markdown document drawn from another drive outside its drive's turns.
+  func testAPDFPageOfAMarkdownImageWaitsItsTurn() async throws {
+    guard case .success(let assets) = MarkdownAssets.shared else {
+      throw XCTSkip("the bundled web assets are missing")
+    }
+
+    try DocumentFixtures.pdfWithOutline().write(to: scratch.url.appendingPathComponent("a.pdf"))
+
+    let folder = try ConfinedFile.Folder.at(path: scratch.url.path).get()
+    let handler = MarkdownSchemeHandler(
+      assets: assets, limits: .standard,
+      pageDrawer: PageDrawer(settings: Harness.settings(limits: .standard)), reads: reads)
+    handler.document = MarkdownDocument(text: Data(), folder: folder)
+
+    let web = WKWebView()
+    let url = try XCTUnwrap(
+      URL(string: "\(MarkdownScheme.name)://app/image?p=a.pdf&page=1&w=64&h=64"))
+    let held = await HeldDrive(reads, device: device(of: scratch.url))
+
+    let drawn = SchemeTask(url: url)
+    handler.webView(web, start: drawn)
+    await settle("the read in line") { self.reads.waiting == 1 }
+    XCTAssertNil(drawn.status)
+
+    await held.release()
+
+    await settle("the page") { drawn.finished }
+    XCTAssertEqual(drawn.status, 200)
+    XCTAssertFalse(drawn.body.isEmpty)
+    handler.cancelAll()
   }
 
   /// Catches a PDF read outside its drive's turns, one line for every drive, a tab that waits and
@@ -239,4 +339,31 @@ final class TextDriveReadTests: XCTestCase {
 
     await settle("the document") { applet.content.textView.string.contains("Copied words.") }
   }
+}
+
+/// A scheme task that keeps what the handler sends it.
+@MainActor
+private final class SchemeTask: NSObject, @MainActor WKURLSchemeTask {
+  let request: URLRequest
+  private(set) var status: Int?
+  private(set) var body = Data()
+  private(set) var finished = false
+
+  init(url: URL) {
+    request = URLRequest(url: url)
+  }
+
+  func didReceive(_ response: URLResponse) {
+    status = (response as? HTTPURLResponse)?.statusCode
+  }
+
+  func didReceive(_ data: Data) {
+    body.append(data)
+  }
+
+  func didFinish() {
+    finished = true
+  }
+
+  func didFailWithError(_ error: any Error) {}
 }

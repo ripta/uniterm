@@ -1144,6 +1144,21 @@ public struct ScriptInputIndex: Equatable, Sendable {
   }
 }
 
+/// The folder of a script's input file, as the command named it and as it leads.
+public struct SentInputFolder: Sendable, Equatable {
+  /// The folder as the user named it, made absolute, with its links unresolved. It is what an
+  /// approval names.
+  public let written: String
+
+  /// The canonical folder of the file the command read.
+  public let canonical: String
+
+  public init(written: String, canonical: String) {
+    self.written = written
+    self.canonical = canonical
+  }
+}
+
 /// A message from a script helper. The app validates each one and trusts none of them.
 public enum ScriptHelperMessage: Equatable, Sendable {
   case hello(version: UInt16)
@@ -1204,11 +1219,11 @@ public enum ScriptHelperMessage: Equatable, Sendable {
   /// to the descriptor's permission structure as JSON text. It follows the last chunk, and only
   /// once.
   ///
-  /// `inputFolder` is the canonical folder of the input file the command read, for a file that
-  /// declares one. It is nil for a file that declares none. The text of the input file never
-  /// crosses. A folder too long for the frame is sent as an empty one, which the app refuses, since
-  /// a folder that was cut would name another folder.
-  case fileDeclaration(String, inputFolder: String?)
+  /// `inputFolder` names the folder of the input file the command read, for a file that declares
+  /// one. It is nil for a file that declares none. The text of the input file never crosses. A
+  /// folder too long for the frame is sent as an empty one, which the app refuses, since a folder
+  /// that was cut would name another folder.
+  case fileDeclaration(String, inputFolder: SentInputFolder?)
 
   /// Hands over the input file of a PDF run, which is the one descriptor that travels beside this
   /// message. It follows the declaration and the app's admission, once, and only for a run whose
@@ -1240,6 +1255,10 @@ public enum ScriptHelperMessage: Equatable, Sendable {
 
   /// The frame type of the one call that carries content.
   static let sendType: UInt8 = 4
+
+  /// The frame type of a file's declaration. Tag 18 named one folder for the input file, and is
+  /// retired.
+  static let fileDeclarationType: UInt8 = 23
 
   /// The frame type of a chunk.
   static let chunkType: UInt8 = 20
@@ -1284,7 +1303,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
     case .controllerBegin: return Self.controllerBeginType
     case .fileBegin: return 19
     case .chunk: return Self.chunkType
-    case .fileDeclaration: return 18
+    case .fileDeclaration: return ScriptHelperMessage.fileDeclarationType
     case .undeclaredBegin: return 13
     case .openBegin: return 14
     case .questionBegin: return 15
@@ -1346,12 +1365,16 @@ public enum ScriptHelperMessage: Equatable, Sendable {
       body.put(raw: bytes)
 
       if let folder {
-        let folderBytes = Data(folder.utf8)
-        let fits = folderBytes.count <= ScriptProtocol.maxDirectoryBytes
+        let paths = [folder.written, folder.canonical].map { Data($0.utf8) }
+        let fits = paths.allSatisfy { $0.count <= ScriptProtocol.maxDirectoryBytes }
 
         body.put(UInt8(1))
-        body.put(UInt16(fits ? folderBytes.count : 0))
-        body.put(raw: fits ? folderBytes : Data())
+
+        // Both paths or neither, so the app never reads one of them as the other.
+        for path in paths {
+          body.put(UInt16(fits ? path.count : 0))
+          body.put(raw: fits ? path : Data())
+        }
       } else {
         body.put(UInt8(0))
       }
@@ -1432,7 +1455,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
     case controllerBeginType: return "controller begin"
     case 19: return "file begin"
     case chunkType: return "chunk"
-    case 18: return "file declaration"
+    case fileDeclarationType: return "file declaration"
     case 13: return "undeclared begin"
     case 14: return "open begin"
     case 15: return "question begin"
@@ -1554,7 +1577,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
 
       message = .chunk(bytes)
 
-    case 18:
+    case ScriptHelperMessage.fileDeclarationType:
       let json = try reader.json(
         limit: ScriptProtocol.maxDeclarationBytes, what: "the declaration is")
 
@@ -1563,8 +1586,11 @@ public enum ScriptHelperMessage: Equatable, Sendable {
         message = .fileDeclaration(json, inputFolder: nil)
 
       case 1:
+        let written = try reader.string(limit: ScriptProtocol.maxDirectoryBytes)
+        let canonical = try reader.string(limit: ScriptProtocol.maxDirectoryBytes)
+
         message = .fileDeclaration(
-          json, inputFolder: try reader.string(limit: ScriptProtocol.maxDirectoryBytes))
+          json, inputFolder: SentInputFolder(written: written, canonical: canonical))
 
       case let other:
         throw ScriptRetiredNames.unknownValue("an input folder flag", other)

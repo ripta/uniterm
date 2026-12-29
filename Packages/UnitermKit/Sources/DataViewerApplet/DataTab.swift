@@ -29,6 +29,7 @@ final class DataTab: ViewerTab {
 
   var opening: Task<Void, Never>?
   var openGeneration = 0
+  let openingRedraw = OpeningRedraw()
   var resolvedNotice: String?
 
   /// The origin of the load shown now. Each load sets its own, so a replacement never inherits a

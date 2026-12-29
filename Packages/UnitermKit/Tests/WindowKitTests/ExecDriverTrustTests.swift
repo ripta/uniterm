@@ -454,6 +454,141 @@ final class ExecDriverTrustTests: XCTestCase {
     fixture.windows.permissionRequests.decide(try XCTUnwrap(rows.first?.id), .deny)
   }
 
+  private func readPermission(_ folders: [String]) -> String {
+    let list = folders.map { "\"\($0)\"" }.joined(separator: ",")
+
+    return #"{"kind": "path-read", "directories": [\#(list)]}"#
+  }
+
+  private func readRequest(_ folder: String) -> String {
+    #"request:{"type":"request-read","directories":["\#(folder)"]}"#
+  }
+
+  /// Catches a remembered read through a link that asks again once the link moves, at the launch
+  /// prompt or at the read.
+  func testARememberedReadThroughALinkFollowsItWhereItMoves() async throws {
+    let key = try ControllerFixtures.signingKey()
+    let one = fixture.scratch.appendingPathComponent("one").path
+    let two = fixture.scratch.appendingPathComponent("two").path
+    let shown = fixture.scratch.appendingPathComponent("shown").path
+
+    for folder in [one, two] {
+      try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    }
+
+    try FileManager.default.createSymbolicLink(atPath: shown, withDestinationPath: one)
+
+    let package = try fixture.makePackage(permissions: [readPermission([shown])], signedWith: key)
+
+    try await trustIdentity(of: package)
+    try FileManager.default.removeItem(atPath: shown)
+    try FileManager.default.createSymbolicLink(atPath: shown, withDestinationPath: two)
+
+    fixture.nextApplet = { PathsFixture() }
+
+    let (controller, pane) = try await start(
+      package, mode: "declare", [readRequest(shown)], type: PathsFixture.typeID)
+    let prompt = try await nextRequest()
+
+    XCTAssertEqual(prompt.review?.offers, [], "a moved link was asked about at the launch")
+    try await allowOnce()
+
+    let attachment = try XCTUnwrap(controller.execAttachments[pane])
+
+    await waitUntil("the read is granted or asked") { attachment.readGrant != nil || !rows.isEmpty }
+
+    XCTAssertTrue(rows.isEmpty, "a moved link was asked about at the read")
+    XCTAssertNotNil(attachment.readGrant)
+  }
+
+  /// Catches an approval saved before links were recorded that is trusted as before.
+  func testAReadApprovalThatRecordedNoLinksAsksOnce() async throws {
+    let key = try ControllerFixtures.signingKey()
+    let pics = fixture.scratch.appendingPathComponent("pics").path
+
+    try FileManager.default.createDirectory(atPath: pics, withIntermediateDirectories: true)
+
+    let real = try XCTUnwrap(RealPath.of(pics).value)
+    let package = try fixture.makePackage(permissions: [readPermission([real])], signedWith: key)
+
+    try await trustIdentity(of: package)
+
+    let store = try XCTUnwrap(host.controllerSettings?.trust)
+
+    try store.update { policies in
+      policies.map { policy in
+        let scopes = Set(
+          policy.scopes.map { permission -> ControllerPermission in
+            guard case .pathRead(let scope) = permission.kind,
+              let unrecorded = try? ReadScope(approved: scope.directories)
+            else { return permission }
+
+            return .pathRead(unrecorded)
+          })
+
+        return ControllerPolicy(
+          selector: policy.selector, name: policy.name, scopes: scopes, approved: policy.approved,
+          versionOf: policy.versionOf)
+      }
+    }
+
+    _ = try await start(package)
+
+    let old = try await nextRequest()
+
+    XCTAssertEqual(old.review?.held, [], "an approval that recorded no links covered the powers")
+    XCTAssertEqual(old.review?.offers, [.version, .identity])
+    fixture.windows.launchAuthority.decide(old.id, .trustIdentity)
+
+    await waitUntil("the answer is saved") {
+      stored.flatMap(\.scopes).contains { permission in
+        guard case .pathRead(let scope) = permission.kind else { return false }
+
+        return scope.approvedLinks[real] != nil
+      }
+    }
+
+    _ = try await start(package)
+
+    let after = try await nextRequest()
+
+    XCTAssertEqual(after.review?.offers, [], "it asked again after it was answered")
+    fixture.windows.launchAuthority.decide(after.id, .deny)
+  }
+
+  /// Catches a prompt whose buttons work while the reason it asks again, or what trusting means
+  /// for a link, lies below what the sheet shows first.
+  func testThePromptSaysWhyItAsksAboveWhoThePackageIs() async throws {
+    let key = try ControllerFixtures.signingKey()
+    let one = fixture.scratch.appendingPathComponent("one").path
+    let shown = fixture.scratch.appendingPathComponent("shown").path
+
+    try FileManager.default.createDirectory(atPath: one, withIntermediateDirectories: true)
+
+    let package = try fixture.makePackage(
+      permissions: [readPermission([shown])], signedWith: key)
+
+    try FileManager.default.createDirectory(atPath: shown, withIntermediateDirectories: true)
+    try await trustIdentity(of: package)
+    try FileManager.default.removeItem(atPath: shown)
+    try FileManager.default.createSymbolicLink(atPath: shown, withDestinationPath: one)
+
+    _ = try await start(package)
+
+    let request = try await nextRequest()
+    let text = LaunchApprovalText.request(
+      request.launch, pane: "Pane", review: try XCTUnwrap(request.review))
+    let lines = text.components(separatedBy: "\n")
+    let reason = try XCTUnwrap(lines.firstIndex { $0.contains("so uniterm asks again") }, text)
+    let trust = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("If you trust this") }, text)
+    let version = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("Version: ") }, text)
+
+    XCTAssertEqual([reason, trust], [1, 2], text)
+    XCTAssertEqual(version, 3, text)
+
+    fixture.windows.launchAuthority.decide(request.id, .deny)
+  }
+
   /// Catches a revoke of a remembered read grant that leaves the driver's pin listing, and the
   /// snapshot of the map's document it holds, in the pane for the rest of the run. This path ends
   /// the grant without a new control generation. The driver lists its map with the grant, the
@@ -784,6 +919,7 @@ final class ExecDriverTrustTests: XCTestCase {
       ])
 
     fixture.windows.folderResolver = folders.resolving
+    fixture.windows.linkResolver = fixture.windows.folderResolver
     folders.lose(listed)
 
     _ = try await start(package)

@@ -147,7 +147,9 @@ final class ScriptCodecTests: XCTestCase {
       .chunk(Data(repeating: 0xC3, count: ScriptProtocol.maxChunkBytes)),
       .fileDeclaration(#"{"permissions":[{"kind":"pane-control"}]}"#, inputFolder: nil),
       .fileDeclaration(
-        #"{"permissions":[{"kind":"input-file"}]}"#, inputFolder: "/Users/synthetic/talks"),
+        #"{"permissions":[{"kind":"input-file"}]}"#,
+        inputFolder: SentInputFolder(
+          written: "/Users/synthetic/shown", canonical: "/private/synthetic/talks")),
       .fileDeclaration("", inputFolder: nil),
       .undeclaredBegin(UndeclaredBegin(name: "tidy.janet")),
       .undeclaredBegin(
@@ -918,17 +920,17 @@ extension ScriptCodecTests {
     let limit = ScriptProtocol.maxDeclarationBytes
 
     XCTAssertThrowsError(
-      try ScriptHelperMessage.decode(type: 18, body: body(declared: limit + 1, actual: limit + 1)))
+      try ScriptHelperMessage.decode(type: 23, body: body(declared: limit + 1, actual: limit + 1)))
     XCTAssertThrowsError(
-      try ScriptHelperMessage.decode(type: 18, body: body(declared: 10, actual: 9)))
+      try ScriptHelperMessage.decode(type: 23, body: body(declared: 10, actual: 9)))
     XCTAssertThrowsError(
-      try ScriptHelperMessage.decode(type: 18, body: body(declared: 2, actual: 2, byte: 0xFF)))
+      try ScriptHelperMessage.decode(type: 23, body: body(declared: 2, actual: 2, byte: 0xFF)))
     XCTAssertThrowsError(
-      try ScriptHelperMessage.decode(type: 18, body: body(declared: 2, actual: 3)))
+      try ScriptHelperMessage.decode(type: 23, body: body(declared: 2, actual: 3)))
 
     guard
       case .fileDeclaration(let text, _) = try ScriptHelperMessage.decode(
-        type: 18, body: body(declared: limit, actual: limit))
+        type: 23, body: body(declared: limit, actual: limit))
     else { return XCTFail("a declaration at the bound was not read") }
 
     XCTAssertEqual(text.utf8.count, limit)
@@ -1101,19 +1103,26 @@ extension ScriptCodecTests {
     }
   }
 
-  /// Catches a folder cut to fit the frame, which would name another folder. A folder past the
-  /// bound is sent empty, so the app refuses it, and a flag byte that is not 0 or 1 is refused.
+  /// Catches a folder cut to fit the frame, which would name another folder. When either path is
+  /// past the bound, both are sent empty, so the app refuses them, and a flag byte that is not 0 or
+  /// 1 is refused.
   func testAFolderThatDoesNotFitIsNeverCutAndABadFlagIsRefused() throws {
     let long = "/" + String(repeating: "a", count: ScriptProtocol.maxDirectoryBytes)
-    let frame = ScriptHelperMessage.fileDeclaration("{}", inputFolder: long).frame()
-    let body = frame.dropFirst(FrameHeader.size)
 
-    guard
-      case .fileDeclaration(_, let folder) = try ScriptHelperMessage.decode(
-        type: 18, body: Data(body))
-    else { return XCTFail("the frame was not read") }
+    for sent in [
+      SentInputFolder(written: long, canonical: "/a"),
+      SentInputFolder(written: "/a", canonical: long),
+    ] {
+      let frame = ScriptHelperMessage.fileDeclaration("{}", inputFolder: sent).frame()
+      let body = frame.dropFirst(FrameHeader.size)
 
-    XCTAssertEqual(folder, "")
+      guard
+        case .fileDeclaration(_, let folder) = try ScriptHelperMessage.decode(
+          type: 23, body: Data(body))
+      else { return XCTFail("the frame was not read") }
+
+      XCTAssertEqual(folder, SentInputFolder(written: "", canonical: ""))
+    }
 
     var bad = ByteWriter()
 
@@ -1121,6 +1130,16 @@ extension ScriptCodecTests {
     bad.put(raw: Data("{}".utf8))
     bad.put(UInt8(2))
 
-    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 18, body: bad.bytes))
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 23, body: bad.bytes))
+  }
+
+  /// Catches a declaration that names one folder for the input file being read as one that names
+  /// two. Its tag is retired and named.
+  func testTheDeclarationWithNoWrittenFolderIsRefusedByName() {
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 18, body: Data([0, 0, 0, 0]))) {
+      guard case WireError.notRecognized(let text) = $0 else { return XCTFail("\($0)") }
+
+      XCTAssertTrue(text.contains("file declaration with no written input folder"), text)
+    }
   }
 }

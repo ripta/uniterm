@@ -34,6 +34,57 @@ final class DirectoryWaitingViewTests: XCTestCase {
     XCTAssertEqual(view.shownHeading, waiting)
   }
 
+  /// Catches a wait that names no drive, or one that takes the name from the heading of a failure.
+  func testTheHeadingNamesTheDriveThatTheFolderWaitsOn() async {
+    let view = DirectoryWaitingView(labels: labels)
+    var name: String?
+
+    view.driveOf = { _ in name }
+    view.pause = { _ in name = "\u{201C}share\u{201D}" }
+    view.folder = "/Users/a/link"
+
+    XCTAssertEqual(view.shownHeading, "Waiting for this folder")
+
+    for _ in 0..<100 where view.shownHeading == "Waiting for this folder" { await Task.yield() }
+
+    XCTAssertEqual(view.shownHeading, "Waiting for this folder on \u{201C}share\u{201D}")
+
+    view.failure = "Why."
+
+    XCTAssertEqual(view.shownHeading, DirectoryWaitingView.failedHeading)
+
+    name = nil
+    view.pause = { _ in }
+    view.failure = nil
+
+    XCTAssertEqual(view.shownHeading, "Waiting for this folder")
+  }
+
+  /// Catches a view that comes into sight with words that were right only while it was out of it.
+  func testAViewThatComesIntoSightAsksForTheDriveAgain() {
+    let view = DirectoryWaitingView(labels: labels)
+    var name: String?
+
+    view.driveOf = { _ in name }
+    view.pause = { _ in throw CancellationError() }
+    view.folder = "/Users/a/link"
+    name = "\u{201C}share\u{201D}"
+
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: .borderless,
+      backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    window.contentView?.addSubview(view)
+
+    XCTAssertEqual(view.shownHeading, "Waiting for this folder on \u{201C}share\u{201D}")
+
+    view.isHidden = true
+    name = "\u{201C}other\u{201D}"
+    view.isHidden = false
+
+    XCTAssertEqual(view.shownHeading, "Waiting for this folder on \u{201C}other\u{201D}")
+  }
+
   /// Catches a panel that says nothing of a folder it could not check, says something of one that
   /// is not there, or lets a program's folder name carry control characters into the status bar.
   func testAPanelsNoticeNamesTheFolderAndWhy() {

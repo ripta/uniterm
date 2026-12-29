@@ -1,26 +1,10 @@
-import Darwin
 import Foundation
 import SourceAccess
 import os
 
 /// Where folders lead, read from this disk, for a test of what rests on the answer. The app asks
 /// the lookup helpers instead, and a test of those gives its own resolver.
-public let diskFolders: FolderResolving = { folder in
-  switch RealPath.of(folder) {
-  case .path(let real):
-    var isFolder: ObjCBool = false
-    _ = FileManager.default.fileExists(atPath: real, isDirectory: &isFolder)
-
-    return .real(
-      path: real, comparison: PathComparison.ofVolume(at: real), isFolder: isFolder.boolValue)
-
-  case .notUTF8:
-    return .notUTF8
-
-  case .failed:
-    return .gone
-  }
-}
+public let diskFolders: FolderResolving = { folder in FolderResolution.onDisk(folder) }
 
 /// Folders read from this disk, but for those a test has lost, which answer as a drive that no
 /// longer does.
@@ -28,8 +12,18 @@ public final class SwitchedFolders: Sendable {
   public static let reason = "The drive did not answer."
 
   private let lost = OSAllocatedUnfairLock(initialState: Set<String>())
+  private let hung = OSAllocatedUnfairLock(initialState: Set<String>())
 
   public init() {}
+
+  /// What stands behind `link` stops answering, while the link itself is still seen.
+  public func hang(behind link: String) {
+    hung.withLock { _ = $0.insert(link) }
+  }
+
+  public func answer(behind link: String) {
+    hung.withLock { _ = $0.remove(link) }
+  }
 
   public func lose(_ folder: String) {
     lost.withLock { _ = $0.insert(folder) }
@@ -43,7 +37,14 @@ public final class SwitchedFolders: Sendable {
     { folder in
       if self.lost.withLock({ $0.contains(folder) }) { return .unchecked(Self.reason) }
 
-      return await diskFolders(folder)
+      let found = await diskFolders(folder)
+      let silent = self.hung.withLock { $0 }
+
+      guard let links = found.links, let end = links.firstIndex(where: { silent.contains($0.path) })
+      else { return found }
+
+      return .unfollowed(
+        Self.reason, links: links[..<end] + [LinkPart(path: links[end].path, target: nil)])
     }
   }
 }

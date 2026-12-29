@@ -58,7 +58,12 @@ enum DeclaredFileCommands {
     }
 
     do {
-      try session.declare(prepared.declaration, inputFolder: prepared.input?.folder)
+      try session.declare(
+        prepared.declaration,
+        inputFolder: prepared.input.map {
+          SentInputFolder(written: $0.written, canonical: $0.folder)
+        }
+      )
     } catch {
       session.close()
 

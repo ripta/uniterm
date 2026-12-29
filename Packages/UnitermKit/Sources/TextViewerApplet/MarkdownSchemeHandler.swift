@@ -1,5 +1,6 @@
 import AppletKit
 import Foundation
+import LookupWire
 import SourceAccess
 import UniformTypeIdentifiers
 import WebKit
@@ -76,8 +77,8 @@ struct SlideContent: Sendable {
 final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
   var document: MarkdownDocument? {
     didSet {
-      imageBudget = ImageBudget()
       cancelDraws()
+      imageBudget = ImageBudget()
     }
   }
 
@@ -90,7 +91,7 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
   private final class ImageBudget {
     var reading = 0
     var served = 0
-    var waiting: [() -> Void] = []
+    var waiting: [(id: Int, read: () -> Void)] = []
   }
 
   private var imageBudget = ImageBudget()
@@ -111,9 +112,17 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
   private var draws: [Int: Task<Void, Never>] = [:]
   private let pageDrawer: PageDrawer
 
-  init(assets: MarkdownAssets, limits: TextViewerLimits, pageDrawer: PageDrawer? = nil) {
+  /// The reads of image files still running or waiting for their drive's turn, by request.
+  private var imageReads: [Int: Task<Void, Never>] = [:]
+  private let reads: DriveReads
+
+  init(
+    assets: MarkdownAssets, limits: TextViewerLimits, pageDrawer: PageDrawer? = nil,
+    reads: DriveReads = .shared
+  ) {
     self.assets = assets
     self.limits = limits
+    self.reads = reads
 
     var settings = DocumentHelperSettings.bundled
     settings.limits = limits
@@ -123,6 +132,9 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
 
   /// The number of page draws that have not answered, which tests read.
   var pendingDraws: Int { draws.count }
+
+  /// The number of image reads that have not ended, which tests read.
+  var pendingImageReads: Int { imageReads.count }
 
   func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
     nextSerial += 1
@@ -166,6 +178,7 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
 
     live[id] = nil
     draws.removeValue(forKey: id)?.cancel()
+    imageReads.removeValue(forKey: id)?.cancel()
   }
 
   /// Ends every request still waiting, as when the pane closes. A page draw in flight loses its
@@ -176,14 +189,21 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
     cancelDraws()
   }
 
-  /// Ends every page draw. A new document, a closing pane, and a web content process that ended
-  /// all come here, so no helper outlives the slide it drew for.
+  /// Ends every page draw and image read. A new document, a closing pane, and a web content process
+  /// that ended all come here, so no helper outlives the slide it drew for, and no read of an image
+  /// stays in its drive's line.
   func cancelDraws() {
-    let running = draws
+    let running = Array(draws.values) + Array(imageReads.values)
 
     draws.removeAll()
+    imageReads.removeAll()
 
-    for task in running.values { task.cancel() }
+    // A read that waits for the slide's own limit is forgotten too, or one that ends would start it.
+    for queued in imageBudget.waiting { _ = release(queued.id) }
+
+    imageBudget.waiting.removeAll()
+
+    for task in running { task.cancel() }
   }
 
   /// Forgets request `id` and hands back its task, or nil when WebKit already stopped it.
@@ -236,18 +256,29 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
     if let images = document.slide?.images {
       let budget = imageBudget
 
-      queueRead(budget) { [weak self] in
-        Task { [weak self] in
+      queueRead(id, budget) { [weak self] in
+        guard let self else { return }
+
+        // One that was withdrawn while it waited for the slide's own limit reads nothing.
+        guard live[id] != nil else { return readEnded(budget) }
+
+        imageReads[id] = Task { [weak self] in
           guard let self else { return }
 
           defer { readEnded(budget) }
 
           guard budget.served < limits.maxSlideImageBytes else {
+            imageReads[id] = nil
             finish(id, status: 404)
             return
           }
 
           let bytes = await images.readImage(named: name, limit: limit)
+
+          // A read that was cancelled gets no answer, since a 404 makes the page drop the image.
+          guard !Task.isCancelled else { return }
+
+          imageReads[id] = nil
 
           guard let data = bytes, budget.served + data.count <= limits.maxSlideImageBytes else {
             finish(id, status: 404)
@@ -267,10 +298,14 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
       return
     }
 
-    Task { [weak self] in
-      let bytes = await Self.readImage(name: name, folder: folder, limit: limit)
+    let reads = reads
 
-      guard let self else { return }
+    imageReads[id] = Task { [weak self] in
+      let bytes = await Self.readImage(name: name, folder: folder, limit: limit, reads: reads)
+
+      guard !Task.isCancelled, let self else { return }
+
+      imageReads[id] = nil
 
       switch bytes {
       case .some(let data):
@@ -284,9 +319,9 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
 
   /// Starts `read` now, or when a running read ends, so a slide that names hundreds of images
   /// never holds more than the limit's reads in memory at once.
-  private func queueRead(_ budget: ImageBudget, _ read: @escaping () -> Void) {
+  private func queueRead(_ id: Int, _ budget: ImageBudget, _ read: @escaping () -> Void) {
     guard budget.reading < limits.maxConcurrentSlideImageReads else {
-      budget.waiting.append(read)
+      budget.waiting.append((id, read))
       return
     }
 
@@ -302,7 +337,7 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
     let next = budget.waiting.removeFirst()
 
     budget.reading += 1
-    next()
+    next.read()
   }
 
   /// What a name's extension says the file is.
@@ -347,6 +382,7 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
 
     let grant = document.slide?.images
     let folder = document.folder
+    let reads = reads
 
     draws[id] = Task { [weak self] in
       let end: PageDrawEnd
@@ -359,14 +395,16 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
       if let grant {
         end =
           await grant.withFile(named: name, limit: limit) { granted -> PageDrawEnd? in
-            guard let file = OpenedDocumentFile.adopting(granted, path: name) else {
-              return .failed
-            }
+            let file = await Self.openGranted(granted, name: name, limit: limit, reads: reads)
+
+            guard let file else { return .failed }
 
             return await draw(file)
           } ?? .failed
       } else if let folder {
-        if let file = await Self.openConfined(name: name, folder: folder, limit: limit) {
+        if let file = await Self.openConfined(
+          name: name, folder: folder, limit: limit, reads: reads)
+        {
           end = await draw(file)
         } else {
           end = .failed
@@ -392,41 +430,63 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
     }
   }
 
-  @concurrent
+  /// The document's folder is on one volume, and the walk never leaves it, so its drive is the one
+  /// every read below it takes a turn on.
+  private static func drive(of folder: ConfinedFile.Folder) -> FileIdentity {
+    FileIdentity(device: UInt64(UInt32(bitPattern: folder.device)), inode: 0)
+  }
+
   private static func openConfined(
-    name: String, folder: ConfinedFile.Folder, limit: Int
+    name: String, folder: ConfinedFile.Folder, limit: Int, reads: DriveReads
   ) async -> OpenedDocumentFile? {
-    switch ConfinedFile.open(name: name, in: folder) {
-    case .failure:
-      return nil
+    let held = LocalCopy.Held()
 
-    case .success(let opened):
-      guard opened.info.size <= limit else {
-        Darwin.close(opened.descriptor)
-        return nil
+    return try? await withTaskCancellationHandler {
+      try await reads.run(onDriveOf: drive(of: folder), as: .view) { turn in
+        let opened = try ConfinedFile.open(name: name, in: folder).get()
+
+        return try OpenedDocumentFile.drawing(
+          LookupFile.passed(opened.descriptor), path: name, size: opened.info.size, limit: limit,
+          turn: turn, held: held)
       }
-
-      return OpenedDocumentFile(adopting: opened.descriptor, path: name, size: opened.info.size)
+    } onCancel: {
+      held.drop()
     }
   }
 
-  @concurrent
-  private static func readImage(name: String, folder: ConfinedFile.Folder, limit: Int) async
-    -> Data?
-  {
-    switch ConfinedFile.open(name: name, in: folder) {
-    case .failure:
-      return nil
+  private static func openGranted(
+    _ granted: GrantedFile, name: String, limit: Int, reads: DriveReads
+  ) async -> OpenedDocumentFile? {
+    let held = LocalCopy.Held()
 
-    case .success(let opened):
-      defer { Darwin.close(opened.descriptor) }
-
-      switch RegularFile.read(
-        descriptor: opened.descriptor, path: name, size: opened.info.size, limit: limit)
-      {
-      case .success(let data): return data
-      case .failure: return nil
+    return try? await withTaskCancellationHandler {
+      try await reads.run(onDriveOfOpen: granted.descriptor, as: .view) { turn in
+        try OpenedDocumentFile.drawing(
+          granted.file, path: name, size: granted.size, limit: limit, turn: turn, held: held)
       }
+    } onCancel: {
+      held.drop()
+    }
+  }
+
+  private static func readImage(
+    name: String, folder: ConfinedFile.Folder, limit: Int, reads: DriveReads
+  ) async -> Data? {
+    let held = ReadBytes()
+
+    return try? await withTaskCancellationHandler {
+      try await reads.run(onDriveOf: drive(of: folder), as: .view) { turn in
+        let opened = try ConfinedFile.open(name: name, in: folder).get()
+
+        defer { Darwin.close(opened.descriptor) }
+
+        return try RegularFile.read(
+          descriptor: opened.descriptor, path: name, size: opened.info.size, limit: limit,
+          into: held, isCancelled: { turn.isCancelled }
+        ).get()
+      }
+    } onCancel: {
+      held.drop()
     }
   }
 

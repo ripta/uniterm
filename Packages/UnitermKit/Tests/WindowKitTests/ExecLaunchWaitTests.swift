@@ -24,6 +24,7 @@ final class ExecLaunchWaitTests: XCTestCase {
     held = HeldFolders()
     fixture = try ExecPaneFixture()
     fixture.windows.folderResolver = held.resolving
+    fixture.windows.linkResolver = fixture.windows.folderResolver
 
     let made = fixture.scratch.appendingPathComponent("work")
 

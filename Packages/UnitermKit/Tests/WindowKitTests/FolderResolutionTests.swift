@@ -118,6 +118,148 @@ final class FolderResolutionTests: XCTestCase {
     XCTAssertEqual(system(base + "/SHUT"), resolvedBase + "/shut")
   }
 
+  /// Catches a part of a path that is a link going unnoticed or being taken for another one, a link
+  /// inside a link's target being counted as a part of the written path, a link that leads nowhere
+  /// being taken for a folder that is just not there, and a missing folder with no link of its own
+  /// being taken for one. The same is read from the disk in this process.
+  func testEachPartOfAPathThatIsALinkIsSaidToBeOne() async throws {
+    let scratch = try scratchFolder(self)
+    let base = try XCTUnwrap(system(scratch))
+    let manager = FileManager.default
+
+    for name in ["a/b/c", "shut/inner"] {
+      try manager.createDirectory(atPath: base + "/" + name, withIntermediateDirectories: true)
+    }
+
+    for (link, target) in [
+      ("first", base + "/a"), ("a/b/last", base + "/a/b/c"), ("chain", base + "/first/b"),
+      ("dangling", base + "/away"), ("to-shut", base + "/shut/inner"),
+    ] {
+      try manager.createSymbolicLink(atPath: base + "/" + link, withDestinationPath: target)
+    }
+
+    XCTAssertEqual(chmod(base + "/shut", 0o000), 0)
+    addTeardownBlock { _ = chmod(base + "/shut", 0o700) }
+
+    let pool = liveLookupPool()
+
+    /// Each link part of a path with its target, both below the scratch folder, and what is at the
+    /// end of the path.
+    let cases: [(String, [(String, String?)], String)] = [
+      ("/a/b/c", [], "real"),
+      ("/first/b/c", [("/first", "/a")], "real"),
+      ("/a/b/last", [("/a/b/last", "/a/b/c")], "real"),
+      ("/first/b/last", [("/first", "/a"), ("/first/b/last", "/a/b/c")], "real"),
+      ("/chain/c", [("/chain", "/a/b")], "real"),
+      ("/dangling", [("/dangling", nil)], "missing"),
+      ("/dangling/below", [("/dangling", nil)], "missing"),
+      ("/first/b/nothing", [("/first", "/a")], "missing"),
+      ("/to-shut", [("/to-shut", nil)], "missing"),
+      ("/nothing", [], "missing"),
+      ("/nothing/below", [], "missing"),
+    ]
+
+    for (path, links, end) in cases {
+      let expected = links.map { LinkPart(path: base + $0.0, target: $0.1.map { base + $0 }) }
+      let helper = await LookupFolderResolver.resolve(base + path, over: pool, tracing: true)
+
+      for found in [helper, FolderResolution.onDisk(base + path)] {
+        XCTAssertEqual(found.links, expected, "\(path): \(found)")
+
+        switch found {
+        case .real: XCTAssertEqual(end, "real", path)
+        case .missing: XCTAssertEqual(end, "missing", path)
+        case .gone: XCTAssertEqual(end, "gone", path)
+        case .notUTF8, .unchecked, .unfollowed: XCTFail("\(path): \(found)")
+        }
+      }
+    }
+
+    let system = await LookupFolderResolver.resolve("/tmp", over: pool, tracing: true)
+
+    XCTAssertEqual(system.links, [LinkPart(path: "/tmp", target: "/private/tmp")])
+  }
+
+  /// Catches a drive that stops answering behind a link losing the fact that the link was seen, so
+  /// an approval of that link could not admit a run. A link that cannot itself be seen says nothing.
+  func testALinkThatCannotBeFollowedSaysWhichPartsWereSeen() async throws {
+    func pool(seeing sees: Bool) -> LookupPool {
+      let helper = FakeLookups(
+        list: { _, _, _ in 0 },
+        info: { path, _ in
+          if path == "/w/link" {
+            return sees
+              ? .success(FakeLookups.found(path, .link)) : .failure(.posix(ETIMEDOUT))
+          }
+
+          return .success(FakeLookups.folder(path))
+        },
+        open: { path in
+          path.hasPrefix("/w/link") ? .failure(.posix(ETIMEDOUT)) : .success(.folder(path))
+        })
+      let pool = LookupPool(
+        starter: helper,
+        mounts: {
+          [
+            MountedVolume(
+              mountPoint: Data("/".utf8), source: Data("/dev/fake".utf8), fileSystemType: "apfs",
+              identifier: 1, isLocal: true)
+          ]
+        }, limits: LookupPoolLimits(), schedule: LookupPool.systemSchedule)
+
+      addTeardownBlock { pool.endAll() }
+
+      return pool
+    }
+
+    for path in ["/w/link", "/w/link/below"] {
+      let found = await LookupFolderResolver.resolve(path, over: pool(seeing: true), tracing: true)
+
+      guard case .unfollowed(_, let links) = found else {
+        XCTFail("\(path): \(found)")
+        continue
+      }
+
+      XCTAssertEqual(links, [LinkPart(path: "/w/link", target: nil)], path)
+
+      let unseen = await LookupFolderResolver.resolve(
+        path, over: pool(seeing: false), tracing: true)
+
+      guard case .unchecked = unseen else {
+        XCTFail("\(path): \(unseen)")
+        continue
+      }
+    }
+  }
+
+  /// Catches a lookup that judges no link looking at each part of the path anyway.
+  func testALookupThatJudgesNoLinkOnlyOpensTheFolder() async throws {
+    let looks = LookCount()
+    let helper = FakeLookups(
+      list: { _, _, _ in 0 },
+      info: { path, _ in
+        looks.add()
+
+        return .success(FakeLookups.folder(path))
+      })
+    let pool = LookupPool(
+      starter: helper,
+      mounts: {
+        [
+          MountedVolume(
+            mountPoint: Data("/".utf8), source: Data("/dev/fake".utf8), fileSystemType: "apfs",
+            identifier: 1, isLocal: true)
+        ]
+      }, limits: LookupPoolLimits(), schedule: LookupPool.systemSchedule)
+
+    addTeardownBlock { pool.endAll() }
+
+    let found = await LookupFolderResolver.resolving(over: pool)("/a/b/c")
+
+    XCTAssertEqual(found.realPath, "/a/b/c")
+    XCTAssertEqual(looks.value, 0)
+  }
+
   /// Catches the same on a volume that tells case apart, where two spellings are two folders.
   func testTheHelperNamesAFolderAsRealpathDoesOnAVolumeThatTellsCaseApart() async throws {
     let base = try scratchFolder(self)

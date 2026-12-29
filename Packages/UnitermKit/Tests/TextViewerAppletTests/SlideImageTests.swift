@@ -668,6 +668,39 @@ final class SlideImageTests: XCTestCase {
     XCTAssertEqual(reads.peak, 2)
   }
 
+  /// Catches the reads that a slide has still to start being started after its page stopped wanting
+  /// them.
+  func testCancellingWithdrawsTheReadsThatHaveNotStarted() async throws {
+    let disk = try disk()
+    let reads = Reads(gated: true)
+    var limits = TextViewerLimits.standard
+    limits.maxConcurrentSlideImageReads = 1
+
+    let rig = rig(with: limits, disk.input(reads: reads))
+    defer { rig.applet.close() }
+
+    let names = (0..<3).map { "![pic](n\($0).png)" }.joined(separator: "\n\n")
+
+    await rig.showSlide(names, base: disk.grant + "/deck")
+
+    let started = await Harness.eventually { reads.names.count == 1 }
+
+    XCTAssertTrue(started)
+
+    _ = await rig.pageText()
+
+    let scheme = try XCTUnwrap(rig.applet.content.markdownView).scheme
+
+    scheme.cancelDraws()
+    reads.open()
+
+    for _ in 0..<200 { await Task.yield() }
+
+    _ = await rig.pageText()
+
+    XCTAssertEqual(reads.names.count, 1, "a withdrawn read started")
+  }
+
   /// Catches a slide served without a total. Past the byte budget, further images show as missing
   /// ones and are not even read. The budget holds two images, so the third and later are alt text.
   func testImagesPastTheSlidesByteBudgetShowAsMissing() async throws {

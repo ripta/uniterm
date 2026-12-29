@@ -68,22 +68,22 @@ final class OpenedDocumentFile: @unchecked Sendable {
     }
   }
 
-  /// Takes over a regular file that another owner opened under a grant, from a descriptor it
-  /// duplicated. This file closes the duplicate, and the grant's own file closes the original.
-  static func adopting(_ granted: GrantedFile, path: String) -> OpenedDocumentFile? {
-    let copy = dup(granted.descriptor)
+  /// The decoder's file for an image that the Markdown page names, made inside the file's turn.
+  /// `file` is kept open for as long as the result holds it.
+  static func drawing(
+    _ file: LookupFile, path: String, size: Int, limit: Int, turn: ReadTurn, held: LocalCopy.Held
+  ) throws -> OpenedDocumentFile {
+    guard size <= limit else {
+      throw FileReadError.tooLarge(path: path, bytes: size, limit: limit)
+    }
 
-    guard copy >= 0 else { return nil }
+    if turn.isOnStartupDisk { return OpenedDocumentFile(owning: file, path: path, size: size) }
 
-    return OpenedDocumentFile(descriptor: copy, path: path, size: granted.size)
-  }
+    let copy = try LocalCopy.make(
+      of: file, path: path, size: size, limit: limit, held: held,
+      isCancelled: { turn.isCancelled })
 
-  /// Takes over a descriptor `ConfinedFile` opened, which this file then closes.
-  init(adopting descriptor: Int32, path: String, size: Int) {
-    self.descriptor = descriptor
-    self.path = path
-    self.size = size
-    owner = nil
+    return OpenedDocumentFile(owning: copy.file, path: path, size: copy.size)
   }
 
   /// Opens `path`, accepting only a regular file after symlinks are followed. The app never reads

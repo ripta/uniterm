@@ -180,6 +180,7 @@ final class Recorder: @unchecked Sendable {
     case .no(.posix(let code)): return "no \(code)"
     case .no(.notRegularFile(let kind)): return "no \(kind)"
     case .no(.otherFolder): return "no other folder"
+    case .unchecked(.onDrive(let drive, let reason)): return "unchecked \(reason) on \(drive)"
     case .unchecked(let reason): return "unchecked \(reason)"
     }
   }

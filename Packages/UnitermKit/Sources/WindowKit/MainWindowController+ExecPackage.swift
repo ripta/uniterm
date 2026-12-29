@@ -36,6 +36,9 @@ final class ExecPackageRun: @unchecked Sendable {
   /// scope. The driver's working directory is the same path.
   let startFolder: String?
 
+  /// The same folder as it was written, which is what an approval names.
+  let writtenStartFolder: String?
+
   /// Where the folder the driver starts in led when the package was verified, or nil when it is not
   /// there or its real path is not text. The prompt names it, and the start checks that it has not
   /// changed.
@@ -45,18 +48,46 @@ final class ExecPackageRun: @unchecked Sendable {
   private var released = false
   private var interpreter: String?
 
-  /// Where each folder the package lists leads, once resolved off the main thread. A remembered
-  /// approval names these real places, since a request is compared by where its folders lead.
+  /// What was looked up of the listed folders and of the folder it starts in, by each as written,
+  /// with the links on their paths. The prompt shows these answers, and a trust choice records
+  /// them, so no folder is looked up again for what is saved.
+  private(set) var found: [String: FolderResolution]
+
+  /// Where each folder the package lists leads, once resolved off the main thread.
   private(set) var resolvedFolders: [String: String] = [:]
 
   /// Why each listed folder that could not be checked was not, by the folder as listed. Such a
   /// folder is in no scope that a remembered approval could hold or match.
   private(set) var uncheckedFolders: [String: String] = [:]
 
-  init(package: VerifiedDriverPackage, startFolder: String?, folder: String? = nil) {
+  init(
+    package: VerifiedDriverPackage, startFolder: String?, folder: String? = nil,
+    written: String? = nil, answer: FolderResolution? = nil
+  ) {
     self.package = package
     self.startFolder = startFolder
     self.folder = folder
+
+    // A written folder that no scope can name, such as one with a `..`, is named by where it led.
+    writtenStartFolder = startFolder.map { real in
+      written.flatMap(Self.plain) ?? real
+    }
+    found = [:]
+
+    if let writtenStartFolder, let answer, writtenStartFolder == written.flatMap(Self.plain) {
+      found[writtenStartFolder] = answer
+    }
+  }
+
+  /// The path with no empty or `.` component, or nil when it is not absolute or has a `..`.
+  private static func plain(_ path: String) -> String? {
+    guard path.hasPrefix("/") else { return nil }
+
+    let names = path.split(separator: "/").filter { $0 != "." }
+
+    guard !names.contains("..") else { return nil }
+
+    return "/" + names.joined(separator: "/")
   }
 
   deinit {
@@ -134,13 +165,19 @@ final class ExecPackageRun: @unchecked Sendable {
     if !already { package.snapshot.remove() }
   }
 
-  /// Looks up where the listed folders lead. Call it before the powers are shown or saved.
+  /// Looks up where the listed folders lead, with the links on their paths. Call it before the
+  /// powers are shown or saved.
   @MainActor
-  func resolveFolders(using resolve: @escaping FolderResolving) async {
-    let found = await ResolvedFolders.of(listedFolders, using: resolve)
+  func resolveFolders(using trace: @escaping FolderResolving) async {
+    let listed = listedFolders
+    let unseen = Set(listed + [writtenStartFolder].compactMap { $0 }).subtracting(found.keys)
 
-    resolvedFolders = found.real
-    uncheckedFolders = found.unchecked
+    found.merge(await FolderResolution.of(unseen, using: trace)) { first, _ in first }
+
+    let answers = ResolvedFolders(found.filter { listed.contains($0.key) })
+
+    resolvedFolders = answers.real
+    uncheckedFolders = answers.unchecked
   }
 
   /// The folders the package lists to read, as it writes them.
@@ -156,6 +193,11 @@ final class ExecPackageRun: @unchecked Sendable {
   /// the launch when that was known, and the folder it starts in.
   var declaredFolders: [String] {
     listedFolders.map { resolvedFolders[$0] ?? $0 } + (startFolder.map { [$0] } ?? [])
+  }
+
+  /// The same folders as they are written.
+  var writtenFolders: [String] {
+    listedFolders + (writtenStartFolder.map { [$0] } ?? [])
   }
 
   var identity: DriverIdentity {
@@ -188,13 +230,13 @@ final class ExecPackageRun: @unchecked Sendable {
     return powers
   }
 
-  /// The read scope the package declares, as absolute folders: the directories it lists and the
-  /// folder it starts in, without those that could not be checked. Nil when none is left.
+  /// The read scope the package declares, as absolute folders written as it writes them: the
+  /// directories it lists and the folder it starts in, without those that could not be checked.
+  /// Nil when none is left.
   var declaredReadScope: ReadScope? {
     var directories = listedFolders.filter { uncheckedFolders[$0] == nil }
-      .map { resolvedFolders[$0] ?? $0 }
 
-    if let startFolder { directories.append(startFolder) }
+    if let writtenStartFolder { directories.append(writtenStartFolder) }
 
     return try? ReadScope(approved: Array(Set(directories)))
   }
@@ -234,7 +276,8 @@ extension ExecAttachment {
   func readGate() -> DriverReadGate? {
     guard let run = packageRun else { return nil }
 
-    return DriverReadGate(id: run.package.descriptor.id, declared: run.declaredFolders)
+    return DriverReadGate(
+      id: run.package.descriptor.id, declared: run.declaredFolders, written: run.writtenFolders)
   }
 }
 
@@ -244,10 +287,14 @@ extension ExecAttachment {
 struct DriverReadGate: Sendable {
   let id: String
   let declared: [String]
+  var written: [String] = []
 
   /// The refusal for a request outside what the package declared, or nil. `found` says where the
-  /// requested directories lead, and every one of them was checked. A declared folder that cannot
-  /// be checked allows nothing, so a request that needs it is refused as not checked.
+  /// requested directories lead. A declared folder that cannot be checked allows nothing, so a
+  /// request that needs it is refused as not checked.
+  ///
+  /// A requested folder that could not be checked is judged by its spelling alone, against the
+  /// declared folders as written. Only a remembered approval of a link on its path reads it.
   func refusal(
     of scope: ReadScope, found: ResolvedFolders, using resolve: @escaping FolderResolving
   ) async -> AppletCommandError? {
@@ -257,8 +304,20 @@ struct DriverReadGate: Sendable {
         "The package \(id) did not declare a read scope, so this driver may not ask to read paths.")
     }
 
+    let silent = scope.directories.filter { found.unchecked[$0] != nil }
+
+    if !silent.isEmpty {
+      guard let asked = try? ReadScope(approved: silent),
+        let holding = try? ReadScope(approved: Array(Set(written))), asked.isCovered(by: holding)
+      else { return MainWindowController.readNotChecked }
+    }
+
+    let checked = scope.directories.filter { found.unchecked[$0] == nil }
+
+    guard !checked.isEmpty else { return nil }
+
     let allowed = await ResolvedFolders.of(declared, using: resolve)
-    let wanted = try? ReadScope(approved: scope.directories.map { found.real[$0] ?? $0 })
+    let wanted = try? ReadScope(approved: checked.map { found.real[$0] ?? $0 })
     let holding = try? ReadScope(
       approved: Array(
         Set(declared.filter { allowed.unchecked[$0] == nil }.map { allowed.real[$0] ?? $0 })))
@@ -316,6 +375,7 @@ extension MainWindowController {
     refreshExecStatus(of: pane)
 
     let resolve = folderResolver
+    let trace = linkResolver
 
     attachment.walks.hold { @MainActor [weak self, weak attachment] in
       let verified = await Task.detached {
@@ -331,7 +391,8 @@ extension MainWindowController {
       case .success(let package):
         // Looked up before anything asks about the launch, so the prompt names a folder that
         // answers.
-        let found = await resolve(directory)
+        // Links are sought only for a folder an approval can name.
+        let found = await (package.descriptor.readsStartFolder ? trace : resolve)(directory)
         let folder = Self.launchFolder(
           directory, found: found, isReadScope: package.descriptor.readsStartFolder)
 
@@ -342,7 +403,9 @@ extension MainWindowController {
 
         case .success(let startFolder):
           outcome = .success(
-            ExecPackageRun(package: package, startFolder: startFolder, folder: found.realPath))
+            ExecPackageRun(
+              package: package, startFolder: startFolder, folder: found.realPath,
+              written: directory, answer: found))
         }
       }
 
@@ -406,8 +469,11 @@ extension MainWindowController {
   nonisolated static func launchFolder(
     _ directory: String, found: FolderResolution, isReadScope: Bool
   ) -> Result<String?, PackageFailure> {
-    if case .unchecked(let reason) = found {
+    switch found {
+    case .unchecked(let reason), .unfollowed(let reason, _):
       return .failure(PackageFailure(text: uncheckedLaunchFolder(directory, reason: reason)))
+    default:
+      break
     }
 
     guard isReadScope else { return .success(nil) }
@@ -420,7 +486,7 @@ extension MainWindowController {
             + "the folder it starts in. Rename the part that is not. Nothing ran."))
     }
 
-    guard case .real(let resolved, _, isFolder: true) = found else {
+    guard case .real(let resolved, _, isFolder: true, _) = found else {
       return .failure(
         PackageFailure(
           text: "The folder \(directory) is not there, and the package reads the folder it starts "
@@ -445,13 +511,16 @@ extension MainWindowController {
     refreshExecStatus(of: pane)
 
     let resolve = folderResolver
+    let trace = linkResolver
 
     attachment.walks.hold { @MainActor [weak self, weak attachment] in
-      await run.resolveFolders(using: resolve)
+      await run.resolveFolders(using: trace)
 
       let declared = run.declaredPowers
       let lookup =
-        await self?.driverTrust?.lookUp(declared: declared, for: run.trustIdentity) ?? .none
+        await self?.driverTrust?.lookUp(
+          declared: declared, for: run.trustIdentity, found: run.found, trace: trace,
+          resolve: resolve) ?? .none
       let interpreter = await self?.interpreterReview(for: run)
 
       guard let self, let attachment, execAttachments[pane] === attachment,
@@ -466,14 +535,21 @@ extension MainWindowController {
         return
       }
 
-      let review = DriverPackageReview(
+      let offers = run.uncheckedFolders.isEmpty ? lookup.offers : []
+      var review = DriverPackageReview(
         name: identity.name, id: identity.id, version: identity.version,
         keyFingerprint: identity.keyFingerprint, source: run.package.source,
         entry: descriptor.entryPath, powers: declared.sorted().map(\.displayText),
-        startFolder: run.startFolder, held: lookup.held.sorted().map(\.displayText),
-        offers: run.uncheckedFolders.isEmpty ? lookup.offers : [],
+        startFolder: run.writtenStartFolder, held: lookup.held.sorted().map(\.displayText),
+        offers: offers,
         trustNotice: Self.trustNotice(lookup.notice, unchecked: run.uncheckedFolders),
         interpreter: interpreter)
+
+      if run.startFolder != run.writtenStartFolder { review.startFolderTarget = run.startFolder }
+
+      review.folderNotes = LinkedFolderNotes(
+        folders: declared.flatMap(\.linkedFolders), found: run.found,
+        askedAgain: lookup.askedAgain, canRemember: !offers.isEmpty)
 
       let requested = launchAuthority.request(
         launch, in: target, paneTitle: paneArea.applet(for: pane)?.title ?? "Pane",
@@ -601,14 +677,16 @@ extension MainWindowController {
     begin: @escaping @MainActor () -> Void
   ) {
     let identity = run.trustIdentity
-    let declared = run.declaredPowers
+    let declared = Set(run.declaredPowers.map { $0.recordingFolders(run.found) })
+    let unreached = run.found.compactMapValues(\.unreached)
     let name = run.identity.name
 
     Task { @MainActor [weak self, weak attachment] in
       let failure: String?
 
       if let trust = self?.driverTrust {
-        failure = await trust.remember(choice, identity: identity, name: name, powers: declared)
+        failure = await trust.remember(
+          choice, identity: identity, name: name, powers: declared, unreached: unreached)
       } else {
         failure = "uniterm cannot save the trust now."
       }
@@ -665,15 +743,19 @@ extension MainWindowController {
     rememberedPowers(of: attachment, run: run).filter { $0.kindName.hasPrefix("browser-") }
   }
 
-  /// True when a remembered approval covers reading `scope`, now. The scope is compared with what
-  /// the approval holds, so a folder the approval does not name asks.
-  func rememberedCoversRead(_ scope: ReadScope, attachment: ExecAttachment, run: UInt64) -> Bool {
+  /// What the live policy says of reading `asked` for the run now, by what was found of its
+  /// folders and the approved ones. Nil when the run can hold no remembered approval.
+  func rememberedReadCoverage(
+    of asked: ReadScope, found: [String: FolderResolution], places: ProtectedLocations?,
+    attachment: ExecAttachment, run: UInt64
+  ) -> DriverCoverage? {
     guard let trust = driverTrust, let package = attachment.packageRun, !package.isReleased,
       attachment.run == run, attachment.channel != nil, !attachment.revoked,
       let pane = attachment.pane, execAttachments[pane] === attachment
-    else { return false }
+    else { return nil }
 
-    return !trust.held(among: [.pathRead(scope)], for: package.trustIdentity).isEmpty
+    return trust.coverage(
+      of: [.pathRead(asked)], for: package.trustIdentity, found: found, places: places)
   }
 
   /// Watches the live policy. A revoke takes the approval out of the store first, then ends what
@@ -702,6 +784,16 @@ extension MainWindowController {
     attachment.drivenApplet?.driverReadsDidEnd(grant)
   }
 
+  private func isStillRemembered(_ attachment: ExecAttachment) -> Bool {
+    guard let grant = attachment.readGrant,
+      let coverage = rememberedReadCoverage(
+        of: grant.asked, found: grant.found, places: grant.places, attachment: attachment,
+        run: attachment.run)
+    else { return false }
+
+    return coverage.uncovered.isEmpty
+  }
+
   private func driverTrustChanged() {
     for attachment in execAttachments.values where attachment.packageRun != nil {
       let held = rememberedPowers(of: attachment, run: attachment.run)
@@ -715,7 +807,9 @@ extension MainWindowController {
         updateCommandPaletteInPlace()
       }
 
-      if attachment.readRemembered, !held.contains(where: { $0.kindName == "path-read" }) {
+      // The read is judged by what the run was granted, which may be less than the package
+      // declares and may name folders by where they lead.
+      if attachment.readRemembered, !isStillRemembered(attachment) {
         attachment.readRemembered = false
         attachment.readState = .ended
         attachment.channel?.endRead(because: .revoked)

@@ -66,6 +66,7 @@ final class ControllerConsentTests: XCTestCase {
       clipboard: clipboard, settings: settings.store)
     folders = SwitchedFolders()
     host.folderResolver = folders.resolving
+    host.linkResolver = host.folderResolver
     host.start()
     undeclaredWatch = host.answerUndeclaredReviews(with: .askEachUse)
     watch = host.changes.add { [weak self] in self?.answerWhatWaits() }
@@ -309,7 +310,7 @@ final class ControllerConsentTests: XCTestCase {
     XCTAssertEqual(session.status, 0, session.standardError)
     XCTAssertEqual(session.standardOutput, "true\n")
     XCTAssertTrue(operationAnswers.isEmpty, "a file open asked at the call boundary")
-    XCTAssertEqual(windows.fileOpenAccess.last?.scope, try ReadScope(directories: [folder]))
+    XCTAssertEqual(windows.fileOpenAccess.last?.scope?.directories, [folder])
     XCTAssertTrue(windows.heldPowers.last?.contains(.paneControl) == true)
     XCTAssertTrue(windows.fileOpenDeclared.last?.contains(.paneControl) == true)
 
@@ -1019,7 +1020,7 @@ final class ControllerConsentTests: XCTestCase {
       if answer == .allowOnce {
         XCTAssertNil(access.scope, "an Allow once answer does not stand")
       } else {
-        XCTAssertEqual(access.scope, try ReadScope(directories: [folder]))
+        XCTAssertEqual(access.scope?.directories, [folder])
       }
 
       endRun(admitted.pid)
@@ -1116,6 +1117,7 @@ final class ControllerConsentTests: XCTestCase {
 
     try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
     host.folderResolver = held.resolving
+    host.linkResolver = host.folderResolver
     held.hold(folder)
 
     defer { held.answer(folder) }
@@ -1179,6 +1181,7 @@ final class ControllerConsentTests: XCTestCase {
       let held = HeldFolders()
 
       host.folderResolver = folders.resolving
+      host.linkResolver = host.folderResolver
 
       let running = Task { try await self.run(launcher) }
 
@@ -1187,6 +1190,7 @@ final class ControllerConsentTests: XCTestCase {
       let admitted = try XCTUnwrap(host.allControllerRuns().first)
 
       host.folderResolver = held.resolving
+      host.linkResolver = host.folderResolver
       held.hold(folder)
 
       let covers = Task {

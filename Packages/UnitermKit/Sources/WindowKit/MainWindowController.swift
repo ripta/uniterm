@@ -170,6 +170,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Where the folders of a driver's read scope and launch lead.
   var folderResolver: FolderResolving = WindowSet.noFolderResolver
 
+  /// Where they lead, and which parts of their paths are links.
+  var linkResolver: FolderResolving = WindowSet.noFolderResolver
+
   /// The most path walks one driver run may have running at once.
   var maxDriverWalks = WindowScripting.defaultMaxWalksPerCaller
 

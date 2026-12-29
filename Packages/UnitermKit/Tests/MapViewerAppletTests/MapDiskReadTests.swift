@@ -1,3 +1,4 @@
+import AppKit
 import AppletKit
 import AppletTestSupport
 import AtomicFile
@@ -147,6 +148,39 @@ struct MapReadRig {
 @MainActor
 final class MapDiskReadTests: XCTestCase {
   // MARK: What a read finds
+
+  /// Catches opening words that name no drive for a file that a link leads to another drive.
+  func testTheOpeningWordsNameADriveThatTheLookupReachesLater() async throws {
+    let scratch = try GeoScratch(self)
+    let reads = LateDriveName().reads()
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(),
+      sources: SourceResolver(lookups: .testing(), reads: reads))
+    addTeardownBlock { @MainActor in applet.close() }
+    let file = try scratch.write("a.geojson", MapReadRig.bytes("A"))
+    let device = try XCTUnwrap(FileIdentity.at(path: file.path)).device
+    let held = await HeldDrive(reads, device: device)
+
+    func words(in view: NSView) -> [String] {
+      if view.accessibilityIdentifier() == "map-viewer-explanation" {
+        return [(view as? NSTextField)?.stringValue ?? ""]
+      }
+
+      return view.subviews.flatMap(words)
+    }
+
+    applet.replaceSource(with: file, startDirectory: scratch.url.path)
+
+    let named = "Opening \u{201C}a.geojson\u{201D} on \u{201C}share\u{201D}\u{2026}"
+    for _ in 0..<500 where words(in: applet.view) != [named] {
+      try await Task.sleep(for: .milliseconds(2))
+    }
+
+    XCTAssertEqual(words(in: applet.view), [named])
+
+    await held.release()
+    await applet.opening?.value
+  }
 
   /// Catches a read that takes a refusal for a missing file, or a missing one for a refusal.
   func testAReadSaysWhatItFound() async throws {

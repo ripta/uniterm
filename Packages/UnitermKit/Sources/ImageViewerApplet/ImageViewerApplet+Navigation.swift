@@ -372,8 +372,9 @@ extension ImageTab {
         bitmapBudget.giveBack(entry.value.bytes, lease: lease)
       }
 
-      // A prefetch the helper has is promoted. One still being opened runs behind everything else
-      // its drive is asked for, so it is withdrawn and asked for again as the step's own.
+      // A prefetch the helper has is promoted. One whose copy is under way is waited for. One that
+      // still waits runs behind everything else its drive is asked for, so it is withdrawn and asked
+      // for again as the step's own.
       if var job = prefetch, job.name == image.name, job.modified == image.modified,
         job.source != nil
       {
@@ -383,6 +384,15 @@ extension ImageTab {
         record.current = image.name
         record.currentModified = image.modified
         refresh()
+        return
+      }
+
+      if let copy = takeOverPrefetchCopy(of: image) {
+        loadingName = image.name
+        record.current = image.name
+        record.currentModified = image.modified
+        refresh()
+        showTakenOver(copy, of: image.name)
         return
       }
     }
@@ -471,15 +481,18 @@ extension ImageTab {
 
   /// Keeps the image on screen with words about what could not be shown in its place, or shows the
   /// words alone when there is none. A command waiting for the step ends as failed.
-  private func holdImage(with text: String, selected name: String?, offersRetry: Bool) {
+  func holdImage(
+    with text: String, selected name: String?, offersRetry: Bool,
+    code: ImageRemoteFailure = .unreadable
+  ) {
     stopSlideshow()
 
     // Set first, so nothing asks for it again on its own.
     uncheckedName = name
-    failRemote(.unreadable, path: nil)
+    failRemote(code, path: nil)
 
     guard shot != nil, phase == .showing else {
-      problem(text, offersRetry: offersRetry, code: .unreadable)
+      problem(text, offersRetry: offersRetry, code: code)
       return
     }
 

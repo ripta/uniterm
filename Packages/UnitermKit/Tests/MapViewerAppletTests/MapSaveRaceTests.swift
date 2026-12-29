@@ -392,12 +392,14 @@ final class MapSaveRaceTests: XCTestCase {
     let file = rig.file
     let tab = rig.tab
     let reread = HeldStep()
-    let reads = Once()
+    let answered = Once()
     var asked = 0
 
     Self.write("First", to: file)
     tab.readOnDisk = { _, read in
-      if SaveMark.inSave, !reads.first() { await reread.wait() }
+      // The file watch can check the file under the save's mark, so counting marked reads would not
+      // tell the save's second read. Nothing is held before the first answer.
+      if SaveMark.inSave, answered.isDone { await reread.wait() }
 
       return await read()
     }
@@ -405,6 +407,8 @@ final class MapSaveRaceTests: XCTestCase {
       asked += 1
 
       Self.write("Second", to: file)
+      _ = answered.first()
+
       return .overwrite
     }
 
@@ -522,6 +526,9 @@ private enum SaveMark {
 private final class Once: @unchecked Sendable {
   private let lock = NSLock()
   private var done = false
+
+  /// True once a caller was first.
+  var isDone: Bool { lock.withLock { done } }
 
   func first() -> Bool {
     lock.withLock {

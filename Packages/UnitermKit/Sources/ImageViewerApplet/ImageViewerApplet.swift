@@ -173,6 +173,9 @@ final class ImageTab: ViewerTab {
   var sourceModified: Double?
   var sourceRealPath: String?
 
+  /// The image the slideshow selected last, so a stop can withdraw its open.
+  var slideName: String?
+
   /// The image whose load last finished, shown or failed. `loadingName` is the one in progress.
   /// The selection may be ahead of both while the user holds a key.
   var committedName: String?
@@ -222,9 +225,21 @@ final class ImageTab: ViewerTab {
   }
 
   var prefetchTask: Task<Void, Never>? {
-    didSet { if prefetchTask == nil { resumeSettleWaiters() } }
+    didSet {
+      guard prefetchTask == nil else { return }
+
+      prefetchCopy = nil
+      resumeSettleWaiters()
+    }
   }
+
+  /// The copy that the running prefetch waits for.
+  var prefetchCopy: PrefetchCopy?
   var prefetchFailed: Set<String> = []
+
+  /// Copies an image of another drive than the startup disk. Tests replace it to hold a copy.
+  var copyImage: @Sendable (OpenedImageFile, LocalCopy.Held, () -> Bool) throws -> OpenedImageFile =
+    { file, held, isCancelled in try file.localCopy(held: held, isCancelled: isCancelled) }
 
   /// Opens the file a prefetch asks for. Tests replace it to hold the open.
   var prefetchOpener:
@@ -242,6 +257,8 @@ final class ImageTab: ViewerTab {
 
   /// The image a step waits for, and whether it has waited long enough to be named.
   var openingWait: (name: String, task: Task<Void, Never>, isSlow: Bool)?
+
+  private let openingRedraw = OpeningRedraw()
   static let openingDelay = Duration.milliseconds(500)
 
   var plan = AnimationPlan(delays: [0])
@@ -640,9 +657,27 @@ final class ImageTab: ViewerTab {
       delivery: .message)
   }
 
-  /// Starts showing `file` as the image the helper decodes. What the pane showed stays on screen
-  /// until the new image arrives.
+  /// Starts showing `file`, copied first when its drive asks for that. What the pane showed stays on
+  /// screen until the new image arrives.
   func show(file: OpenedImageFile) {
+    guard needsCopy(file) else {
+      decode(file)
+      return
+    }
+
+    record.current = file.name
+    record.currentModified = file.modified
+    loadingName = file.name
+
+    if phase != .showing { phase = .opening }
+
+    readToShow(file)
+    refresh()
+  }
+
+  /// Hands `file` to the helper as the image it decodes. The descriptor must be one that no dead
+  /// drive can hold.
+  func decode(_ file: OpenedImageFile) {
     shownSourceLost = false
     openFile = file
     sourceName = file.name
@@ -1038,7 +1073,34 @@ final class ImageTab: ViewerTab {
     backdropReclaimed = true
     clearImage()
     content.show(
-      message: PaneMessage(text: "Opening\u{2026}", offersOpen: false, offersRetry: false))
+      message: PaneMessage(text: openingText, offersOpen: false, offersRetry: false))
+  }
+
+  /// What the pane says in place of an image it is opening. It names the drive when that is not the
+  /// startup disk.
+  private var openingText: String {
+    pane?.sources.reads.openingText(of: openingPath) ?? "Opening\u{2026}"
+  }
+
+  private var openingPath: String? {
+    guard record.kind == .folder, let folder = record.path, let current = record.current else {
+      return record.path
+    }
+
+    return (folder as NSString).appendingPathComponent(current)
+  }
+
+  /// Draws the words once more for an open whose drive a link may still hide from them.
+  private func redrawOpeningWords() {
+    var opens: [String] = []
+
+    if phase == .opening, let openingPath { opens.append(openingPath) }
+
+    if let aside { opens.append(aside.file.path) }
+
+    guard !opens.isEmpty, let reads = pane?.sources.reads else { return openingRedraw.end() }
+
+    openingRedraw.after(opens, in: reads) { [weak self] in self?.refresh() }
   }
 
   /// Puts what the pane shows aside. A different image becomes the previous one, which the cache
@@ -1506,7 +1568,15 @@ final class ImageTab: ViewerTab {
       openingWait?.isSlow = true
 
       // A slideshow goes on by itself, so it announces nothing.
-      if !isPlaying, !isOffScreen { content.announce("Opening \(name)") }
+      if !isPlaying, !isOffScreen {
+        let drive = folder.flatMap {
+          pane?.sources.reads.driveName(
+            of: ($0.path as NSString).appendingPathComponent(name),
+            heldOn: $0.folder.identity.device)
+        }
+
+        content.announce("Opening \(name)" + (drive.map { " on \($0)" } ?? ""))
+      }
 
       refresh()
     }
@@ -1524,6 +1594,7 @@ final class ImageTab: ViewerTab {
     guard !closed else { return }
 
     timeOpeningWait()
+    redrawOpeningWords()
 
     defer {
       syncHiddenBackdrop()
@@ -1541,7 +1612,7 @@ final class ImageTab: ViewerTab {
 
     case .opening:
       content.show(
-        message: PaneMessage(text: "Opening\u{2026}", offersOpen: false, offersRetry: false))
+        message: PaneMessage(text: openingText, offersOpen: false, offersRetry: false))
 
     case .problem(let message):
       content.show(message: message)
@@ -1551,6 +1622,11 @@ final class ImageTab: ViewerTab {
     }
 
     pane?.tabDidRefresh(self)
+  }
+
+  /// `device` is that of the open folder that holds `file`, where it is in one.
+  private func openingSegment(_ file: URL, heldOn device: UInt64? = nil) -> AppletSegment {
+    .opening(file, drive: pane?.sources.reads.driveName(of: file.path, heldOn: device))
   }
 
   func segmentsForState() -> [AppletSegment] {
@@ -1593,10 +1669,10 @@ final class ImageTab: ViewerTab {
       let file = URL(fileURLWithPath: folder.path, isDirectory: true)
         .appendingPathComponent(openingWait.name, isDirectory: false)
 
-      segments.append(.opening(file))
+      segments.append(openingSegment(file, heldOn: folder.folder.identity.device))
     }
 
-    if let aside { segments.append(.opening(aside.file)) }
+    if let aside { segments.append(openingSegment(aside.file)) }
 
     if folderNotListed {
       segments.append(

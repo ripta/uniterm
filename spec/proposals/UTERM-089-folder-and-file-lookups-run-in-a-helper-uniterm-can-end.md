@@ -1246,6 +1246,31 @@ Amended 2026-12-25; see Decision Log.
 - A Save As that succeeds ends any save of the old file that is still under way. A later Save joined it and wrote
   nothing.
 - Up to four files for each drive may hold their bytes while they wait for the decode gate. That is accepted.
+- The fifth part moves every read of an image's contents to the queue: a shown image, a step, a slideshow, a reload,
+  a prefetch, a Markdown page's images, and a run folder's images. An image on the startup disk takes no turn, since
+  uniterm reads nothing of it and the decoder gets the file itself. A file there that a sync service has not
+  downloaded can still make the decoder wait for the download.
+- An image of another drive is copied to this Mac before the decoder gets it, up to 1 GiB. It is read whole before
+  anything shows, and takes local disk space of its size for as long as the decoder or the tab holds it. A prefetched
+  neighbor takes its size too. Before this part the decoder mapped the file on the drive. The cost on a network drive
+  was not measured. On a mounted disk image in a VM, in a debug build, three rounds each: the first picture of a
+  201 MB uncompressed file took 0.55 to 0.66 seconds before this part and 0.18 to 0.24 after it. Ten steps through
+  50 MB files, each taken as soon as the last showed, took 1.49 to 1.62 seconds before and 0.58 to 0.62 after.
+- A step onto a prefetched neighbor whose copy has started waits for that copy. One whose prefetch still waits for its
+  turn withdraws it and asks again. A dropped prefetch ends its copy. A step back to a cached image holds no file in
+  uniterm. The helper still holds its source, so a zoom past fit there copies nothing.
+- A stopped slideshow takes back the slide it was opening. A step taken back, a closed tab, and a new source do the
+  same.
+- An open that waits or gives up now names the drive where uniterm knows it. The name is the last name of the mount
+  point, with the middle cut from one over 40 characters. A lookup's failure names the drive that did not answer. So
+  does a read or a copy in a drive's turn that fails with one of the errors the lookups take for a silent drive.
+- A drive behind a link is known once a lookup or a read has reached it. A viewer draws its opening words and its
+  status line once more after half a second. The banner of a program's open follows the step the open is on. The view
+  that waits for a folder asks again after half a second and then at doubling waits, four times, and when it comes into
+  sight. Telling it from the pool instead was more than a small change.
+- Shortfalls remain. A lookup that first reaches the drive after that half second leaves a viewer's words as they were.
+  A user's open in the banner is named once, as its row appears. Until a link has been followed, the words name the
+  drive of the path as written, which for a link from one share into another is the link's drive.
 
 ### M10: The user's check
 
@@ -1702,7 +1727,8 @@ Amended 2026-12-25; see Decision Log.
   in the viewers' own words for an open. The position in the status bar already names the image asked for, and would
   otherwise read as the shown one's. It is announced once, and not during a slideshow, which would speak at each image.
 - 2026-12-27 (run best guess): a step onto an image that is being prefetched withdraws the prefetch and asks again at the
-  usual priority. No message changes a lookup's priority once it is asked.
+  usual priority. No message changes a lookup's priority once it is asked. Once the prefetch's copy of the image has
+  started, the step waits for that copy instead. Amended 2026-12-27; see Decision Log.
 - 2026-12-27 (run best guess, correctness fix): a run's folder is compared with its real path as its approval compared
   it, so on a volume that tells case apart a link to a name of another case covers nothing.
 - 2026-12-27 (run best guess): the check "steps through a folder's images as before" is not fully met, and its words
@@ -1719,7 +1745,8 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-27 (run best guess): the images of a program's run folder are found through the helpers, under a read scope of
   that folder. The folder must still be its own real path, as the walk in uniterm required.
 - 2026-12-27 (run best guess): each drive has 4 places for reads, and one of them never goes to a table load, a
-  prefetch, or a renewal. Three long table loads on a healthy drive then hold back no file that somebody opens.
+  prefetch, or a renewal. Three long table loads on a healthy drive then hold back no file that somebody opens. A
+  prefetch takes no last place whatever holds the others. Amended 2026-12-27; see Decision Log.
 - 2026-12-27 (run best guess): a prefetch, a renewal, and a stopped load that runs again stand behind every file that
   somebody opened, even when their tab is selected.
 - 2026-12-27 (run best guess): at most one table load that was stopped for low memory runs again at a time on each
@@ -1739,7 +1766,8 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-27 (run best guess): a viewer that waits for a place keeps its loading state. After half a second it also says
   which drive it waits for, from the mount table, as one piece that every viewer shares. VoiceOver hears it once.
 - 2026-12-27 (run best guess): closing the tab, or Cancel in the banner for a saved tab file, withdraws a waiting read.
-  A saved tab file waits under the banner it has today, which does not name the drive.
+  A saved tab file waits under the banner of files that wait, which names the drive. Amended 2026-12-27; see Decision
+  Log.
 - 2026-12-27 (run best guess): a document keeps its drive's place until the decode gate admits it, and gives it up
   before it decodes. A drive then has no more files opened or copied than its places, so the local copies are bounded
   too. While every place of a drive is held by documents that only wait for the gate, a read that waits for that drive
@@ -1757,6 +1785,17 @@ Amended 2026-12-25; see Decision Log.
   wait with no limit and no way to ask breaks the project's rule on retries. The failure says nothing of the rows, and
   an empty pane would lose them. With no rows yet, the failure shows with Try Again. Any other failure of a resumed
   load shows in place of the rows, as before.
+- 2026-12-27 (user): an open that waits or is stuck names the drive. The entry on closing a tab said before that the
+  banner for a saved tab file does not name the drive.
+- 2026-12-27 (run best guess): a drive is named by the last name of its mount point, which is what Finder shows for a
+  volume. Asking the volume for its name would call the drive. A second share of one name shows the mount point's
+  suffix.
+- 2026-12-27 (run best guess): an image on the startup disk takes no turn and is handed to the decoder as it is. Every
+  other drive's image is copied, a local one too, such as a USB disk, as the document decoder's files are.
+- 2026-12-27 (run best guess): an image's copy that fails for a full disk, a change, or an error keeps the shown image
+  and offers Try Again. One over 1 GiB is refused with no retry. A prefetch that fails says nothing.
+- 2026-12-27 (run best guess): a Markdown image whose read is cancelled gets no reply, since a failed reply makes the
+  page drop the image.
 - 2026-12-27 (run best guess): a map save whose file could not be checked is refused. It asks nothing and writes
   nothing, keeps the edits, and says why. Save As stays, and Stop Saving withdraws a read that waits.
 - 2026-12-27 (run best guess): a disk check of a map that could not be done concludes nothing. It does not look in the
@@ -1772,6 +1811,14 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-27: "Panes recover by themselves when a helper goes away" takes four rules. The user accepted the pending
   override. Before, every watch was set up again at once after a crash, only a lookup could be given up, a pane's watch
   came back only when it was next focused, and nothing held a new watch back while a lookup was sent again.
+- 2026-12-27 (run best guess): amended the entry on the places of a drive. Before, it read: "each drive has 4 places for
+  reads, and one of them never goes to a table load, a prefetch, or a renewal. Three long table loads on a healthy drive
+  then hold back no file that somebody opens." Views could hold three places and a prefetch the fourth, so the user's
+  next open waited behind work nobody had asked for. Tables and renewals keep the earlier rule.
+- 2026-12-27 (run best guess): amended the entry on a step onto a prefetched image. Before, it read: "a step onto an
+  image that is being prefetched withdraws the prefetch and asks again at the usual priority. No message changes a
+  lookup's priority once it is asked." Withdrawing a copy under way threw it away, so a folder of large photos on a
+  healthy drive copied each nearly twice.
 
 ## References
 

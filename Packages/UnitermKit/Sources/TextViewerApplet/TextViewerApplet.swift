@@ -64,6 +64,8 @@ final class TextTab: ViewerTab {
   private(set) var record: TextViewerDescription
   private var opening: Task<Void, Never>?
   private var openGeneration = 0
+  private let paneRedraw = OpeningRedraw()
+  private let asideRedraw = OpeningRedraw()
 
   /// What the current load reads its file from, when it was handed one.
   private(set) var currentSource: SourceFile?
@@ -249,7 +251,34 @@ final class TextTab: ViewerTab {
     } else {
       let waits = record.path != nil || restoredInline != nil
 
-      showMessage(waits ? "Opening\u{2026}" : Self.emptyText, offersOpen: !waits)
+      if waits {
+        showOpening()
+      } else {
+        showMessage(Self.emptyText, offersOpen: true)
+      }
+    }
+  }
+
+  /// What the pane says in place of content it is opening. It names the drive when that is not the
+  /// startup disk.
+  var openingText: String {
+    pane?.sources.reads.openingText(of: record.path) ?? "Opening\u{2026}"
+  }
+
+  /// Shows that the content is being opened, and draws it once more for an open whose drive a link
+  /// may still hide from the words.
+  private func showOpening() {
+    let words = openingText
+    showMessage(words, offersOpen: false)
+
+    guard let reads = pane?.sources.reads else { return }
+
+    paneRedraw.after(openGeneration, in: reads) { [weak self] in
+      guard let self, !closed,
+        content.body == .message(words, offersOpen: false, offersReload: false)
+      else { return }
+
+      showMessage(openingText, offersOpen: false)
     }
   }
 
@@ -368,7 +397,7 @@ final class TextTab: ViewerTab {
     let generation = openGeneration
     let follows = !reloading || followingAgain
 
-    if !keepsRender { showMessage("Opening\u{2026}", offersOpen: false) }
+    if !keepsRender { showOpening() }
 
     opening = Task { [weak self] in
       guard let sources = self?.pane?.sources else { return }
@@ -492,7 +521,7 @@ final class TextTab: ViewerTab {
       return
     }
 
-    showMessage("Opening\u{2026}", offersOpen: false)
+    showOpening()
     refresh()
 
     opening = Task { [weak self] in
@@ -965,7 +994,9 @@ final class TextTab: ViewerTab {
 
     guard case .success(let assets) = MarkdownAssets.shared else { return nil }
 
-    return await MarkdownView.make(assets: assets, limits: limits, pageDrawer: pageDrawer)
+    return await MarkdownView.make(
+      assets: assets, limits: limits, pageDrawer: pageDrawer,
+      reads: pane?.sources.reads ?? .shared)
   }
 
   static func message(for end: DocumentDecodeEnd, fileName name: String, limits: TextViewerLimits)
@@ -1789,7 +1820,15 @@ final class TextTab: ViewerTab {
           symbolName: "exclamationmark.triangle", text: "Not following changes", style: .warning))
     }
 
-    if let file = aside?.file { segments.append(.opening(file)) }
+    if let file = aside?.file {
+      segments.append(.opening(file, drive: pane?.sources.reads.driveName(of: file.path)))
+
+      if let reads = pane?.sources.reads {
+        asideRedraw.after(file.path, in: reads) { [weak self] in self?.refresh() }
+      }
+    } else {
+      asideRedraw.end()
+    }
 
     return segments
   }
