@@ -1,8 +1,8 @@
 # A dead network drive can freeze uniterm when the Apple menu fills
 
 **Status:** open
-**Validation:** not confirmed for a user's own action. Two UI tests froze this way. In both, XCTest's accessibility
-snapshot filled the menu. Nobody has tried a click on the Apple menu, or VoiceOver.
+**Estimate:** the code is small, but the design is open: whether uniterm should work around a macOS behavior at all,
+and if so how. See "Triage 2026-12-29".
 **Observed:** 2026-12-25
 
 ## Observed
@@ -38,12 +38,12 @@ not known whether other apps freeze the same way.
 
 ## Repro
 
-Not run by hand. In the test VM:
+The freeze was not run by hand. "Triage 2026-12-29" ran the path to the read, with no dead share. In the test VM:
 
 1. Mount a loopback SMB share, and open a file on it, so that it may appear in Recent Items.
 2. Start uniterm, then freeze the server with a `pfctl` rule that drops its port.
 3. Make a lookup on the share, so that a call is stuck there.
-4. Click the Apple menu. Then repeat with VoiceOver reading the menu bar.
+4. Click the Apple menu and rest the pointer on Recent Items. Then repeat with VoiceOver reading the menu bar.
 
 Expected: uniterm goes on answering. Seen in the two UI tests: the main thread waits for the server.
 
@@ -51,7 +51,38 @@ Run the same steps on another AppKit app. If it freezes too, the fault is in mac
 
 ## Fix
 
-Not known. Find out first whether a user's click or VoiceOver reaches this path, and whether another app freezes too.
-The calls are Apple's, and uniterm sets only the main menu, in
-`Packages/UnitermKit/Sources/WindowKit/Menu/CommandMenu.swift`. If the fault is in macOS, the choice is between a report
-to Apple and a way to keep Recent Items out of uniterm's Apple menu. Whether AppKit allows the second was not checked.
+Not chosen. The calls are Apple's, in AppKit's private `_NSAppleMenu`. uniterm sets only the main menu, in
+`Packages/UnitermKit/Sources/WindowKit/Menu/CommandMenu.swift`. The choices:
+
+- Report it to Apple, and record it as a limit uniterm accepts. The freeze stays.
+- Take Recent Items out of uniterm's Apple menu by replacing a method of the private class. This relies on a private
+  interface that a macOS update can change, and it takes a standard item away from every user. Not tried.
+- Close it as won't fix.
+
+No public AppKit setting for this was looked for in Apple's documentation.
+
+## Triage 2026-12-29
+
+A temporary probe wrapped `-[_NSAppleMenu updateMenu:withEvent:withFlags:]` in uniterm and logged each call, in a UI
+test in the VM. No dead share was mounted. The probe was removed.
+
+- Launching uniterm made no call.
+- A synthesized click on the Apple menu called it on the main thread. Recent Items got its headings and no entries.
+  The probe skipped accessibility inspections in that run, so that the test's own did not fill the menu first.
+- Resting the pointer on Recent Items called it again on the main thread. The submenu then held applications,
+  documents, and servers, with icons. This is the step a user takes to reach the read.
+- An accessibility inspection of the menu made the same calls with nobody opening it. XCTest drove it. VoiceOver was
+  not run.
+
+The freeze itself was not reproduced again. It rests on the two spindumps above, which are not in the repo.
+
+Is it a bug? Yes. ADR-08 P1 says the main thread never waits on work whose duration uniterm does not bound, and this
+read has no bound. A user with a network drive that stopped answering would lose every window by resting the pointer
+on Recent Items. The case against: AppKit makes the call, uniterm adds nothing to it, and UTERM-091 "Reads, saves,
+copies, and moves leave uniterm" records that AppKit's calls in the Apple menu stay where they are. That entry says
+where that proposal's work goes. It records no deviation from ADR-08, and it does not say a freeze is intended.
+
+Open decision: work around it in uniterm, or accept it as a limit of macOS.
+
+Still unknown: whether the dead share must hold a recent item, and whether other apps freeze too. The menu is AppKit's
+own class, so they are expected to.
