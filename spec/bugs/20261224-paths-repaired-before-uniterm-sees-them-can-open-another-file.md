@@ -46,3 +46,41 @@ For a URL from the system:
 2. Refuse a URL whose path holds U+FFFD. It also refuses a file whose name really holds that character.
 3. Ask before opening such a path, and say why.
 4. Keep the behavior.
+
+## Triage on 2026-12-28: may be by design
+
+### Contract
+
+[ADR-19](../adr/ADR-19-exact-file-names.md) is accepted. Its carve-out C1, at lines 30 to 32, covers a name that "was
+changed before it reached uniterm, and uniterm has no way to get the original". Line 39 accepts that an action can then
+reach the wrong file. Lines 51 and 52 name this bug as the one behind C1.
+
+### What was run
+
+Temporary package tests ran in the VM and were removed afterwards. The first drove a real terminal surface.
+
+- The text case does not happen as described. A link found in printed text stops before U+FFFD. Printed
+  `/tmp/dir/a<byte FF>` hovered and opened as `/tmp/dir/a`. Printed `/tmp/dir/b<U+FFFD>.txt` opened as `/tmp/dir/b`. So
+  a click on either does not open the file named with U+FFFD. Ghostty's path pattern, `path_chars` in
+  `src/config/url.zig`, does not take that character.
+- An OSC 8 link that holds the byte FF showed U+FFFD on hover. The click handed over no text, so
+  `TerminalApplet` refuses it as not valid UTF-8.
+- `URL(fileURLWithFileSystemRepresentation:)` turns the byte FF into U+FFFD.
+- A pasteboard that holds `file:///tmp/a%FF` is not repaired. The URL read from it has an empty path, so it names no
+  other file.
+
+### Not run
+
+No open panel pick, Finder drop, or volume that allows such names. What the panel or Finder hands over is not known.
+If either repairs the name first, C1 covers it. If neither does, the pasteboard probe suggests an empty path, which
+was not followed through an applet.
+
+### Is it a bug?
+
+No contract is broken in what was seen. The text case is not reachable through a link that the terminal finds itself.
+The URL case is the one C1 names.
+
+### Seen along the way
+
+A link found in printed text also stops at other characters. Printed `/tmp/report<emoji>.txt` hovered and opened as
+`/tmp/report`. The hover shows the shortened path before the click. This is not the fault this bug describes.
