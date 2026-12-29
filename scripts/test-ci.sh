@@ -1519,33 +1519,35 @@ expect_pool_vm() {
 }
 
 echo uniterm-ui2 >"$pool/checkout/.build/ui-test-vm-last"
-expect_pool_vm "a checkout goes back to the VM it used last" uniterm-ui2
-expect_pool_vm "UNITERM_UI_VM names the VM" uniterm-ui UNITERM_UI_VM=uniterm-ui
+expect_pool_vm "a run takes the first free VM, not the one an older script used last" uniterm-ui
 touch "$pool/state/uniterm-ui.on"
 expect_pool_vm "a VM running outside a test run is passed over" uniterm-ui2
-if pool_run UNITERM_UI_VM=uniterm-ui >"$pool/out" 2>&1 || ! grep -qF "outside a test run" "$pool/out"; then
-  pool_fail "a run whose only VM is already running did not stop"
+expect_pool_vm "a run that names a busy VM takes the free one" uniterm-ui2 UNITERM_UI_VM=uniterm-ui
+grep -qF "ignoring UNITERM_UI_VM" "$pool/out" || pool_fail "a run that names a VM was not told that it cannot"
+touch "$pool/state/uniterm-ui2.on"
+if pool_run >"$pool/out" 2>&1 || ! grep -qF "outside a test run" "$pool/out"; then
+  pool_fail "a run did not stop when every VM was already running outside a test run"
 fi
-rm "$pool/state/uniterm-ui.on"
+rm "$pool/state/uniterm-ui.on" "$pool/state/uniterm-ui2.on"
 
 # An older copy of the script holds this lock, by this name, while it uses the first VM.
 lock_ready="$pool/lock-ready"
 lockf -k "$pool/locks/uniterm-ui-vm-$(id -u).lock" \
   /bin/bash -c 'touch "$1"; while [[ -e "$1" ]]; do sleep 0.05; done' _ "$lock_ready" &
 pool_wait "the older run's lock is held" test -e "$lock_ready"
-echo uniterm-ui >"$pool/checkout/.build/ui-test-vm-last"
 expect_pool_vm "a run takes turns with an older copy of the script" uniterm-ui2
-expect_pool_vm "a caller that holds the lock runs at once" uniterm-ui UNITERM_UI_VM_LOCK_HELD=1
+expect_pool_vm "no run can skip the lock" uniterm-ui2 UNITERM_UI_VM=uniterm-ui UNITERM_UI_VM_LOCK_HELD=1
 rm "$lock_ready"
 wait
 
-mv "$pool/state/uniterm-ui2.vm" "$pool/state/gone"
-echo uniterm-ui2 >"$pool/checkout/.build/ui-test-vm-last"
-expect_pool_vm "a listed VM that is gone is skipped" uniterm-ui
+mv "$pool/state/uniterm-ui.vm" "$pool/state/gone"
+expect_pool_vm "a listed VM that is gone is skipped" uniterm-ui2
 grep -qF "which does not exist" "$pool/out" || pool_fail "a listed VM that is gone was not named"
+mv "$pool/state/gone" "$pool/state/uniterm-ui.vm"
+rm "$pool/state/uniterm-ui2.vm"
 mv "$pool/list" "$pool/list-aside"
 expect_pool_vm "a machine with no list uses one VM" uniterm-ui
-echo "PASS: a UI run picks its VM by the list, the last one used, and what is free"
+echo "PASS: a UI run takes the first free VM in the list, and cannot name one"
 
 # Setup copies the first VM's files, so the stand-in needs them.
 mkdir -p "$pool/home/.tart/vms/uniterm-ui"

@@ -6,12 +6,10 @@
 # Usage: run-ui-tests-in-vm.sh <make target> [VARIABLE=value...]
 #
 # The VMs are kept and reused, so their builds stay warm and no run makes another image. A run takes
-# a free VM from the list in ui-test-vm-pool.sh, preferring the one this checkout used last, and waits
-# when all are busy. It starts the VM and shuts it down after. A failure to start never falls back to
-# the user's screen.
+# the first free VM in the list ui-test-vm-pool.sh reads, and waits when all are busy. It starts the VM
+# and shuts it down after. A failure to start never falls back to the user's screen.
 #
-# UNITERM_UI_VM names one VM to use, listed or not. UNITERM_UI_VM_LOCK_HELD=1 says the caller already
-# holds that VM's lock.
+# No caller can ask for a particular VM. Such a run would wait for a busy VM while another is free.
 #
 # Everything a run leaves lands in .build/ui-test-vm/<VM>, which the next run in that VM replaces. Two
 # runs of one checkout can overlap, so each VM has its own folder. The kept log and the list of reached
@@ -33,29 +31,21 @@ die() {
 
 command -v tart >/dev/null || die "UI tests are set to run in a VM, but Tart is not installed. Run make ui-test-setup."
 
-last_vm_file="$root/.build/ui-test-vm-last"
+if [[ -n "${UNITERM_UI_VM:-}" ]]; then
+  echo "warning: ignoring UNITERM_UI_VM. A run takes the first free VM, and cannot name one." >&2
+fi
+
 vm=""
 
-# Sets candidates to the VMs this run may use, in the order it tries them.
+# Sets candidates to the listed VMs that exist, in the list's order.
 find_candidates() {
-  local name last=""
+  local name
 
   candidates=()
-  if [[ -n "${UNITERM_UI_VM:-}" ]]; then
-    ui_test_vm_exists "$UNITERM_UI_VM" || die "there is no VM named $UNITERM_UI_VM, which UNITERM_UI_VM names."
-    candidates=("$UNITERM_UI_VM")
-    return
-  fi
-
-  if [[ -r "$last_vm_file" ]]; then
-    last="$(cat "$last_vm_file")"
-  fi
 
   for name in $(ui_test_vm_names); do
     if ! ui_test_vm_exists "$name"; then
       echo "warning: $ui_test_vm_list names the VM $name, which does not exist. Skipping it." >&2
-    elif [[ "$name" == "$last" ]]; then
-      candidates=("$name" ${candidates[@]+"${candidates[@]}"})
     else
       candidates+=("$name")
     fi
@@ -98,19 +88,9 @@ take_vm() {
   done
 }
 
-if [[ -n "${UNITERM_UI_VM_LOCK_HELD:-}" ]]; then
-  vm="${UNITERM_UI_VM:-$ui_test_first_vm}"
-  ui_test_vm_exists "$vm" || die "there is no VM named $vm. Run make ui-test-setup."
-  if ui_test_vm_running "$vm"; then
-    die "the VM $vm is already running, outside a test run. Shut it down, then run again."
-  fi
-else
-  find_candidates
-  take_vm
-fi
+find_candidates
+take_vm
 
-mkdir -p "$root/.build"
-printf '%s\n' "$vm" >"$last_vm_file"
 results="$root/.build/ui-test-vm/$vm"
 
 share="$(mktemp -d "${TMPDIR:-/tmp}/uniterm-ui-vm.XXXXXX")"
