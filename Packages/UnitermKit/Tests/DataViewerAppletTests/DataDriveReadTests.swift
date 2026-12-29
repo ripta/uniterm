@@ -30,7 +30,9 @@ final class DataDriveReadTests: XCTestCase {
 
   override func tearDown() async throws {
     await settle("every place given back") { self.reads.held == 0 && self.reads.waiting == 0 }
-    XCTAssertEqual(reads.lookedFiles.held, 0)
+
+    // A cancelled read leaves the line at once, and lets go of its file only as its task ends.
+    await settle("every looked-at file let go") { self.reads.lookedFiles.held == 0 }
   }
 
   private func applet(_ lookups: SourceLookups = .testing()) -> DataViewerApplet {
