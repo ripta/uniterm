@@ -2,26 +2,72 @@
 
 **Status:** open
 **Observed:** 2026-12-24
-**Validation:** not confirmed in the app. A probe of the system call failed this way. Whether a save panel returns a
-link's own path was not checked.
+**Estimate:** medium; one open design decision: whether a save over a link writes the file it leads to, or replaces
+the link.
 
 ## Observed
 
-When the target of a save is a symbolic link, the save fails and says that the file does not exist. The link and its
-file stay as they were. A map saved again to its own file is not affected, since the map resolves the link first.
+A save whose chosen name is a symbolic link fails. The alert reads "“probelink.png” could not be saved. The file
+“probelink.png” doesn’t exist. Any earlier file of that name is unchanged." The file is there. The link and its target
+stay as they were.
+
+This holds for a link to a file, to a file in another folder, to a folder, and to a name that is not there.
+
+A map saved again to its own file is not affected, since the map resolves the link first.
 
 ## Cause
 
-`FileReplacement` in `Packages/UnitermKit/Sources/AtomicFile/FileReplacement.swift` passes the path to `replaceItemAt`,
-which fails on a link. Map Save As, screenshots, canvas exports, and saved tab lists use it.
+`FileReplacement.writeSynchronously` in `Packages/UnitermKit/Sources/AtomicFile/FileReplacement.swift` passes the
+chosen path to `replaceItemAt` (line 258). That call fails on a link with Cocoa error 4, no such file. The checks before
+it pass, since `Stamp` looks at the link itself and the link has not changed.
+
+Screenshots, canvas exports, saved tab files, and map Save As all pass the save panel's URL to it unresolved.
+
+The save lock already follows links (`TargetLocks.followingLinks`). The write does not.
 
 ## Repro
 
-Not run in the app. Make a link to a file, choose the link in the save panel of a screenshot, and agree to replace it.
+Reproduced on 2026-12-29 in the test VM, with temporary tests that were removed afterwards.
+
+- In the app: make a link to a file. Choose File > Save Screenshot As, type the link's name in the system's save panel,
+  and press Replace. The alert above appears. The panel returned the link's own path.
+- In a package test: `FileReplacement.writeSynchronously` over `seen(at:)` of each of the four kinds of link failed
+  the same way, and left no temporary file.
+
+Canvas export, saved tab files, and map Save As were traced, not run.
+
+## Is it a bug?
+
+Yes. A user who keeps a link in a save folder, such as one into a synced or dotfiles folder, cannot save over it. They
+agreed to Replace, and then read that the file does not exist. Nothing says that the link is the cause or what to do.
+
+No doc, comment, or test says that a save over a link is refused. The case for leaving it is that nothing is lost: the
+failure keeps both the link and its target. That makes the failure safe. It does not make the message true, or the
+refusal intended, since the error is Foundation's and no uniterm check raised it.
 
 ## Fix
 
 It needs a design call.
 
-1. Resolve the link and replace the file it leads to. The link stays. A map saved to its own file does this today.
-2. Replace the link itself with the new file. The file it led to stays as it was.
+1. Follow the link and write the file it leads to. The link stays. A map saved to its own file does this
+   (`testSaveThroughASymlinkKeepsTheLink`), and UTERM-016's Decision Log records "a save replaced a symlink with a plain
+   file" as a defect that a review fixed. The cost: the panel's Replace question named the link, and the file written may
+   be in another folder. A link that someone else planted in a shared folder can then aim a save at a file of the
+   user's.
+2. Replace the link itself with the new file. The write stays where the user chose it. The link is lost, and the file it
+   led to stays as it was.
+3. Keep refusing, and say that the name is a link and to choose another. Nothing is written anywhere unexpected, and a
+   user cannot save over a link.
+
+With choice 1, these follow:
+
+- `seen(at:)` and the comparisons must look at the file the link leads to. Otherwise the Replace agreement and the
+  change check cover only the link, and another program's change to the target is overwritten.
+- A link to a folder is refused, by the rule that no write takes a folder's place. The comment on `FileReplacement` that
+  says such a link "is a link and not a folder" changes with it.
+- A link to a missing name either creates that file or is refused.
+
+## Files a fix would touch
+
+`AtomicFile/FileReplacement.swift`, `AtomicFile/TargetLocks.swift` for the shared link following, and
+`Tests/AtomicFileTests`.
