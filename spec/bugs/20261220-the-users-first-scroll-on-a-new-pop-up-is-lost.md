@@ -1,6 +1,9 @@
 # The user's first scroll on a newly opened pop-up may be lost
 
-**Status:** open
+**Status:** by-design 2026-12-29
+**Resolution:** the wheel went to the tab bar, which was under the pointer. "The tab bar is hidden when only one tab is
+open" (`spec/proposals/UTERM-005-browser-applet.md`, Tabs), so a page's first pop-up shows the bar and moves the page
+down. The pop-up's page takes a wheel as any other page does.
 **Estimate:** size not known, since the cause is not found; open: a hand check on real hardware, then where a fix goes
 
 ## Observed
@@ -47,3 +50,25 @@ The pop-up web view is built in `BrowserApplet.insertPopup` from the configurati
 
 First check by hand on real hardware whether a person's scroll is lost. If it is not, this is a fact about XCUITest in the
 VM, and it belongs in a test's doc comment, not in a bug.
+
+## Triage 2026-12-29
+
+A temporary UI probe in the VM counted the `wheel` and `mousemove` events each page heard. It was removed afterwards.
+
+| Case                                                              | Wheel under a still pointer | After a hover 40 points away, no click |
+|-------------------------------------------------------------------|-----------------------------|----------------------------------------|
+| A pop-up from a `target=_blank` link 200 points down the page     | arrives, with moves         | arrives                                |
+| A same-tab link to the same page                                  | arrives, with moves         | arrives                                |
+| A Command-T tab loaded under a pointer left on the page           | arrives, with moves         | arrives                                |
+| A pop-up from a `target=_blank` link at the top of the page       | lost, no moves              | arrives, with moves                    |
+
+In the last case the link's frame was at y 126 to 144 with the page's top at y 110. The click left the pointer at y 135.
+The pop-up was the pane's second tab, so the tab bar appeared and the page's top moved to y 138. The pointer was then on
+the tab bar, 3 points above the page. A wheel goes to what is under the pointer, so the page heard nothing. A hover onto
+the page, with no click, was enough.
+
+The 2026-12-28 cases fit this. Its pop-up fixtures held their link in the first paragraph of the page. Its Command-T
+cases reported moves, so the pointer was hovered onto the page first. A switch to the opener's tab and back is a click
+on the tab bar, which leaves the pointer there.
+
+A person sees the same thing only with the pointer in the top 28 points of the page when the pane's first pop-up opens.
