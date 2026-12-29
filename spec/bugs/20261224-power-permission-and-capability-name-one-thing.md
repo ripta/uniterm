@@ -1,7 +1,8 @@
 # "Power", "permission", and "capability" name one thing in the messages a script author sees
 
 **Status:** open
-**Validation:** traced in the code, not run in the app
+**Estimate:** large; it changes script-facing text across several modules. Open: whether the names an author types follow
+the words.
 **Observed:** 2026-12-24
 
 ## Observed
@@ -101,3 +102,55 @@ The first design call is settled, for the screens and the messages alike:
   "Controllers & Permissions".
 - "Capability" is kept only for a browser feature. Where it names a power today, it becomes "power".
 - Each string that uses one of the words for the other's meaning changes to match.
+
+## Is it a bug?
+
+Yes. ADR-17 P3 says one thing keeps one name in every interface. `docs/glossary.md`, lines 41-45, and
+`docs/interface-guidelines.md`, lines 110-111, say what each of the three words means. The guideline says none of them
+stands in for another. Script authors hit this in `uniterm run` help and in refusals. REPL users hit it in "Restart
+REPL with Capabilities". The harm is confusion only. Nothing crashes and no data is lost.
+
+The case for harmless: "capability" is Janet's own word for a sandbox entry, and other systems say "permission" for a
+declared power. It fails because the glossary says a capability never means a power.
+
+## Triage 2026-12-29
+
+The wrong wording is still in the code. `ScriptInputKindTests`, `ScriptFileOpenTests`, and
+`ControllersWindowTests` passed in the VM, 64 tests. Among them, one asserts "needs the input-file permission" and one
+asserts "no --allow capabilities". The other strings were read in the code, not run.
+
+Some examples above use their word correctly and need no change:
+
+- "holds no path-read power". A power is what a program holds, in the sense ADR-14 P8 uses.
+- `browser/capabilities` and "needs the ... capability, which this build ... does not have". Both mean a browser
+  feature.
+- "this controller's permissions do not show ... events". It can be read as the user's approvals.
+
+More places use the wrong word than the Cause section lists. Paths are under `Packages/UnitermKit/Sources/`.
+
+- "Permission" for a power: `CJanet/uniterm_janet.c` 301, 2620, 2636, 2668-2681, and 2712;
+  `WindowKit/WindowScripting.swift` 1670; `WindowKit/LayoutRequest.swift` 54;
+  `ScriptHost/ScriptMenuBarCalls.swift` 74; `ScriptHost/ScriptDirect.swift` 41;
+  `ControllerPackage/ControllerPermissionReader.swift`, its refusals about a "permission kind".
+- "Capability" for a power, meaning a Janet sandbox entry: `ScriptRuntime/ScriptCapabilities.swift` 15-19;
+  `ScriptRuntime/ScriptReplMain.swift` 50; `ScriptHost/ScriptFiles.swift` 363; `ScriptHost/ScriptDirect.swift` 118;
+  `ControllerPackage/PackageManifest.swift` 111; `ControllerTrust/ControllerPolicy.swift` 513 ("Janet capability");
+  `ReplApplet/ReplApplet.swift` 355-358 and `ReplApplet/ReplCommands.swift` 22.
+- `docs/scripting.md` uses "permission" for a power too, such as in the capture and browser sections.
+
+This list comes from a text search. A fix reads every hit again.
+
+## Open decision
+
+Do the names an author types or a program reads follow the words? The recorded choice settles the messages, not these:
+
+- `declare-permissions`, and the `permissions` key of a declaration and of `controller.json`.
+- `{:kind :capability}`, which names a Janet sandbox entry. It is also stored in `policy.json`, so renaming it there
+  touches saved approvals.
+- The REPL command name `restart-with-capabilities`.
+
+The options are to change the prose alone, or to rename these too. Renaming meets P3 in full. It breaks every
+existing script and package, which ADR-13 C1 allows for a version 0 wire. Saved approvals follow
+`docs/saved-state.md`. `permission-missing` can stay either way, since it can mean a missing approval.
+
+A fix also retitles the REPL menu item, which the recorded choice implies and does not mention.
