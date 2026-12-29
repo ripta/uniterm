@@ -73,6 +73,24 @@ fixed ones.
 
 ## Potential
 
+### `LiveReloadTests.testADeletedFileKeepsItsRenderShowsASegmentAndReloadsWhenBack`, a second warning as the file came back
+
+- Seen: 2026-12-29, once, in CI `package (1)` attempt 1 of #338, run 52453090189, job 162263950863. #338 does not touch
+  the code at fault.
+- Evidence: `LiveReloadTests.swift:190`. The status bar had been told twice that the file was moved or deleted. Every
+  assertion before it held, and the returned file showed.
+- Cause: a fault in the text viewer. A reload starts the tab's notices over, and the tab counts its file as gone until
+  the reload ends. The returned file has a new bookmark, which is renewed beside the read. When the renewal ended first,
+  it brought the tab up to date, and the warning was posted again.
+- Fix: "Warn once when a deleted file comes back". The warning is posted only while the watch sees no file. A new test
+  holds the read until the bookmark is renewed, and failed the same way before the fix.
+- N: 1 failure in the 4 CI attempts that ran the test from 2026-12-28 to 2026-12-29, counted from the jobs' logs. They
+  start with the first head that holds "Find a viewer's moved file without waiting for a stuck drive", which brought
+  the renewal.
+- Count: `LiveReloadTests.testADeletedFileKeepsItsRenderShowsASegmentAndReloadsWhenBack` since "Warn once when a deleted
+  file comes back", N 4.
+- Status: fixed, awaiting clean CI runs.
+
 ### One key press taken twice, in any test that types into a terminal
 
 - Tests: `BrowserPageUITests.testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing` and

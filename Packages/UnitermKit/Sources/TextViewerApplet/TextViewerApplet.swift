@@ -1837,7 +1837,9 @@ final class TextTab: ViewerTab {
           .warning, "\(watchGivenUp) Choose Reload in the View menu to follow changes again."))
     }
 
-    if fileGone {
+    // The segment stays until the returned file has loaded. The reload that loads it starts the
+    // notices over, so a refresh before it ends would call a file that is back moved or deleted.
+    if fileGone, !watchedExists {
       let name = shownFileName ?? Self.untitled
 
       notices.append(
