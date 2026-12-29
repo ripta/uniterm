@@ -39,9 +39,9 @@ extension MainWindowController {
     let started = service.begin(
       key, applet: applet, request: request, copies: action == .copy,
       pendingChanged: { [weak self] _ in self?.refreshCapturePending(of: pane) },
-      finish: { [weak self] outcome, sequence in
+      finish: { [weak self] outcome, turn in
         self?.finishScreenshot(
-          outcome, sequence: sequence, name: name, action: action, planned: planned)
+          outcome, turn: turn, name: name, action: action, planned: planned)
       })
 
     if started == .busy {
@@ -56,7 +56,7 @@ extension MainWindowController {
   }
 
   private func finishScreenshot(
-    _ outcome: ScreenshotOutcome, sequence: Int, name: String, action: ScreenshotAction,
+    _ outcome: ScreenshotOutcome, turn: ScreenshotCopyTurn, name: String, action: ScreenshotAction,
     planned: ScreenshotPlannedSave?
   ) {
     let service = commands.screenshots
@@ -74,10 +74,18 @@ extension MainWindowController {
     case .png(let data, let isClamped, _):
       switch action {
       case .copy:
-        service.deliverCopy(data, sequence: sequence) { [weak self] in
-          self?.postScreenshotDone(
-            "Copied a screenshot of \u{201C}\(name)\u{201D}.", isClamped: isClamped)
-        }
+        service.deliverCopy(
+          data, turn: turn,
+          skipped: { [weak self] in
+            self?.statusCenter.post(
+              level: .warning,
+              text: "Nothing was copied. The clipboard changed while the screenshot of "
+                + "\u{201C}\(name)\u{201D} was being taken.")
+          },
+          written: { [weak self] in
+            self?.postScreenshotDone(
+              "Copied a screenshot of \u{201C}\(name)\u{201D}.", isClamped: isClamped)
+          })
 
       case .save:
         guard let planned else { return }

@@ -1,7 +1,8 @@
 # The terminal, the browser, and the Questions pane each declare their own copy of the tab commands
 
-**Status:** open
-**Validation:** traced in the code, not run in the app
+**Status:** fixed 2026-12-29
+**Fixed:** 2026-12-29. See "Fix note".
+**Estimate:** medium; no open design decisions
 **Observed:** 2026-12-24
 
 ## Observed
@@ -57,3 +58,47 @@ stays as it is.
 
 Chosen 2026-12-24: the terminal, the browser, and the Questions pane use the shared tab commands, as the Fix section
 describes. Their own copies go.
+
+## Verification, 2026-12-29
+
+Still a bug, as a break of a written rule. No user sees a difference today.
+
+A temporary package test ran in the VM and was then removed. Each copy matched the shared commands in name, title,
+key, menu, section, and palette listing. The terminal and the browser held all twelve, and Questions held eleven.
+None of the three was `TabSelecting`, and the data viewer was. Availability and run actions were compared by
+reading the code, not run. The app itself was not driven.
+
+### Is it a bug?
+
+The contract is `docs/interface-guidelines.md`, lines 71-72: the tab commands "come from the shared tab commands"
+and "An applet does not declare its own copies." ADR-17, P2, line 35, says a built-in applet that needs something
+the app already has "gets the standard one".
+
+The case for harmless: the copies behave the same today, and `BrowserCommandsTests` holds the browser's titles and
+keys to the terminal's. The case fails because the guideline forbids the copy itself, not only a visible
+difference. That test also leaves Questions, menu placement, palette listing, and availability unchecked against
+the terminal. Nobody using the app is affected. The cost falls on whoever next changes a tab command.
+
+## Estimate
+
+Medium. The fix touches `TerminalCommands.swift`, `BrowserCommands.swift`, `BrowserApplet.swift`,
+`QuestionsCommands.swift`, `QuestionsApplet.swift`, and one test file in `AppletCatalogTests`. It changes no key,
+title, menu, or script-facing name.
+
+The regression test gives each applet's `next-tab` command a stub `TabSelecting` applet with two tabs. The shared
+command is available for it. Each copy is not, since it casts to its own applet type. The test pins the shared
+declaration, not a behavior a user can see.
+
+## Fix note
+
+The terminal, the browser, and the Questions pane now use the shared tab commands, and their own copies are gone. All
+three are `TabSelecting`. The terminal and the browser pass their own New Tab availability and action to
+`newTabCommand`. Questions takes `tabSelectionCommands` alone.
+
+No user saw a difference, before or after. Every command keeps its order, name, title, key, menu, section, palette
+listing, and availability.
+
+The files are `TerminalCommands.swift`, `BrowserCommands.swift`, `BrowserApplet.swift`, `QuestionsCommands.swift`,
+and `QuestionsApplet.swift`. The test is `TabCommandsTests` in `AppletCatalogTests`.
+`testEveryTabbedAppletUsesTheSharedSelectionCommands` failed for the three copies before the fix, and passes after
+it. `testEveryTabbedAppletShowsTheSameTabCommands` passed both before and after.

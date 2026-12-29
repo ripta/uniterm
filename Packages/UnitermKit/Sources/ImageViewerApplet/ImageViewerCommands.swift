@@ -15,9 +15,12 @@ extension ImageViewerApplet {
   /// The image viewer's own commands. Open has no key, since Cmd-O belongs to the window's File >
   /// Open, which routes by type.
   ///
-  /// The rest sit in a menu named for the viewer, and none of them has a key. A text-editing chord
-  /// such as Cmd-Left would reach the menu before the palette's search field does, and the palette
-  /// would close to run the command. The viewer's plain keys act only in the image view.
+  /// The stepping, slideshow, and sort commands sit in a menu named for the viewer, and none of them
+  /// has a key. A text-editing chord such as Cmd-Left would reach the menu before the palette's
+  /// search field does, and the palette would close to run the command. The viewer's plain keys act
+  /// only in the image view.
+  ///
+  /// Reload Folder sits in View on Cmd-R, the key of Reload in every applet.
   ///
   /// The zoom commands sit in View with keys, as the terminal's and the map's do, since each
   /// applet's keys apply only while its pane has focus. Actual Size is the terminal's title, so one
@@ -48,7 +51,14 @@ extension ImageViewerApplet {
       .viewer(name: "sort-by-date", title: "Sort by Date Modified", section: 2) {
         $0.setSort(.dateModified)
       },
-      .viewer(name: "reload", title: "Reload Folder", section: 3) { $0.reloadFolder() },
+      AppletCommand(
+        name: "reload", title: "Reload Folder", key: KeyChord("r"), home: .view,
+        isAvailable: { ($0 as? ImageViewerApplet)?.selected.hasSource ?? false },
+        run: { applet in
+          guard let viewer = (applet as? ImageViewerApplet)?.selected else { return }
+
+          viewer.reloadFolder()
+        }),
       .zoom(name: "zoom-in", title: "Zoom In", key: KeyChord("+")) { $0.zoomIn() },
       .zoom(name: "zoom-out", title: "Zoom Out", key: KeyChord("-")) { $0.zoomOut() },
       .zoom(name: "actual-size", title: "Actual Size", key: KeyChord("0")) {

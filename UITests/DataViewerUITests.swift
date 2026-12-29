@@ -657,7 +657,7 @@ final class DataViewerUITests: UnitermUITestCase {
     picker.click()
     window.menuItems["Costs"].click()
 
-    XCTAssertTrue(waitFor(countText(in: window), timeout: 10) { $0 == "1 rows" })
+    XCTAssertTrue(waitFor(countText(in: window), timeout: 10) { $0 == "1 row" })
     XCTAssertTrue(
       window.tables["data-viewer-table"].staticTexts["rent"].appears(timeout: 5),
       "the second sheet's row is not shown")
@@ -688,7 +688,7 @@ final class DataViewerUITests: UnitermUITestCase {
     let window = mainWindow(in: app)
 
     XCTAssertTrue(window.tables["data-viewer-table"].appears(timeout: 20), "no table")
-    XCTAssertTrue(waitFor(countText(in: window), timeout: 10) { $0 == "1 rows" })
+    XCTAssertTrue(waitFor(countText(in: window), timeout: 10) { $0 == "1 row" })
     XCTAssertTrue(
       window.tables["data-viewer-table"].staticTexts["rent"].appears(timeout: 5),
       "the stored sheet did not load")
@@ -800,7 +800,7 @@ final class DataViewerUITests: UnitermUITestCase {
     app.typeKey("f", modifierFlags: .command)
     app.typeText("oslo")
 
-    XCTAssertTrue(waitFor(count, timeout: 5) { $0.hasPrefix("1 of 1 matches") })
+    XCTAssertTrue(waitFor(count, timeout: 5) { $0 == "1 of 1 match" })
     XCTAssertEqual(filter.value as? String, "o", "typing after Cmd-F went to the filter")
   }
 

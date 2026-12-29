@@ -1,6 +1,8 @@
 # A terminal opened beside a withheld pane tells a program that pane's folder
 
 **Status:** open
+**Estimate:** size depends on the option, from small (the docs only) to large (a saved mark). Open design decisions: is
+this a bug at all; which part gives way; what a program with no pane of its own inherits.
 **Observed:** 2026-12-23
 
 ## Observed
@@ -41,20 +43,52 @@ it through the same call. The layout and first-pane paths are traced too.
 The repro names the folder in the first open. A program learns something new when the pane is one it did not open, such
 as a pane of a group it adopted.
 
+## Checked on 2026-12-28
+
+Run as temporary window tests in the VM, since removed. Each used a stand-in for the terminal.
+
+- A program opened an explorer pane inside its scope. The test then moved the pane to a folder outside the scope, with
+  a new selected tab, as a user would. The explorer pane listed no title and no directory. A terminal opened beside it
+  listed the outside folder under `held-directory`. So the program need not have named the folder itself. The same
+  happens with no read scope at all.
+- An external program opened a terminal with `:own-window` and no directory. The terminal listed the directory of the
+  user's focused pane, which the program cannot address or list. It did so for a caller with no window yet, and for one
+  whose window was known. The paths are `openFirst`, which anchors on the focused pane, and `externalAnchor`, which
+  can anchor on the window's largest pane.
+
+## Is it a bug?
+
+For:
+
+- `UserFileSourcing` says a caller outside the scope "is told nothing that comes from the file: not its name, its
+  folder, or what is in it" (`Packages/UnitermKit/Sources/AppletKit/AppletCommandHandling.swift` lines 84 to 88).
+- An external program learns the folder of a pane it was never given. ADR-14 P1 and P2 keep the user's panes out of
+  reach without a grant. They speak of control, not of reading a directory.
+
+Against:
+
+- A terminal's directory is never read-scoped, by `ListPanesProjection.shown`. `docs/scripting.md` line 141 reports
+  `held-directory` with no scope exception.
+- Starting where the neighbour is, is documented at `docs/scripting.md` line 152.
+- The written promises name the file's own pane: `docs/scripting.md` line 1101 and UTERM-087 M2. M2 also asks that a
+  terminal beside an explorer start in its folder.
+- Only a folder path gets out. No file name and no listing do.
+
 ## Fix
 
-One design call: which part gives way. The options:
+The design calls are open. ADR-15, which is accepted, says "An action means one thing, whoever starts it" (P1). The
+project instructions also ask that implicit inheritance be raised with the user as an explicit decision.
 
 - Withhold `held-directory`, and the title, on a pane whose directory came from a pane the caller was not shown. The
   terminal still starts where the user would expect. The mark has to be saved with the layout, and it has to end at
   some point, such as when the shell reports another directory. The terminal's title and screen can still name the
   folder to a program with the capture or screen powers. A saved mark needs a payload version change under ADR-06, or a
   schema version change when it sits on the pane's wrapper.
-- Read-scope the terminal's directory, as a viewer's file is scoped. Every terminal outside the scope loses its
-  `held-directory` and title, the user's own terminals too. This changes what existing programs are told.
-- Refuse the inherited start. A pane opened beside a withheld pane, with no directory named, starts in home. It closes
-  the report, the title, and the screen at once. A program that relied on the inherited folder now starts elsewhere.
-  A program's open would then start elsewhere than the user's same open. ADR-15, which is proposed, speaks to that: "An
-  action means one thing, whoever starts it".
-- Accept it. A program that controls a pane and may open terminals can run `pwd` in one. Record that
-  `held-directory` is not a boundary for such a program, and say so in `docs/scripting.md`.
+- Read-scope the terminal's directory, as a viewer's file is scoped. Every terminal a program can list, outside its
+  scope, loses its `held-directory` and title. That includes the terminal the program runs in.
+- Refuse the inherited start. A pane a program opens beside a pane it is not told about, with no directory named, starts
+  in home. A program's open would then start elsewhere than the user's same open. A program that relied on the
+  inherited folder starts elsewhere.
+- Refuse it only for an anchor the program cannot address, which closes the external case and leaves the rest.
+- Accept it, and say in `docs/scripting.md` that `held-directory` is not a boundary. A program cannot type into a
+  terminal pane, since `TerminalApplet` takes no commands, so it could not learn the folder by running `pwd` there.

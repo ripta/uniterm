@@ -13,6 +13,16 @@ enum DataViewerNotices {
   /// makes later are both this notice, so the applet tells them apart by origin.
   static let sortSkippedKey = "sort-skipped"
 
+  /// A count of rows with its noun, such as "1 row" or "1,204 rows".
+  static func rowCount(_ count: Int) -> String {
+    count == 1 ? "1 row" : "\(count.formatted()) rows"
+  }
+
+  /// The sentence after a load that stopped early, about the `count` rows it kept.
+  static func coverage(_ count: Int) -> String {
+    "Sorting, filtering, and search cover only \(count == 1 ? "this row" : "these rows")."
+  }
+
   /// The notices for a table. The count of cut rows is final only once the load has settled, so
   /// the cut-rows notice waits for that. It then posts once, with the whole count. A segment
   /// shows the count while the load runs.

@@ -2,8 +2,8 @@
 
 **Status:** open
 **Observed:** 2026-12-24
-**Validation:** the string split and the kernel's reading of it were confirmed by a probe outside the app. The effects
-in the app were traced through the code, not run.
+**Estimate:** large; about 25 files in over a dozen targets. No open design decision, but the size needs a plan. See
+"Critique on 2026-12-28".
 
 ## Observed
 
@@ -50,3 +50,57 @@ Split on the slash byte and test the first byte, through one shared helper that 
 starts with a combining mark" and "Move through folders and open files in the File Explorer".
 
 No design call.
+
+## Triage, 2026-12-28
+
+Still a bug. Package probes in the VM reproduced the following. The probes were removed afterwards.
+
+- With a read scope on the home folder, `ScopedLookupOpen` opened `Documents/<mark>a` and `Documents/<mark>d/inner`.
+  `Documents/plain` was refused. Here `<mark>` stands for U+0301. `ProtectedLocations.place` found no place for
+  either marked path. So the whole tree under a marked folder in a protected place is open, not only a file directly
+  in it.
+- `ConfinedFile`, through a link to `/dev`, answered `leavesVolume` for `dev/nothing` and `missing` for
+  `dev/<mark>nothing`. The lookup crossed the mount. The automount of `/net` is traced, not run.
+- `ConfinedFile.components` took `/<mark>nothing` as relative, and `hasPrefix("/")` was false for it.
+
+Contracts broken:
+
+- `ProtectedLocations.swift` lines 3 to 8: a scope of `~` reaches everything under it except the protected places.
+- `ConfinedFile.swift`, the doc comment on the type: the walk stays on the folder's volume, and no mount runs.
+
+Claims that did not hold:
+
+- A walk in `ScopedLookupOpen` does not look up a hidden `..` outside the scope. `../<mark>secret` and
+  `../<mark>absent` both answered `unchecked` with "Invalid argument", and no helper was asked about either. Nothing
+  about the file leaks.
+- `ConfinedFile` opening `../<mark>up.txt` is allowed anyway, since a `..` on the same volume is accepted.
+- The refused absolute path needs a marked name directly in `/`, which a user can hardly create on macOS.
+
+Fix: split on the slash byte and test the first byte, in one dependency-free target that every site calls, as
+`AtomicFile` and `KeptFile` are. Cover every site that reads a string as a kernel path, `contains("/")` in
+`HelperImageFolderLookup.swift` included.
+
+Not verified: `ControllerDescriptor` judges coverage with `plainComponents`. By the split alone,
+`/approved/../<mark>x` counts as inside `/approved`. Whether a run can then read it was not traced. The fix closes it.
+
+Regression tests: `ProtectedLocations` through `plainComponents` in `PathRelativePartTests`, the `/dev` link and the
+absolute name in `ConfinedFileTests`, and the home-folder open in `ScopedLookupOpenTests`.
+
+## Critique on 2026-12-28
+
+A second reader traced the estimate through the code and ran nothing. The bug holds. The fix is larger than the triage
+said, and its list of sites had gaps.
+
+- The search has to include `hasPrefix(x + "/")`. That form is in `ControllerPolicyFile.swift`, `LinkedFolders.swift`,
+  `HostLaunchScope.allows` in `ControllerDescriptor.swift`, and `ProtectedLocations.swift`.
+- A fix of the splitter alone breaks something that works. An approval of `/a/link/<mark>b`, where `link` is a link, would
+  record `/a/link`. The next read of the policy file would then find the entry unreadable, and the approval would stop
+  working. The regression tests need an approval of a marked folder behind a link that survives a write and a read.
+- `ExecPackageRun.plain` has to change together with `PathComparison.plainComponents`. Otherwise a start folder with a
+  hidden `..` drops the driver's whole declared read scope.
+- `/approved/../<mark>x` does count as inside `/approved` in the text checks. By the code, no read or launch follows
+  without a question, since the lookups compare real paths or refuse. The approval sheet can still name such a folder.
+
+A narrower fix would close the hole in protected places: `SourceAccess`, `ScopedLookupOpen`,
+`HelperImageFolderLookup`, `ExecPackageRun`, `HostLaunchScope`, and the `ControllerTrust` sites. It would leave a viewer on
+a marked file in a linked folder without live refresh, and marked names directly in `/` refused.

@@ -22,7 +22,7 @@ import WebKit
 @MainActor
 public final class BrowserApplet: Applet, TabOpening, URLTabOpening, GroupMarkedTabOwning,
   BrowserTabDelegate,
-  BrowserDownloadsDelegate, PageWaitListener
+  BrowserDownloadsDelegate, PageWaitListener, TabSelecting
 {
   /// The type of the description this applet writes and restores.
   public nonisolated static let descriptionTypeID = BrowserDescription.typeID
@@ -906,11 +906,11 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, GroupMarked
 
   /// Selects the tab numbered `number`, counting from 1. Number 9 selects the last tab, as the
   /// terminal's tabs do.
-  func selectTab(number: Int) {
+  public func selectTab(number: Int) {
     selectTab(at: number == 9 ? tabs.count - 1 : number - 1)
   }
 
-  func step(by step: Int) {
+  public func step(by step: Int) {
     guard tabs.count > 1 else { return }
 
     selectTab(at: (selectedIndex + step + tabs.count) % tabs.count)

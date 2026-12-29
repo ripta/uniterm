@@ -2,6 +2,7 @@
 
 **Status:** open
 **Observed:** 2026-12-23, by reading the code while writing hand checks
+**Estimate:** large; two open design decisions: how far the removal goes, and what each test goes through
 
 ## Observed
 
@@ -38,3 +39,40 @@ One design call: what the tests should go through.
   A test with a twin on that path is retired.
 - Keep the functions as the tests' entry point, and say so in their doc comments. The tests then prove a path the app
   does not take.
+
+## Verified 2026-12-28
+
+The two functions have no caller in the app. A search of `App` and the package sources finds none. With both removed
+for a probe, `scripts/run-ui-tests-in-vm.sh build` passed. The probe was then undone.
+
+The dead code is wider than the two functions. This was traced, not run.
+
+- Every `SourceReplacing` applet is also `TabAdding`: the data, map, text, and image viewers, each through
+  `TabNavigating`.
+- So `SourceOpening.open` returns at its `TabAdding` branch. Its later call to `replaceSource(withChosen:)` and to
+  `reportChosenLoadFailure` never runs. The first fix below cannot move tests to `replaceSource(withChosen:)` as a
+  live path, and Open no longer shares `startChosenSwap`.
+- `startChosenSwap` has no other caller. The viewers never raise the pane's banner for a failed or refused file.
+- The aside load under it is still live. A program's send reaches it through `replaceSource(withSent:)`.
+
+## Is it a bug?
+
+No user of the shipping app is affected. A drop adds tabs, which is what UTERM-062 decided. The defect is in the code
+and tests only.
+
+- The doc comments at `SourceReplacing.swift` lines 20 to 24, 170 to 171, and 184 to 185 say a drop goes through this
+  path. It does not.
+- The testing standard says to test through the boundary callers use and not to add test-only exports
+  (`practices/testing.md`, "What a Test Proves"). About 85 test lines go through an entry point the app does not call.
+
+The case for leaving it: the tests still exercise the live aside load, and the extra code harms no one. That holds for
+tests of the load itself. It fails for tests of the drop warning, the banner, and the chosen swap, which prove behavior
+the app cannot show.
+
+## Open decisions
+
+1. Remove only the two named functions, or the whole unreachable chosen-file path with them. The wider removal takes
+   out the viewers' use of the failed-load banner, and the user chose a banner for a refused drop on 2026-12-06
+   (UTERM-017 Decision Log). No viewer refuses a drop of several files since UTERM-062.
+2. For each test, retire it or move it to `addTabs(dropped:)` or `replaceSource(withSent:)`, by what it proves. Which
+   tests already have a twin there was not checked.

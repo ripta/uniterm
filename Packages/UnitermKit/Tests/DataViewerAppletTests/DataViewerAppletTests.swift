@@ -986,6 +986,82 @@ final class DataViewerAppletTests: XCTestCase {
       applet.content.findCountLabel.stringValue)
   }
 
+  /// Catches a count of one row or one match that reads in the plural, in the status segment, the
+  /// filter field, or the find line. In "N of M rows" the word follows M.
+  func testAOneRowTableCountsInTheSingular() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("data.json", #"{"name": "alpha"}"#)
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+      sources: .testing())
+
+    try applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    _ = await loaded(applet)
+
+    applet.content.onFind?("alpha")
+    _ = await eventually { !applet.session.isSearching && !applet.session.matches.isEmpty }
+
+    XCTAssertEqual(applet.segments.map(\.text), ["1 row"])
+    XCTAssertEqual(applet.content.findCountLabel.stringValue, "1 of 1 match")
+
+    applet.content.onFilter?("zebra")
+    _ = await eventually { !applet.session.isSearching && applet.session.visibleCount == 0 }
+
+    XCTAssertEqual(applet.segments.map(\.text), ["0 of 1 row"])
+    XCTAssertEqual(applet.content.filterField.count, "0 of 1 row")
+    XCTAssertEqual(applet.content.findCountLabel.stringValue, "No matches in 0 of 1 row")
+  }
+
+  /// Catches a load that stopped with one row kept and writes "rows" or "these rows" for it, in
+  /// any of the texts that count the rows. The long second row is what stops each load.
+  func testALoadStoppedAfterOneRowCountsInTheSingular() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write(
+      "wide.csv", "a\nalpha\n" + String(repeating: "x", count: 100_000) + "\n")
+    let cover = "Sorting, filtering, and search cover only this row."
+    let cases: [(name: String, budget: TableBudget, pressure: Bool, notice: String)] = [
+      (
+        "the file's limit", TableBudget(limit: 40_000, floor: 8_000), false,
+        "Showing the first 1 row of the file. \(cover)"
+      ),
+      (
+        "memory pressure", TableBudget(limit: 1 << 30, floor: 8_000), true,
+        "Loading stopped because the system is short of memory. "
+          + "Showing the first 1 row of the file. \(cover) It loads on by itself once memory recovers."
+      ),
+    ]
+
+    for (name, budget, pressure, notice) in cases {
+      let applet = DataViewerApplet(
+        startDirectory: nil, budget: budget, pageTarget: 1,
+        directories: DirectoryResolver.testing(), sources: .testing())
+      addTeardownBlock { @MainActor in applet.close() }
+
+      if pressure { budget.setPressureLevel(.warning) }
+
+      try applet.replaceSource(with: file, startDirectory: scratch.url.path)
+      _ = await eventually { applet.session.phase != .loading && applet.session.phase != .idle }
+
+      XCTAssertEqual(applet.session.snapshot.rowCount, 1, name)
+      XCTAssertEqual(applet.segments.map(\.text), ["The first 1 row"], name)
+      XCTAssertEqual(applet.loadNotices.map(\.text), [notice], name)
+
+      applet.content.onFind?("alpha")
+      _ = await eventually { !applet.session.isSearching && !applet.session.matches.isEmpty }
+
+      XCTAssertEqual(
+        applet.content.findCountLabel.stringValue, "1 of 1 match in the first 1 row", name)
+
+      applet.content.onFilter?("zebra")
+      _ = await eventually { !applet.session.isSearching && applet.session.visibleCount == 0 }
+
+      XCTAssertEqual(applet.segments.map(\.text), ["0 of the first 1 row"], name)
+      XCTAssertEqual(applet.content.filterField.count, "0 of the first 1 row", name)
+      XCTAssertEqual(
+        applet.content.findCountLabel.stringValue, "No matches in 0 of the first 1 row", name)
+    }
+  }
+
   /// Catches a status segment that reads "The first 0 rows" while the body says memory is short.
   /// A stop before any row says so in the segment too, in the warning style.
   func testAStopBeforeAnyRowSaysSoInTheStatusSegment() async throws {

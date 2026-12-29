@@ -1,7 +1,7 @@
 # A UI test build that reaches its CI step's timeout keeps running
 
 **Status:** open
-**Validation:** not confirmed; traced from the recipe. No CI run has shown it.
+**Estimate:** small; one open design decision: is this a bug at all?
 
 ## Observed
 
@@ -31,3 +31,38 @@ Run the build under something that ends it at the same deadline. This needs a de
 - `scripts/run-ui-tests.sh` gains a mode that only applies the deadline, without the screen lock, the session check,
   and the list of reaches.
 - Leave it. The job's own limit ends the build, and nothing reads a build's partial output.
+
+## Triage on 2026-12-28
+
+The behavior is real. It is not clear that it is a bug.
+
+The limits above are out of date. The shard's test step now stops at 53 minutes, and `UNITERM_UI_DEADLINE` is 50
+minutes. A build also ends by itself when it finishes, so it runs until then or until the job ends.
+
+### What was checked
+
+- Run: `make test-app-shard-here` with a fake `xcodebuild`, under a `bash -e` shell standing in for the step. The
+  shell was killed with SIGKILL. The fake build ran on to its end.
+- Read: the GitHub runner's `ProcessInvoker.cs` signals and then kills only the step's shell. `JobExtension.cs` ends
+  orphan processes when the job ends.
+- Traced, not run: a build that ends late reaches the class list, which goes through `scripts/run-ui-tests.sh`. Past
+  the deadline that script starts no command and fails, so no test runs.
+- No CI run has shown a build reaching the step's limit. The app build and class list took 6.4 minutes on 2026-12-28,
+  in `spec/flaky-tests.md`. Only a build that hangs, or runs about eight times longer, gets there.
+
+### Is it a bug?
+
+No contract is broken. The comments in `.github/workflows/ci.yml` and `scripts/run-ui-tests.sh` promise an end for the
+tests and for the run the script starts. Neither promises one for the build. No doc says the build may run on, either.
+
+No harm was found. The job has already failed. The later steps have nothing from a build to keep or upload, and their
+limits add up to 11 minutes. The build takes processors from them during that time, on a job that is failing anyway.
+
+### Design decision
+
+Is this a bug at all?
+
+- Close it, and leave the build to the job's end. Recommended: nothing observable changes with a fix, and a fix adds a
+  second path that enforces the deadline.
+- End the build at `UNITERM_UI_DEADLINE`. The step would then fail with a message that names the deadline, and no
+  build would compete with the later steps. The two shapes are the ones under "Fix".

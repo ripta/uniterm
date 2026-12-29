@@ -61,6 +61,15 @@ enum ScreenshotOutcome {
   case ended
 }
 
+/// A Copy's place in the clipboard's order, and the clipboard as that Copy last found it.
+struct ScreenshotCopyTurn: Sendable {
+  let sequence: Int
+
+  /// The pasteboard's change count when the capture began. A count that has moved since means
+  /// something else was copied, and the screenshot must not replace it.
+  var changeCount: Int
+}
+
 /// The host's side of a screenshot: the one capture of a pane at a time, its time bound and cancel,
 /// the PNG encode off the main thread, the clipboard, and the file save.
 ///
@@ -136,12 +145,15 @@ public final class ScreenshotService {
   var alertWriteFailure: @MainActor (_ message: String, _ detail: String, NSWindow?) -> Void =
     ScreenshotService.runAlert
 
+  /// Puts the PNG on a cleared pasteboard. A test replaces it.
+  var writePNG: @MainActor (Data, NSPasteboard) -> Bool = { $1.setData($0, forType: .png) }
+
   private struct Pending {
-    let sequence: Int
+    var turn: ScreenshotCopyTurn
     let owner: AppletCaller?
     let cancelTimer: @MainActor () -> Void
     let pendingChanged: @MainActor (Bool) -> Void
-    let finish: @MainActor (ScreenshotOutcome, _ sequence: Int) -> Void
+    let finish: @MainActor (ScreenshotOutcome, ScreenshotCopyTurn) -> Void
   }
 
   private var pending: [Key: Pending] = [:]
@@ -158,7 +170,8 @@ public final class ScreenshotService {
   /// without writing, this writes, so a failed Copy never erases an earlier success.
   private struct HeldCopy {
     let png: Data
-    let sequence: Int
+    var turn: ScreenshotCopyTurn
+    let skipped: @MainActor () -> Void
     let written: @MainActor () -> Void
   }
 
@@ -179,15 +192,15 @@ public final class ScreenshotService {
   // MARK: Capture
 
   /// Starts a capture of `applet`, unless one of the same pane is pending. `finish` runs once with
-  /// the PNG or the failure, and the capture's sequence number. A cancel or the time bound ends the
-  /// capture with a failure of its own, and its late result is dropped.
+  /// the PNG or the failure, and the capture's turn. A cancel or the time bound ends the capture
+  /// with a failure of its own, and its late result is dropped.
   ///
   /// A capture that `copies` takes a place in the clipboard's order, so the Copy the user ran last
   /// owns the clipboard. A refused capture takes none.
   func begin(
     _ key: Key, applet: any PaneCapturing, request: CaptureRequest, copies: Bool = false,
     owner: AppletCaller? = nil, pendingChanged: @escaping @MainActor (Bool) -> Void,
-    finish: @escaping @MainActor (ScreenshotOutcome, _ sequence: Int) -> Void
+    finish: @escaping @MainActor (ScreenshotOutcome, ScreenshotCopyTurn) -> Void
   ) -> Start {
     guard pending[key] == nil else { return .busy }
 
@@ -198,8 +211,11 @@ public final class ScreenshotService {
       self?.end(key, sequence: sequence, with: .failed(CaptureFailure(.timedOut)))
     }
 
+    // Read before the applet captures, since a capture may finish before it returns.
+    let turn = ScreenshotCopyTurn(sequence: sequence, changeCount: pasteboard.changeCount)
+
     pending[key] = Pending(
-      sequence: sequence, owner: owner, cancelTimer: cancelTimer, pendingChanged: pendingChanged,
+      turn: turn, owner: owner, cancelTimer: cancelTimer, pendingChanged: pendingChanged,
       finish: finish)
     if copies { copying.insert(sequence) }
 
@@ -209,7 +225,7 @@ public final class ScreenshotService {
 
     // A refusal comes back before anything is drawn, and the capture is over by now. The pane
     // shows a pending state only for a capture that is still running.
-    if pending[key]?.sequence == sequence { pendingChanged(true) }
+    if pending[key]?.turn.sequence == sequence { pendingChanged(true) }
 
     return .started
   }
@@ -219,7 +235,7 @@ public final class ScreenshotService {
   func cancel(_ key: Key) -> Bool {
     guard let entry = pending[key] else { return false }
 
-    end(key, sequence: entry.sequence, with: .failed(CaptureFailure(.cancelled)))
+    end(key, sequence: entry.turn.sequence, with: .failed(CaptureFailure(.cancelled)))
     return true
   }
 
@@ -244,7 +260,7 @@ public final class ScreenshotService {
   /// Ends every pending capture a grant asked for, as its revocation or run end does.
   func end(owner: AppletCaller) {
     for (key, entry) in pending where entry.owner == owner {
-      end(key, sequence: entry.sequence, with: .ended)
+      end(key, sequence: entry.turn.sequence, with: .ended)
     }
   }
 
@@ -255,12 +271,12 @@ public final class ScreenshotService {
     where key.window == window && key.pane == pane && key.requester == .program
       && (keeping == nil || entry.owner != keeping)
     {
-      end(key, sequence: entry.sequence, with: .ended)
+      end(key, sequence: entry.turn.sequence, with: .ended)
     }
   }
 
   private func captured(_ key: Key, sequence: Int, result: CaptureResult) {
-    guard pending[key]?.sequence == sequence else { return }
+    guard pending[key]?.turn.sequence == sequence else { return }
 
     switch result {
     case .failure(let failure):
@@ -281,13 +297,13 @@ public final class ScreenshotService {
   }
 
   private func end(_ key: Key, sequence: Int, with outcome: ScreenshotOutcome) {
-    guard let entry = pending[key], entry.sequence == sequence else { return }
+    guard let entry = pending[key], entry.turn.sequence == sequence else { return }
 
     pending[key] = nil
     copying.remove(sequence)
     entry.cancelTimer()
     entry.pendingChanged(false)
-    entry.finish(outcome, sequence)
+    entry.finish(outcome, entry.turn)
     releaseHeldCopy()
   }
 
@@ -295,39 +311,65 @@ public final class ScreenshotService {
 
   /// Offers a finished Copy's PNG to the clipboard. It writes at once unless a later Copy is still
   /// running, which holds it, or a later Copy already wrote, which drops it. `written` runs when
-  /// the PNG reaches the pasteboard, now or after the hold.
-  func deliverCopy(_ png: Data, sequence: Int, written: @escaping @MainActor () -> Void) {
-    guard sequence > lastWritten else { return }
+  /// the PNG reaches the pasteboard, now or after the hold. `skipped` runs instead when the
+  /// clipboard changed after the capture began, so the PNG must not replace what is there.
+  func deliverCopy(
+    _ png: Data, turn: ScreenshotCopyTurn, skipped: @escaping @MainActor () -> Void,
+    written: @escaping @MainActor () -> Void
+  ) {
+    guard turn.sequence > lastWritten else { return }
 
-    guard !copying.contains(where: { $0 > sequence }) else {
-      if held.map({ $0.sequence < sequence }) ?? true {
-        held = HeldCopy(png: png, sequence: sequence, written: written)
-      }
+    let copy = HeldCopy(png: png, turn: turn, skipped: skipped, written: written)
+
+    guard !copying.contains(where: { $0 > turn.sequence }) else {
+      if held.map({ $0.turn.sequence < turn.sequence }) ?? true { held = copy }
 
       return
     }
 
-    write(HeldCopy(png: png, sequence: sequence, written: written))
+    write(copy)
   }
 
   private func write(_ copy: HeldCopy) {
+    let found = pasteboard.changeCount
+
+    guard found == copy.turn.changeCount else {
+      copy.skipped()
+      return
+    }
+
     pasteboard.clearContents()
 
-    guard pasteboard.setData(copy.png, forType: .png) else { return }
+    guard writePNG(copy.png, pasteboard) else {
+      moveTurns(from: found, to: pasteboard.changeCount)
+      return
+    }
 
-    lastWritten = copy.sequence
+    lastWritten = copy.turn.sequence
 
-    if let held, held.sequence < copy.sequence { self.held = nil }
+    if let held, held.turn.sequence < copy.turn.sequence { self.held = nil }
 
     copy.written()
   }
 
+  /// A failed write has cleared the pasteboard, which moves its change count. That is no copy of
+  /// anyone's, so the held and pending turns that were still current stay current.
+  private func moveTurns(from old: Int, to new: Int) {
+    if held?.turn.changeCount == old { held?.turn.changeCount = new }
+
+    for (key, entry) in pending where entry.turn.changeCount == old {
+      pending[key]?.turn.changeCount = new
+    }
+  }
+
   private func releaseHeldCopy() {
-    guard let waiting = held, !copying.contains(where: { $0 > waiting.sequence }) else { return }
+    guard let waiting = held, !copying.contains(where: { $0 > waiting.turn.sequence }) else {
+      return
+    }
 
     held = nil
 
-    if waiting.sequence > lastWritten { write(waiting) }
+    if waiting.turn.sequence > lastWritten { write(waiting) }
   }
 
   // MARK: Save

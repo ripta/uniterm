@@ -18,7 +18,7 @@ import Theme
 /// closes with its last tab. An open form in a tab that closes is dismissed. Closing it never asks,
 /// since it is not work that a close would lose.
 @MainActor
-public final class QuestionsApplet: Applet {
+public final class QuestionsApplet: TabSelecting {
   /// The type of the description this applet writes and restores.
   public nonisolated static let descriptionTypeID = QuestionsDescription.typeID
 
@@ -405,11 +405,11 @@ public final class QuestionsApplet: Applet {
     return true
   }
 
-  func selectTab(number: Int) {
+  public func selectTab(number: Int) {
     selectTab(at: number == 9 ? book.entries.count - 1 : number - 1)
   }
 
-  func step(by step: Int) {
+  public func step(by step: Int) {
     guard !closed, book.entries.count > 1, let current = book.selectedIndex else { return }
 
     selectTab(at: (current + step + book.entries.count) % book.entries.count)

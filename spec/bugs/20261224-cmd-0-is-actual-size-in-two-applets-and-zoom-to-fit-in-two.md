@@ -1,7 +1,8 @@
 # Cmd-0 is Actual Size in two applets and Zoom to Fit in two others
 
 **Status:** open
-**Validation:** traced in the code, not run in the app
+**Estimate:** medium; open design decisions: which zoom the map's Default Zoom returns to, and what the canvas's
+Actual Size does
 **Observed:** 2026-12-24
 
 ## Observed
@@ -24,9 +25,9 @@ Paths are under `Packages/UnitermKit/Sources/`.
 
 - `ImageViewerApplet/ImageViewerCommands.swift`, lines 54-57: "Actual Size" takes `KeyChord("0")`, and "Zoom to Fit"
   takes `KeyChord("9")`.
-- `TerminalApplet/TerminalCommands.swift`, line 50: "Actual Size" takes `KeyChord("0")` and runs `.resetFontSize`.
+- `TerminalApplet/TerminalCommands.swift`, line 60: "Actual Size" takes `KeyChord("0")` and runs `.resetFontSize`.
 - `CanvasApplet/CanvasCommands.swift`, line 31: "Zoom to Fit" takes `KeyChord("0")`.
-- `MapViewerApplet/MapViewerCommands.swift`, lines 56-59: "Zoom to Fit Pins" takes `KeyChord("0")`.
+- `MapViewerApplet/MapViewerCommands.swift`, lines 61-64: "Zoom to Fit Pins" takes `KeyChord("0")`.
 
 The canvas's and the map's doc comments say their view commands take the keys the terminal uses. They match the
 terminal's key, and not its meaning.
@@ -69,3 +70,25 @@ Both design calls are settled:
   There, Cmd-0 is Default Zoom, and Cmd-9 is unused.
 
 Which zoom Default Zoom returns to is not defined yet. It is defined when the command is built.
+
+## Triage, 2026-12-29
+
+The keys reproduce. A temporary package test listed them from `BuiltInApplets.commandSets` in the VM. Cmd-0 was
+"Zoom to Fit" in the canvas and "Zoom to Fit Pins" in the map. It was "Actual Size" in the terminal and the image
+viewer. The test was removed. The app and its menus were not run.
+
+It is a bug. `docs/interface-guidelines.md`, lines 17-31, puts Zoom to Fit on Cmd-9 and says an applet without an
+action leaves its key unused. It names the map's two keys. ADR-17 P1 asks that the same action behave the same in
+every applet. The case for intended is that each applet's keys apply only while its pane has focus. The command doc
+comments say so, UTERM-016 records an approval of the map's Cmd-0 on 2026-11-05, and UTERM-010 records the canvas's
+Cmd-0 as a run's best guess. The ADR's widening to behavior and the guidelines page are both dated 2026-12-24, after
+those. Nothing is lost: the harm is that Cmd-0 and Cmd-9 do not do what the other viewer and the guidelines teach.
+
+Open decisions:
+
+- Default Zoom. The chosen fix leaves its zoom undefined.
+- Canvas Actual Size. "100%" can mean one scene unit per point, or per device pixel as in the image viewer. The
+  view's zoom is relative to the fit and limited to 0.1 through 40 (`CanvasModel/CanvasViewport.swift`), so 100% is
+  outside the limit for a very small or very large extent. Which point stays centered is not said either.
+
+Moving both Zoom to Fit commands to Cmd-9 needs neither decision.

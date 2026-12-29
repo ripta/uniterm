@@ -2,8 +2,8 @@
 
 **Status:** open
 **Observed:** 2026-12-24
-**Validation:** a probe showed that Swift calls such names equal and keeps one of them in a set. The effects in the app
-were traced through the code, not run.
+**Estimate:** large. Open decisions: how an exact comparison treats the two forms, what an approval already saved in
+the other form does, and, if volumes are asked, how to ask one.
 
 ## Observed
 
@@ -15,6 +15,39 @@ files. uniterm still treats them as one there:
 - An open inside the second folder is looked up in the first, so a file other than the one named opens.
 - "Allow in this pane" for one program or folder also covers a launch that names the other.
 - The image viewer lists only one of two such images, or moves the selection from one to the other.
+
+## Verified 2026-12-28
+
+A temporary package test in the VM, removed afterwards, showed the following. It used path strings and no volume.
+
+- A scope for the composed folder covers a scope for the decomposed one, contains a path in it, and lets
+  `ReadAccess.mayShow` disclose a source in it. The last is a second leak: a controller would be told the title and
+  directory of a pane whose file is in the other folder.
+- `ScopedOpen.start` puts a request for the decomposed folder into the composed root's resolved path.
+- A scope cannot list both forms, and the union of two such scopes keeps one directory.
+- Two images that arrive in separate scan batches are listed as one. Two in one batch are both listed, and a lookup of
+  the second finds the first.
+
+Traced, not run: the approval panel, the walk that opens the file, the launch grant, and the maps of resolved folders.
+Those maps are keyed by the folder as written, so two runs that name the two forms share one answer.
+
+## Is it a bug?
+
+Yes, on a volume that can hold both names. The contract is the first line of `PathComparison`'s doc comment: two names
+are told equal "as the volume holding them tells them". `testCaseAndNormalizationFollowTheVolume` in
+`ScopedLookupOpenRefusalTests.swift` says a file in another normalization opens "exactly when the volume says the names
+are equal". `docs/scripting.md`, under "Remembered Folders and Links", says names compare by the folder's own volume
+rule. Opening another file than the one named also breaks ADR-19 P1, though that ADR does not say when two names count
+as the same.
+
+The case for leaving it: UTERM-015 and the `ReadScope` header say scopes compare "as APFS does". The
+`PathComparison` comment gives APFS as its model. On APFS the behavior is right. That does not settle other volumes,
+since the code already asks each volume for its case rule.
+
+Who hits it is narrow. On 2026-12-28, ExFAT, UDF, MS-DOS, case-sensitive HFS+, and case-sensitive APFS disk images each
+refused the second name. So it takes a file system that compares bytes, such as an NFS share from a Linux server, that
+holds both forms side by side. No such mount was tried, and whether macOS's SMB or NFS client keeps the two forms
+apart is not checked. A scope must also name a folder inside `/Volumes` or `/Network` to reach a share mounted there.
 
 ## Cause
 
@@ -29,7 +62,7 @@ files. uniterm still treats them as one there:
 
 ## Repro
 
-Not run, since APFS cannot hold both names. On a volume that can, make both folders, approve a controller for one, and
+Not run in the app, since no local file system tried can hold both names. On a volume that can, make both folders, approve a controller for one, and
 have it ask to read the other. Expected: uniterm asks. Actual, by the trace: it reads without asking.
 
 ## Fix

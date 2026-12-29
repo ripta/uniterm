@@ -266,12 +266,13 @@ final class BuiltInCommandsTests: XCTestCase {
   }
 
   /// Catches an image viewer command that gains a key it should not have, loses one it should, or
-  /// lands in the wrong menu. The stepping, slideshow, sort, and reload commands sit in the viewer's
-  /// own menu with no chord, because a text-editing chord such as Cmd-Left would reach the menu
-  /// before the palette's search field and the palette would close and run it. Open stays in File
-  /// with no key. The four zoom commands sit in View on Cmd-+, Cmd--, Cmd-0, and Cmd-9, and none
-  /// loses its key to a reservation or draws a warning. The tab commands take the shared keys,
-  /// except that Select Last Tab leaves Cmd-9 to Zoom to Fit and is listed in the palette instead.
+  /// lands in the wrong menu. The stepping, slideshow, and sort commands sit in the viewer's own
+  /// menu with no chord, because a text-editing chord such as Cmd-Left would reach the menu before
+  /// the palette's search field and the palette would close and run it. Open stays in File with no
+  /// key. Reload Folder sits in View on Cmd-R, the key of Reload in every applet. The four zoom
+  /// commands sit in View on Cmd-+, Cmd--, Cmd-0, and Cmd-9, and none loses its key to a
+  /// reservation or draws a warning. The tab commands take the shared keys, except that Select Last
+  /// Tab leaves Cmd-9 to Zoom to Fit and is listed in the palette instead.
   func testTheImageViewerCommandsSitInTheirMenusWithTheirKeys() throws {
     var warnings: [String] = []
     let registry = CommandRegistry(app: AppCommandHooks(warn: { warnings.append($0) }))
@@ -307,20 +308,20 @@ final class BuiltInCommandsTests: XCTestCase {
 
     var keys: [String: KeyChord] = [
       "zoom-in": KeyChord("+"), "zoom-out": KeyChord("-"), "actual-size": KeyChord("0"),
-      "zoom-to-fit": KeyChord("9"), "new-tab": KeyChord("t"),
+      "zoom-to-fit": KeyChord("9"), "new-tab": KeyChord("t"), "reload": KeyChord("r"),
       "next-tab": KeyChord("\t", .control), "previous-tab": KeyChord("\t", [.control, .shift]),
     ]
 
     for number in 1...8 { keys["tab-\(number)"] = KeyChord(String(number)) }
 
-    let zoomNames: Set<String> = ["zoom-in", "zoom-out", "actual-size", "zoom-to-fit"]
+    let viewNames: Set<String> = ["reload", "zoom-in", "zoom-out", "actual-size", "zoom-to-fit"]
     let numberedTabs = Set((1...8).map { "tab-\($0)" })
     let tabNames = Set(
       ["new-tab", "next-tab", "previous-tab", "last-tab"] + (1...8).map { "tab-\($0)" })
 
     for command in viewer.commands {
       let home: AppletMenuHome =
-        zoomNames.contains(command.name)
+        viewNames.contains(command.name)
         ? .view
         : command.name == "open" || command.name == "new-tab"
           ? .file : tabNames.contains(command.name) ? .window : .applet
@@ -356,6 +357,7 @@ final class BuiltInCommandsTests: XCTestCase {
     }
 
     XCTAssertEqual(
-      viewer.commands.compactMap(\.key).count, 15, "four zoom keys, and eleven tab keys")
+      viewer.commands.compactMap(\.key).count, 16,
+      "four zoom keys, Reload Folder's key, and eleven tab keys")
   }
 }

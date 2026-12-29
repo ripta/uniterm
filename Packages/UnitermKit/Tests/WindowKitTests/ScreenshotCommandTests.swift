@@ -67,6 +67,25 @@ final class ScreenshotCommandTests: XCTestCase {
     return pngOnPasteboard()
   }
 
+  private func copyText(_ text: String) {
+    pasteboard.clearContents()
+    pasteboard.setString(text, forType: .string)
+  }
+
+  private func failNextWrite() {
+    let write = service.writePNG
+
+    service.writePNG = { [unowned self] _, _ in
+      service.writePNG = write
+      return false
+    }
+  }
+
+  private func skipped(_ name: String) -> String {
+    "Nothing was copied. The clipboard changed while the screenshot of \u{201C}\(name)\u{201D} "
+      + "was being taken."
+  }
+
   // MARK: Availability
 
   /// Catches a screenshot command that is live for an applet that cannot capture. The first pane's
@@ -404,6 +423,104 @@ final class ScreenshotCommandTests: XCTestCase {
     XCTAssertEqual(pasteboard.changeCount, before + 1, "the held Copy wrote too")
     XCTAssertEqual(pngPixel(try XCTUnwrap(pngOnPasteboard()), 3, 3), [0, 0, 255, 255])
     XCTAssertEqual(texts().filter { $0.contains("Copied a screenshot") }.count, 1, "\(texts())")
+  }
+
+  // MARK: Clipboard changes
+
+  /// Catches a slow Copy that overwrites what was copied after it was asked for. The capture is
+  /// held while text is copied, so the text stays and a warning says nothing was copied.
+  func testACopyThatFinishesAfterTheClipboardChangedLeavesItAndSaysSo() async throws {
+    let (applet, pane) = try addCapturing(mode: .held)
+    controller.dispatch(.copyScreenshot)
+    copyText("copied later")
+
+    applet.finish()
+
+    let ended = await waitUntil {
+      !(self.fixture.paneArea.paneView(for: pane)?.capturePending ?? true)
+    }
+
+    XCTAssertTrue(ended)
+    XCTAssertEqual(pasteboard.string(forType: .string), "copied later")
+    XCTAssertNil(pngOnPasteboard(), "the screenshot overwrote a later copy")
+    XCTAssertEqual(fixture.center.display?.message.level, .warning)
+    XCTAssertEqual(texts().filter { $0 == skipped("Capture 1") }.count, 1, "\(texts())")
+    XCTAssertFalse(texts().contains { $0.contains("Copied a screenshot") }, "\(texts())")
+  }
+
+  /// Catches the same loss through a held Copy. A finishes while B is running, text is copied, and
+  /// B is cancelled. Releasing A must leave the text.
+  func testAHeldCopyReleasedAfterTheClipboardChangedLeavesItAndSaysSo() async throws {
+    let (first, firstPane) = try addCapturing(.red, mode: .held)
+    controller.dispatch(.copyScreenshot)
+
+    let (_, secondPane) = try addCapturing(.blue, mode: .held)
+    controller.dispatch(.copyScreenshot)
+
+    first.finish()
+
+    let ended = await waitUntil {
+      !(self.fixture.paneArea.paneView(for: firstPane)?.capturePending ?? true)
+    }
+
+    XCTAssertTrue(ended)
+    copyText("copied later")
+
+    fixture.paneArea.paneView(for: secondPane)?.captureCancelButton.performClick(nil)
+
+    XCTAssertEqual(pasteboard.string(forType: .string), "copied later")
+    XCTAssertNil(pngOnPasteboard(), "the held screenshot overwrote a later copy")
+    XCTAssertEqual(texts().filter { $0 == skipped("Capture 1") }.count, 1, "\(texts())")
+    XCTAssertFalse(texts().contains { $0.contains("Copied a screenshot") }, "\(texts())")
+  }
+
+  /// Catches a failed write that makes the other copies read as stale. It clears the clipboard,
+  /// which moves the change count, and the held Copy must still write.
+  func testAHeldCopyWritesWhenTheLaterCopysWriteFails() async throws {
+    let (first, firstPane) = try addCapturing(.red, mode: .held)
+    controller.dispatch(.copyScreenshot)
+
+    let (second, _) = try addCapturing(.blue, mode: .held)
+    controller.dispatch(.copyScreenshot)
+
+    first.finish()
+
+    let ended = await waitUntil {
+      !(self.fixture.paneArea.paneView(for: firstPane)?.capturePending ?? true)
+    }
+
+    XCTAssertTrue(ended)
+    failNextWrite()
+    second.finish()
+
+    let png = await waitForPNG()
+
+    XCTAssertEqual(pngPixel(try XCTUnwrap(png), 3, 3), [255, 0, 0, 255])
+    XCTAssertFalse(texts().contains(skipped("Capture 1")), "\(texts())")
+  }
+
+  /// Catches the same for a Copy still being captured when the later one's write fails.
+  func testAPendingCopyWritesWhenTheLaterCopysWriteFails() async throws {
+    let (first, _) = try addCapturing(.red, mode: .held)
+    controller.dispatch(.copyScreenshot)
+
+    let (second, secondPane) = try addCapturing(.blue, mode: .held)
+    controller.dispatch(.copyScreenshot)
+
+    failNextWrite()
+    second.finish()
+
+    let ended = await waitUntil {
+      !(self.fixture.paneArea.paneView(for: secondPane)?.capturePending ?? true)
+    }
+
+    XCTAssertTrue(ended)
+    first.finish()
+
+    let png = await waitForPNG()
+
+    XCTAssertEqual(pngPixel(try XCTUnwrap(png), 3, 3), [255, 0, 0, 255])
+    XCTAssertFalse(texts().contains(skipped("Capture 1")), "\(texts())")
   }
 
   // MARK: States

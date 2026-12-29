@@ -2,6 +2,7 @@
 
 **Status:** open
 **Observed:** 2026-12-23, once, on a Mac with no Tart and a Homebrew that requires tap trust
+**Estimate:** small; one open design decision, who grants Homebrew's trust for `softnet`
 
 ## Observed
 
@@ -46,3 +47,33 @@ Homebrew with tap trust needs, whichever option is chosen.
 ## Workarounds
 
 Run `brew trust --formula openai/tools/softnet`, then run setup again.
+
+## Is it a bug?
+
+Yes. Checked on 2026-12-28 with Homebrew 7.0.22.
+
+- `README.md` "Where UI tests run" and the header of `scripts/ui-test-setup.sh` say setup installs Tart when it is
+  missing. It does not on a Mac with no `tart` whose Homebrew trusts neither `softnet` nor the `openai/tools` tap.
+- Tap trust is Homebrew's default, not an opt-in. Only `HOMEBREW_NO_REQUIRE_TAP_TRUST` turns it off.
+- The harm is a failed setup with no saved choice. Nothing is lost. The fix on the user's side is one command, which
+  Homebrew's error names.
+- The case for intended behavior is that trust is the user's decision, so setup should not get around it. That supports
+  asking the user. It does not support stopping with no message from setup, or the README's promise.
+
+Run: `brew info openai/tools/tart`, with `XDG_CONFIG_HOME` naming a scratch trust store. With only `tart` trusted it
+printed the refusal quoted above and exited 1. With both formulae trusted it succeeded. The user's trust store was not
+changed. No install was run.
+
+Traced in Homebrew's source, not run:
+
+- `cmd/install.rb` trusts every fully qualified name on the command line before it loads dependencies, through
+  `trust_fully_qualified_items!` in `trust/taps.rb`. So `brew install openai/tools/tart openai/tools/softnet` trusts
+  both.
+- In a terminal, Homebrew first asks y or n for each named formula that is not trusted, and shows its name. Without a
+  terminal it trusts them without asking.
+- `install_tart` has no handling of a failed `brew install`, so `set -e` ends setup before `save`.
+
+Not checked: the output of the run on 2026-12-23, including how far up the refusal was.
+
+Naming both formulae in the install command also has two costs. Homebrew records `softnet` as installed on request,
+so removing Tart leaves it behind. A new dependency in Tart's formula would bring the failure back.
