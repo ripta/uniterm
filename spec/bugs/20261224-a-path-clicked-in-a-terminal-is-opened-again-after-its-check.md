@@ -2,7 +2,7 @@
 
 **Status:** open
 **Observed:** 2026-12-24
-**Validation:** traced through the code, not run.
+**Estimate:** medium to large; one open design decision: is the clicked folder case a bug at all? Files are by design.
 
 ## Observed
 
@@ -57,3 +57,46 @@ The user decided on 2026-12-27 that a tab opened by a click follows its path lik
 for a click or a link. That is what the text and map viewers do now. UTERM-090 brings the data and image viewers in line.
 
 A clicked folder still needs a call of its own: the File Explorer and the terminal take a path, not an open folder.
+
+## Triage 2026-12-28
+
+"Observed", "Cause", and "Repro" above describe older code. `check(_:)` is gone. A clicked path is now looked at by
+`HelperFileLooker.shown`, and the viewer's first read uses the file that look opened.
+
+Run in the VM with temporary probes, since removed:
+
+- A clicked PDF, replaced by a link to another PDF before the viewer was made, ended up showing the link's target. The
+  probe sampled after the open returned, so it did not see the checked file first.
+- A clicked folder, replaced by a link to another folder, was handed to a stand-in folder applet by its path. That path
+  listed the other folder.
+- `testAClickedPathIsReadFromTheFileThatWasChecked`, `testTheDataViewerReadsTheCheckedFile`, and
+  `testTheTextViewerFollowsAFileThatReplacedTheCheckedOne` passed.
+
+Traced, not run: the real terminal and File Explorer go to the folder by its path and follow a link there.
+
+### Is it a bug?
+
+Files: no. The first read is from the checked file. Following the path afterwards is what UTERM-090 records under
+"Every viewer follows its file in the same way", as the user's decision of 2026-12-27. It names a path clicked in a
+terminal and a path with a link on the way. `CheckedFileViewerTests.swift:181` asserts it for the text viewer.
+
+Folders: not settled.
+
+- For a bug: the comment at `Applet.swift:212` says the host "opens what that check opened". A folder is opened again by
+  its path. The "As built" notes of UTERM-089 M6 record that gap.
+- Against: the program that swaps the folder already runs as the user. It gains no access and sees nothing. It could put
+  what it likes in the folder it printed instead. The File Explorer follows its path after the first listing anyway.
+- The harm left is that a new shell, which is what a clicked folder opens by default, can start in another folder than
+  the name the user clicked. It needs a program to swap the folder between the check and the shell's start.
+
+### Open decision
+
+Is the folder case a bug at all?
+
+1. Keep the behavior and close as by design. Reword the comments at `Applet.swift:212` and `HelperFileLooker.swift:15`
+   to say that a folder is opened by its path. This withdraws that promise for folders. Recommended: the program gains
+   nothing, and a clicked tab follows its path like any other.
+2. Hold the first use to the checked folder's identity. The File Explorer's listing already takes an expected folder.
+   The terminal hands libghostty a path, so it could only compare the shell's folder after the start. This is the
+   complete option.
+3. Check again just before the pane is made. The gap gets shorter and stays.
