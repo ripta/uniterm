@@ -233,3 +233,4 @@
 | [20261228-a-package-test-run-can-test-the-old-ghostty](20261228-a-package-test-run-can-test-the-old-ghostty.md) | A package test run can test the old Ghostty after a patch changes, since SwiftPM does not link again | open |
 | [20261228-a-terminal-and-the-app-can-wait-on-each-others-full-queues](20261228-a-terminal-and-the-app-can-wait-on-each-others-full-queues.md) | A terminal and the app can wait on each other's full queues, which hangs the app (traced, not reproduced) | open |
 | [20261228-a-data-pane-does-not-say-that-the-open-files-together-reached-the-memory-limit](20261228-a-data-pane-does-not-say-that-the-open-files-together-reached-the-memory-limit.md) | A data pane does not say that the open files together reached the memory limit | open |
+| [20261228-a-one-line-text-tab-says-1-lines](20261228-a-one-line-text-tab-says-1-lines.md) | A one-line Markdown file says "1 lines" in the status bar, and a one-character file "1 characters" (traced) | open |
