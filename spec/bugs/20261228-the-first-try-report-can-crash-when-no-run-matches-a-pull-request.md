@@ -5,8 +5,8 @@
 
 ## Observed
 
-`main` in `scripts/ci-first-try-report.py` takes `statistics.median` of the share each pull request would skip whenever it
-has package test times. With no matched pull request the list is empty, and `statistics.median` raises
+`main` in `scripts/ci-first-try-report.py` takes `statistics.median` of the share each pull request would skip,
+whenever it has package test times. With no matched pull request the list is empty, and `statistics.median` raises
 `StatisticsError`. The report ends in a traceback, after most of its lines are printed.
 
 ## Who hits it
