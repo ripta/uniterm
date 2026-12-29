@@ -1,6 +1,7 @@
 # Open With lists the applets after the winner in declaration order, not by specificity and rank
 
 **Status:** open
+**Estimate:** small; no open design decisions
 
 ## Observed
 
@@ -35,3 +36,24 @@ This needs a design call between two behaviors.
 2. Keep declaration order and correct the comment. The chooser stays as it is, and the order carries no meaning.
 
 UTERM-087 adds a second alternate claim on folders, so the order will show to users once it lands.
+
+## Triage 2026-12-28
+
+Reproduced by a run in the VM. `testCandidatesListEveryDeclaringAppletWithTheLikeliestFirst` passes, and it asserts
+`map, data, table` for GeoJSON. `data` claims text and `table` claims JSON. JSON is the more specific of the two, so the
+comment's order is `map, table, data`.
+
+No shipped type shows the difference today, by reading the declarations in `Sources`. Only folders have three
+claimants, and all three claim `public.folder` itself. Two claimants have only one order. The "once it lands" line
+above does not hold: the File Explorer's folder claim has landed and changes no order.
+
+The design call under "Fix" is settled by the code's own docs. `candidates` and `OpenWithModel.candidates` both say the
+likeliest comes first, and `candidates` says the rest follow by specificity and rank. The fix restores that.
+
+- Order: take `best` of the remaining claims, append its applets, drop their claims, and repeat. This is the router's
+  own rule, so no second ordering exists.
+- Equal claims: they keep declaration order, as the winners do today.
+- An applet with several claims is listed once, at its best claim.
+
+The fix touches `FileRouting/FileRouter.swift` and `Tests/FileRoutingTests/FileRouterTests.swift`. The test named above
+asserts the wrong order, so its expected list changes.
