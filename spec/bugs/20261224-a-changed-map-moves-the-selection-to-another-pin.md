@@ -2,7 +2,8 @@
 
 **Status:** open
 **Observed:** 2026-12-24
-**Estimate:** small; no open design decisions
+**Estimate:** medium; one open design decision, how a pin is recognized as the same one after an edit. See "Critique on
+2026-12-28".
 
 ## Observed
 
@@ -68,3 +69,28 @@ removing a pin the user did not choose intended.
   the same and only its position differs, the pin now there, which is an edit of it. Else select nothing.
 - Select after the list is filled, or select the list's row afterwards, so the two agree
   (`UTERM-016`: a pin selected on the map is selected in the list).
+
+## Critique on 2026-12-28
+
+A second reader traced the estimate through the code and ran nothing. The bug holds, and so do two of its decisions:
+nothing is selected once the selected pin is removed, and the pin list is selected after it is filled.
+
+The rule that matches old pins to new ones by content does not hold. It can still select a pin nobody chose:
+
+- The last pin has the stored ID `bus/1` and is selected. A program calls `set-pins` with the prefix `bus` and only
+  `bus/2`. The count is the same and only that position differs, so the rule selects `bus/2`.
+- Two quick edits reach the map as one change. Removing the last pin and adding another looks like an edit in place.
+
+It also drops the selection when the user relabels one member of a MultiPoint, since that member moves to the end.
+
+### Options
+
+1. **Carry each pin's identity through the edit (recommended by the critique).** The patcher knows which features and
+   members an edit cuts, changes, or appends. It returns a map from old positions to new ones. Undo registers the inverse,
+   and the maps are combined until the next redraw. A change with no map selects nothing. By the trace it covers every
+   case here, and nobody has built a prototype. It touches the patcher, the undo path, and the read path.
+2. **A narrower match by content.** When the old pin had a stored ID that is gone, select nothing. Accept a changed pin
+   in place only when exactly one edit happened since the last redraw, and it added and removed nothing. It never picks
+   a wrong pin in the cases above, and it drops the selection more often.
+
+"Undo and redo swap whole documents" is no reason against option 1. The map is known when the undo step is made.
