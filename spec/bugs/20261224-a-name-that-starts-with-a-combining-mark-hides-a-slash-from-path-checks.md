@@ -2,7 +2,8 @@
 
 **Status:** open
 **Observed:** 2026-12-24
-**Estimate:** medium; no open design decisions
+**Estimate:** large; about 25 files in over a dozen targets. No open design decision, but the size needs a plan. See
+"Critique on 2026-12-28".
 
 ## Observed
 
@@ -84,3 +85,22 @@ Not verified: `ControllerDescriptor` judges coverage with `plainComponents`. By 
 
 Regression tests: `ProtectedLocations` through `plainComponents` in `PathRelativePartTests`, the `/dev` link and the
 absolute name in `ConfinedFileTests`, and the home-folder open in `ScopedLookupOpenTests`.
+
+## Critique on 2026-12-28
+
+A second reader traced the estimate through the code and ran nothing. The bug holds. The fix is larger than the triage
+said, and its list of sites had gaps.
+
+- The search has to include `hasPrefix(x + "/")`. That form is in `ControllerPolicyFile.swift`, `LinkedFolders.swift`,
+  `HostLaunchScope.allows` in `ControllerDescriptor.swift`, and `ProtectedLocations.swift`.
+- A fix of the splitter alone breaks something that works. An approval of `/a/link/<mark>b`, where `link` is a link, would
+  record `/a/link`. The next read of the policy file would then find the entry unreadable, and the approval would stop
+  working. The regression tests need an approval of a marked folder behind a link that survives a write and a read.
+- `ExecPackageRun.plain` has to change together with `PathComparison.plainComponents`. Otherwise a start folder with a
+  hidden `..` drops the driver's whole declared read scope.
+- `/approved/../<mark>x` does count as inside `/approved` in the text checks. By the code, no read or launch follows
+  without a question, since the lookups compare real paths or refuse. The approval sheet can still name such a folder.
+
+A narrower fix would close the hole in protected places: `SourceAccess`, `ScopedLookupOpen`,
+`HelperImageFolderLookup`, `ExecPackageRun`, `HostLaunchScope`, and the `ControllerTrust` sites. It would leave a viewer on
+a marked file in a linked folder without live refresh, and marked names directly in `/` refused.
