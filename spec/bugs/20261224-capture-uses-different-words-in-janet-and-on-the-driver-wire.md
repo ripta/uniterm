@@ -1,7 +1,8 @@
 # Capture uses different words in Janet and on the driver wire
 
 **Status:** open
-**Validation:** traced in the code, not run in the app
+**Estimate:** large, since it renames message types and a value in the driver wire, a published interface. The words
+and the default are chosen below. No design decision with two equal options is left.
 **Observed:** 2026-12-24
 
 ## Observed
@@ -30,14 +31,14 @@ An author who learned capture in one interface cannot carry the words to the oth
 
 Paths are under `Packages/UnitermKit/Sources/`, except those that start with `docs/`.
 
-- `CJanet/uniterm_janet.c`, lines 1979-1986: `capture` reads `:of` as `:tab`, `:pane`, or `:full-page`. Line 1974
+- `CJanet/uniterm_janet.c`, lines 1976-1990: `capture` reads `:of` as `:tab`, `:pane`, or `:full-page`. Line 1974
   sets `:tab` as the default.
 - `ExecDriver/ExecCaptureWire.swift`, lines 4-13: the wire spells the targets `content`, `pane`, and `full-page`.
 - `ExecDriver/ExecProtocol.swift`, lines 486-487: a `capture` frame whose `of` is missing, or is none of the three,
   is refused with "its of is not content, pane, or full-page".
 - `ScriptWire/ScriptCallTable.swift`, lines 82-83: the Janet functions are `read-capture` and `discard-capture`.
 - `ExecDriver/ExecProtocol.swift`, lines 495 and 506: the driver's frames are `read-result` and `discard`.
-- `docs/scripting.md`, lines 596, 607, and 612, documents the driver's words. Lines 791-793 list the Janet functions.
+- `docs/scripting.md`, lines 704, 717, and 722, documents the driver's words. Lines 901-903 list the Janet functions.
 
 ## Repro
 
@@ -46,6 +47,26 @@ From an exec driver, send `{"type":"capture","id":1,"pane":"p:...","of":"tab"}`,
 Expected: a capture of the selected tab's content.
 
 Actual: the frame is refused with "its of is not content, pane, or full-page".
+
+## Is it a bug?
+
+Yes. `docs/interface-guidelines.md`, line 112, says a driver's message is not a second vocabulary. Line 117 says a
+capture names what it captures as `tab`, `pane`, or `full-page`, and that one that names nothing captures the tab.
+ADR-17 P3 says one thing keeps one name in these interfaces. The driver wire breaks all of these. Driver authors hit it
+in the shipped app. The refusal is loud and `docs/scripting.md` documents the driver's words as they are, so nothing
+is lost.
+
+The case for intent is that UTERM-055 "The frames' fields" settled these words for the exec frames, in the style of the
+other exec command frames, and that `content` says it leaves out the applet's chrome. It does not hold. That rationale
+is about field sets and never argues for a second word. The guideline is later and states the opposite.
+
+Checked on 2026-12-29 with a temporary package test in the VM, since removed:
+
+- Ran: a `capture` frame with `"of":"tab"` is refused with "its of is not content, pane, or full-page".
+- Ran: a `capture` frame with no `of` is refused the same way.
+- Ran: the message types `read-capture` and `discard-capture` are refused as unknown.
+- Ran: the existing `ExecCaptureFramesTests` and `ScriptCaptureJanetTests` pass.
+- Traced only: that a refused frame ends the driver, and the script side's default.
 
 ## Fix
 
@@ -68,3 +89,17 @@ Chosen 2026-12-24: both interfaces use the script's words. The driver side chang
   `full-page`.
 - Reading a chunk is `read-capture` in both, and freeing the handle is `discard-capture`.
 - `of` has a default in both. A capture that names nothing captures the tab.
+
+For the fix:
+
+- `read-result` and `discard` join `ExecRetired` in `ExecDriver/ExecProtocol.swift` as retired message types. That
+  list's comment states the rule: the changed thing takes a new name, and its old name is added there.
+- `"of":"content"` is a value, which that list does not hold. The refusal already names the values that work.
+- The read hold matches the name `read-result`, at `ExecDriver/ExecDriverChannel.swift` line 596 and
+  `ExecProtocol.heldCommands`. A renamed frame must still be held. The browser's `read-result` command keeps its name
+  and its hold.
+- With a default, a `capture` frame that names a pane and neither `of` nor `tab` is a tab capture with no tab. It is
+  answered with `bad-argument`, as such a frame with `of` is today.
+
+[20261224-some-messages-say-pane-and-window-where-the-rest-say-pane-id](20261224-some-messages-say-pane-and-window-where-the-rest-say-pane-id.md)
+renames `pane` and `tab` in the same `capture` frame.
