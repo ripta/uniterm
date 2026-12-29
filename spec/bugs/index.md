@@ -232,3 +232,4 @@
 | [20261228-a-map-save-can-aim-at-another-saves-staged-file](20261228-a-map-save-can-aim-at-another-saves-staged-file.md) | A map save can aim at another save's staged file (traced, not reproduced) | open |
 | [20261228-a-package-test-run-can-test-the-old-ghostty](20261228-a-package-test-run-can-test-the-old-ghostty.md) | A package test run can test the old Ghostty after a patch changes, since SwiftPM does not link again | open |
 | [20261228-a-terminal-and-the-app-can-wait-on-each-others-full-queues](20261228-a-terminal-and-the-app-can-wait-on-each-others-full-queues.md) | A terminal and the app can wait on each other's full queues, which hangs the app (traced, not reproduced) | open |
+| [20261228-a-data-pane-does-not-say-that-the-open-files-together-reached-the-memory-limit](20261228-a-data-pane-does-not-say-that-the-open-files-together-reached-the-memory-limit.md) | A data pane does not say that the open files together reached the memory limit | open |
