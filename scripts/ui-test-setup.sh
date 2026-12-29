@@ -30,7 +30,7 @@ export PATH="$PATH:/opt/homebrew/bin"
 
 # shellcheck source=scripts/ui-test-vm-pool.sh
 source "$root/scripts/ui-test-vm-pool.sh"
-vm="${UNITERM_UI_VM:-$ui_test_first_vm}"
+vm="$ui_test_first_vm"
 building="$vm-setup"
 
 die() {

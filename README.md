@@ -130,9 +130,10 @@ A second run waits while the VM is busy. To let two runs go at once, add a secon
 `uniterm-ui2` that is already there. The clone shares its disk blocks at first, and grows as the two builds drift apart.
 Each VM takes 8 GB of memory while it runs. `UI_TEST_VMS=1` goes back to one VM.
 
-`~/.local/state/uniterm/ui-test-vms` lists the VMs a run may use. A run takes a free one, and prefers the one its
-checkout used last, whose build is warm. It waits when all are busy. `UNITERM_UI_VM=uniterm-ui2` names one VM for a run.
-macOS runs two macOS VMs at most, so a third would not help, and a run fails to start while two others are running.
+`~/.local/state/uniterm/ui-test-vms` lists the VMs a run may use. A run takes the first free one in that order, and
+waits only when all are busy. No run can ask for a particular VM, since it would then wait for a busy one while another
+is free. macOS runs two macOS VMs at most, so a third would not help, and a run fails to start while two others are
+running.
 
 The result bundle, the logs, and any crash reports from a VM run land in `.build/ui-test-vm/<VM>`, which the next run
 in that VM replaces. The run prints the folder when it ends.

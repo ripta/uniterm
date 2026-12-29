@@ -5,9 +5,7 @@ import SourceAccess
 
 #if DEBUG
   /// A viewer that reads files a controller names. A file command takes a path and answers with
-  /// the file's text. A folder command takes a folder and opens every member through the host's
-  /// checked open, as a slideshow source does. The applet never sees a path, only what the host
-  /// opened for it.
+  /// the file's text. The applet never sees a path, only what the host opened for it.
   @MainActor
   public final class PathsFixture: FixtureApplet, AppletCommandHandling, UserFileSourcing {
     public nonisolated static let typeID = "fixture-paths"
@@ -25,11 +23,6 @@ import SourceAccess
             "paths": .init(.array(of: .path(maxBytes: 1024), maxCount: 8))
           ]),
           example: .object(["paths": .array([.string("/Users/me/notes/a.txt")])])),
-        AppletMessageSchema(
-          name: "read-folder",
-          summary: "Reads every member of a folder. It changes nothing, so it may wait.",
-          arguments: AppletObjectSchema(["path": .init(.path(maxBytes: 1024))]),
-          example: .object(["path": .string("/Users/me/notes")]), mayWait: true),
         AppletMessageSchema(
           name: "show-images",
           summary: "Keeps a read of the images below a base folder in the run's input folder.",
@@ -109,34 +102,6 @@ import SourceAccess
         for name in names { texts.append(.string(try text(of: command.opened[name]!))) }
 
         return .immediate(.object(["texts": .array(texts)]))
-
-      case "read-folder":
-        guard let folder = command.opened["path"], case .folder = folder.kind else {
-          throw AppletCommandError(.badArgument, "that is not a folder")
-        }
-
-        // Listing and opening members read the disk, so they run off the main thread and the
-        // reply waits for them.
-        let reply = PendingReply()
-
-        Task { @MainActor in
-          var read: [JSONValue] = []
-          var refused: [JSONValue] = []
-
-          for name in await folder.memberNames() {
-            switch await folder.openMember(named: name) {
-            case .success(let member):
-              if case .file = member.kind { read.append(.string(name)) }
-
-            case .failure:
-              refused.append(.string(name))
-            }
-          }
-
-          reply.complete(.object(["read": .array(read), "refused": .array(refused)]))
-        }
-
-        return .pending(reply)
 
       case "seen":
         return .immediate(.object(["arguments": .object(lastArguments)]))

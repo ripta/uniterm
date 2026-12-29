@@ -7,6 +7,7 @@ import Foundation
 import ProcessInspection
 import ProcessTestSupport
 import SourceAccess
+import SourceTestSupport
 import StatusKit
 import XCTest
 
@@ -1205,7 +1206,7 @@ final class ExecDriverChannelTests: XCTestCase {
         var opened: [String: Result<OpenedPath, ScopedOpenError>] = [:]
 
         for (name, path) in named {
-          opened[name] = ScopedOpen.open(path: path, in: scope)
+          opened[name] = scopedOpen(path, in: scope)
         }
 
         return CommandReads(opened: opened, access: { ReadAccess(scope: scope) })

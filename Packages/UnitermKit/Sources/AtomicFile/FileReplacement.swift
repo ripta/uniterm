@@ -1,6 +1,7 @@
 import Foundation
 
-/// Writes a file a person chose, so a crash or a failed write leaves the old file whole.
+/// Writes a file a person chose, so a crash or a failed write leaves the old file whole. The new
+/// file is flushed and measured before it takes the old one's place.
 ///
 /// This differs from `AtomicFile.write`, which makes a private file for the app's own state. A
 /// person's file keeps its permissions and other metadata when it is replaced, and a new file gets
@@ -120,6 +121,46 @@ public enum FileReplacement {
     fileprivate var isEmptyFile: Bool { mode & UInt32(S_IFMT) == UInt32(S_IFREG) && size == 0 }
   }
 
+  /// A new file that is not the size of what was written to it, which takes no one's place.
+  public struct NotWhole: Error, LocalizedError, Equatable, Sendable {
+    public var errorDescription: String? {
+      "The new file was not written whole, so nothing was replaced. Try again."
+    }
+  }
+
+  /// Puts the new file's bytes on its drive before it takes a name, so a crash or a power cut leaves
+  /// the name on the old file or on the whole new one. It also brings out a write that a share
+  /// refused late.
+  ///
+  /// `F_FULLFSYNC` is not used. It also waits for the drive to empty its cache, which makes a save
+  /// last sooner and costs far more. The barrier keeps the bytes ahead of the rename, and that is
+  /// what keeps the file whole.
+  static func flushToDrive(
+    _ descriptor: Int32, syncing sync: (Int32) -> Int32 = { fsync($0) }
+  ) throws {
+    while sync(descriptor) != 0 {
+      if errno == EINTR { continue }
+
+      // A volume that has no flush saved before there was one here.
+      if [ENOTSUP, EOPNOTSUPP, ENOSYS, EINVAL].contains(errno) { break }
+
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+
+    // A volume with no barrier, as a network share has none, keeps the plain flush.
+    if fcntl(descriptor, F_BARRIERFSYNC) != 0, [EIO, ENOSPC, EDQUOT].contains(errno) {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+  }
+
+  /// Throws unless the file holds as many bytes as were written to `handle`.
+  private static func requireWhole(_ handle: FileHandle) throws {
+    var status = stat()
+
+    guard fstat(handle.fileDescriptor, &status) == 0, try handle.offset() == UInt64(status.st_size)
+    else { throw NotWhole() }
+  }
+
   /// Moves a file to a name only while nothing is there. Returns 0, or the error number.
   typealias ExclusiveRename = @Sendable (_ from: URL, _ to: URL) -> Int32
 
@@ -184,6 +225,7 @@ public enum FileReplacement {
     to url: URL, over expected: Expected, replacingIf mayReplace: () -> Bool,
     renaming rename: ExclusiveRename = exclusiveRename,
     overClaim replaceClaim: ExclusiveRename = plainRename, waiting: () -> Void = {},
+    flushing flush: (Int32) throws -> Void = { try flushToDrive($0) },
     _ fill: (FileHandle) throws -> Void
   ) -> Result<Void, any Error> {
     let manager = FileManager.default
@@ -197,6 +239,8 @@ public enum FileReplacement {
 
       do {
         try fill(handle)
+        try flush(handle.fileDescriptor)
+        try requireWhole(handle)
         try handle.close()
       } catch {
         try? handle.close()

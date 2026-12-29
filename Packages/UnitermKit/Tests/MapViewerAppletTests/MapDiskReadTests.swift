@@ -23,6 +23,8 @@ struct MapReadRig {
   let host = RecordingHost()
   let file: URL
   let asked = OSAllocatedUnfairLock(initialState: [String]())
+  /// Set to hold every later look at a path until the gate is released.
+  let lookGate = OSAllocatedUnfairLock(initialState: LookupGate?.none)
 
   var tab: MapTab { applet.selected }
 
@@ -35,6 +37,15 @@ struct MapReadRig {
     var lookups = SourceLookups.testing()
 
     lookups.watching = looking
+
+    let look = lookups.look
+    let lookGate = lookGate
+
+    lookups.look = { path, ask in
+      if let gate = lookGate.withLock({ $0 }) { await gate.wait() }
+
+      return await look(path, ask)
+    }
 
     if let folders { lookups.folders = folders }
 
@@ -180,6 +191,215 @@ final class MapDiskReadTests: XCTestCase {
 
     await held.release()
     await applet.opening?.value
+  }
+
+  /// Catches a save that waits on a drive, before or during its write, and says nothing.
+  func testASaveThatWaitsForItsDriveSaysWhichOne() async throws {
+    let rig = try await MapReadRig(self)
+    let words = "Waiting for \u{201C}share\u{201D}."
+
+    rig.reads.askLookups { _ in .named("share") }
+    rig.tab.readWait.patience = {}
+    await rig.addPin()
+
+    let reading = LookupGate()
+    let writing = LookupGate()
+    let write = rig.tab.writeFile
+
+    rig.tab.readOnDisk = { _, read in
+      await reading.wait()
+
+      return await read()
+    }
+    rig.tab.writeFile = { bytes, url, expected, mayReplace in
+      await writing.wait()
+
+      return await write(bytes, url, expected, mayReplace)
+    }
+
+    let saved = Task { await rig.tab.save() }
+
+    await rig.until { rig.tab.readWait.text == words }
+    await reading.release()
+
+    for _ in 0..<2000 where await writing.arrived == 0 { await Task.yield() }
+
+    await rig.until { rig.tab.readWait.text == words }
+    await writing.release()
+
+    let wrote = await saved.value
+
+    XCTAssertTrue(wrote)
+    XCTAssertNil(rig.tab.readWait.text)
+    await rig.quiet()
+  }
+
+  /// Holds the write of `url` until the gate is released, and gives the gate.
+  private func holdWrite(of rig: MapReadRig, to url: URL) -> HeldStep {
+    let gate = HeldStep()
+    let write = rig.tab.writeFile
+    let held = url.lastPathComponent
+
+    rig.tab.writeFile = { bytes, url, expected, mayReplace in
+      if url.lastPathComponent == held { await gate.wait() }
+
+      return await write(bytes, url, expected, mayReplace)
+    }
+
+    return gate
+  }
+
+  /// Catches words of a save that stay over the map after Stop Saving, or after the tab closed,
+  /// while the write they spoke of is still on its way.
+  func testTheWordsOfASaveEndWithItWhileItsWriteIsStillOut() async throws {
+    for end in ["stop", "close"] {
+      let rig = try await MapReadRig(self)
+
+      rig.reads.askLookups { _ in .named("share") }
+      rig.tab.readWait.patience = {}
+      await rig.addPin()
+
+      let writing = holdWrite(of: rig, to: rig.file)
+      let tab = rig.tab
+      let saving = Task { await tab.save() }
+
+      await writing.entered()
+
+      await rig.until { tab.readWait.text == "Waiting for \u{201C}share\u{201D}." }
+
+      let work = tab.saveWork
+
+      if end == "stop" { tab.stopSaves() } else { rig.applet.close() }
+
+      XCTAssertNil(tab.readWait.text, end)
+      await writing.open()
+
+      for task in work { await task.value }
+
+      _ = await saving.value
+      XCTAssertNil(tab.readWait.text, end)
+      await rig.quiet()
+    }
+  }
+
+  /// Catches words of a save that stay over the file a Save As gave the tab.
+  func testTheWordsOfASaveEndWhenASaveAsReplacesIt() async throws {
+    let rig = try await MapReadRig(self)
+    let other = rig.scratch.url.appendingPathComponent("other.geojson")
+
+    rig.reads.askLookups { _ in .named("share") }
+    rig.tab.readWait.patience = {}
+    rig.applet.chooseSaveLocation = { _, _ in other }
+    await rig.addPin()
+
+    let writing = holdWrite(of: rig, to: rig.file)
+    let saving = Task { await rig.tab.save() }
+
+    await writing.entered()
+    await rig.until { rig.tab.readWait.text != nil }
+
+    let work = rig.tab.saveWork
+    let savedAs = await rig.tab.saveAs()
+
+    XCTAssertTrue(savedAs)
+    await rig.until { rig.tab.readWait.text == nil }
+    await writing.open()
+
+    for task in work { await task.value }
+
+    _ = await saving.value
+    await rig.quiet()
+  }
+
+  /// Catches a Save As that says nothing while the drive has not answered for the chosen name.
+  func testASaveAsThatWaitsToSeeItsTargetSaysWhichDrive() async throws {
+    let rig = try await MapReadRig(self)
+    let other = rig.scratch.url.appendingPathComponent("other.geojson")
+    let gate = HeldStep()
+
+    rig.reads.askLookups { _ in .named("share") }
+    rig.tab.readWait.patience = {}
+    rig.applet.chooseSaveLocation = { _, _ in other }
+    rig.tab.seenFile = { url in
+      await gate.wait()
+
+      return await FileReplacement.seen(at: url)
+    }
+    await rig.addPin()
+
+    let saving = Task { await rig.tab.saveAs() }
+
+    await gate.entered()
+    await rig.until { rig.tab.readWait.text == "Waiting for \u{201C}share\u{201D}." }
+    await gate.open()
+
+    let saved = await saving.value
+
+    XCTAssertTrue(saved)
+    XCTAssertNil(rig.tab.readWait.text)
+    await rig.quiet()
+  }
+
+  /// Catches a save that says its wait once for the read and again for the write.
+  func testOneSaveIsOneWait() async throws {
+    let rig = try await MapReadRig(self)
+    let waits = OSAllocatedUnfairLock(initialState: 0)
+
+    rig.reads.askLookups { _ in .named("share") }
+    rig.tab.readWait.patience = { waits.withLock { $0 += 1 } }
+    await rig.addPin()
+
+    let saved = await rig.tab.save()
+
+    XCTAssertTrue(saved)
+
+    for _ in 0..<100 { await Task.yield() }
+
+    XCTAssertEqual(waits.withLock { $0 }, 1)
+    await rig.quiet()
+  }
+
+  /// Catches words that blame the drive for a Revert that has its bytes and waits to parse them.
+  func testTheWordsOfARevertEndOnceTheFileIsRead() async throws {
+    let rig = try await MapReadRig(self)
+    let gate = rig.applet.loadGate
+
+    rig.reads.askLookups { _ in .named("share") }
+    await rig.addPin()
+
+    var patiences = 0
+
+    rig.tab.readWait.patience = { patiences += 1 }
+
+    for _ in 0..<gate.limit { gate.request(isSelected: { false }, admitted: {}) }
+
+    rig.tab.revert()
+    await rig.until { gate.waitingCount == 1 && patiences > 0 }
+    XCTAssertNil(rig.tab.readWait.text, "the words blame the drive for the parse's wait")
+
+    for _ in 0..<gate.limit { gate.leave() }
+
+    await rig.applet.opening?.value
+    await rig.quiet()
+  }
+
+  /// Catches a Revert that keeps the old map and says nothing while its lookup gets no answer.
+  func testARevertThatWaitsForItsLookupSaysWhichDrive() async throws {
+    let rig = try await MapReadRig(self)
+
+    rig.reads.askLookups { _ in .named("share") }
+    rig.tab.readWait.patience = {}
+    await rig.addPin()
+
+    let gate = LookupGate()
+    rig.lookGate.withLock { $0 = gate }
+    rig.tab.revert()
+
+    await rig.until { rig.tab.readWait.text == "Waiting for \u{201C}share\u{201D}." }
+    await gate.release()
+    await rig.applet.opening?.value
+    await rig.until { rig.tab.readWait.text == nil }
+    await rig.quiet()
   }
 
   /// Catches a read that takes a refusal for a missing file, or a missing one for a refusal.

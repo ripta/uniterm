@@ -82,6 +82,9 @@ final class MapTab: ViewerTab {
   /// new control generation, and when the tab drops its document.
   private(set) lazy var listings = MapPinListings(currentPath: { [weak self] in self?.record.path })
 
+  /// The files the tab's reads opened, which a program is judged by beside the tab's path.
+  let readTrail = ReadTrail()
+
   private(set) var opening: Task<Void, Never>?
   private var openGeneration = 0
 
@@ -316,6 +319,11 @@ final class MapTab: ViewerTab {
 
   /// Reads the file for Save's check and the change checks. Tests replace it to hold the read open.
   var readOnDisk: MapDiskReader = { _, read in await read() }
+
+  /// What a Save As finds at the name its panel gave. A test replaces it.
+  var seenFile: @Sendable (URL) async -> FileReplacement.Expected = {
+    await FileReplacement.seen(at: $0)
+  }
 
   /// True while a check of the file could not be done. It runs at the next watch report, Reload,
   /// keyboard arrival, or save.
@@ -910,7 +918,8 @@ final class MapTab: ViewerTab {
   /// A tab may close, or its load may be replaced, while it waits. `isCurrent` is asked once the
   /// bytes are here, so a stale load parses nothing. The result is nil then.
   private func readMap(
-    _ source: SourceFile, at file: URL, as kind: ReadKind, isCurrent: () -> Bool
+    _ source: SourceFile, at file: URL, as kind: ReadKind, isCurrent: () -> Bool,
+    onRead: (@MainActor () -> Void)? = nil
   ) async -> MapDocumentRead? {
     guard let reads = pane?.sources.reads else { return nil }
 
@@ -922,6 +931,9 @@ final class MapTab: ViewerTab {
 
     defer { if holdsSlot { gate?.leave() } }
 
+    let trail = readTrail
+    let shown = [path, source.url.path]
+
     let found: Result<Data, GeoJSONFileError>
 
     do {
@@ -930,11 +942,16 @@ final class MapTab: ViewerTab {
           source, as: kind, isSelected: { [weak self] in self?.isSelectedTab ?? false },
           waiting: driveWaiting,
           { checked, turn in
-            RegularFile.readAll(
+            trail.note(checked, for: shown)
+
+            return RegularFile.readAll(
               checked, path: path, limit: limits.maxBytes, into: held,
               isCancelled: { turn.isCancelled })
           },
           then: { read in
+            // The drive's part is over. What is left waits for a slot and parses.
+            onRead?()
+
             if case .success = read {
               try await gate?.enter(isSelected: { [weak self] in self?.isSelectedTab ?? false })
               holdsSlot = true
@@ -1279,6 +1296,10 @@ final class MapTab: ViewerTab {
   /// way still says when it fails, and a stopped one that landed says so.
   func shutDown() {
     closed = true
+
+    // Nobody sees the map of a closed tab, so its saves say nothing over it from now on.
+    for run in runs { run.endWait() }
+
     defer {
       resumeSettleWaiters()
       resumeSaveWaiters()
@@ -2140,6 +2161,8 @@ extension MapTab {
     var refused: RefusedWrite?
 
     while true {
+      sayWait(on: path, for: run)
+
       let answer = await readBeforeSave(path, for: run)
       let target: (url: URL, expected: FileReplacement.Expected)?
       var onDisk: Data?
@@ -2212,7 +2235,7 @@ extension MapTab {
         // Nothing at the name is a removed file, with nothing to revert to. A file that is there
         // and cannot be read is a changed one.
         let resolve = expected == .nothing ? pane.resolveRemoved : pane.resolveConflict
-        let choice = await prompting { await resolve(self.displayName, pane.window) }
+        let choice = await prompting(run) { await resolve(self.displayName, pane.window) }
 
         guard !run.ticket.isStopped else { return false }
 
@@ -2273,6 +2296,11 @@ extension MapTab {
     return (url, .unreadable(stamp))
   }
 
+  /// A closed tab's save goes on with no words, since nothing is left to show them.
+  private func sayWait(on path: String, for run: MapSaveRun) {
+    if !closed { run.waits { waitingOnDrive(path) } }
+  }
+
   private func performSaveAs(_ run: MapSaveRun) async -> Bool {
     guard let pane else { return false }
 
@@ -2310,12 +2338,14 @@ extension MapTab {
       suggestedName: suggested, folder: folder, message: "Save \u{201C}\(displayName)\u{201D}",
       contentTypes: [UTType("public.geojson") ?? .json])
 
-    let chosen = await prompting { await pane.chooseSaveLocation(request, pane.window) }
+    let chosen = await prompting(run) { await pane.chooseSaveLocation(request, pane.window) }
 
     guard !run.ticket.isStopped, let url = chosen else { return false }
 
     // The panel's Replace question covered the file that is there now, and no later one.
-    var expected = await FileReplacement.seen(at: url)
+    sayWait(on: url.path, for: run)
+
+    var expected = await seenFile(url)
 
     guard !run.ticket.isStopped else { return false }
 
@@ -2323,7 +2353,7 @@ extension MapTab {
     let revision = revision
     let bytes = captured ?? GeoJSONPatcher.emptyDocument
 
-    guard await readAccepts(captured, revision: revision) else { return false }
+    guard await readAccepts(captured, revision: revision, for: run) else { return false }
     guard !run.ticket.isStopped else { return false }
 
     writing: while true {
@@ -2335,7 +2365,8 @@ extension MapTab {
       case .targetChanged(let write): refused = write
       }
 
-      expected = await FileReplacement.seen(at: url)
+      sayWait(on: url.path, for: run)
+      expected = await seenFile(url)
 
       guard !run.ticket.isStopped else { return false }
       guard !closed else {
@@ -2353,7 +2384,7 @@ extension MapTab {
 
       pane.select(self)
 
-      let choice = await prompting {
+      let choice = await prompting(run) {
         await pane.resolveTaken(url.lastPathComponent, pane.window)
       }
 
@@ -2409,7 +2440,11 @@ extension MapTab {
 
   /// Runs a question or panel of the save's own, with the host told around it, so a wait for this
   /// save stays out of its way.
-  private func prompting<Answer>(_ ask: () async -> Answer) async -> Answer {
+  private func prompting<Answer>(
+    _ run: MapSaveRun, _ ask: () async -> Answer
+  ) async -> Answer {
+    run.endWait()
+
     guard let pane, let host = pane.host else { return await ask() }
 
     host.applet(pane, savePrompting: true)
@@ -2463,7 +2498,9 @@ extension MapTab {
   /// main thread. With none running, it reads the snapshot on its own, and never waits on a read
   /// of other bytes, so a stream of edits cannot hold Save back. A refusal is reported, and it
   /// stops the write.
-  private func readAccepts(_ bytes: Data?, revision: Int) async -> Bool {
+  private func readAccepts(
+    _ bytes: Data?, revision: Int, for run: MapSaveRun? = nil
+  ) async -> Bool {
     guard let bytes else { return true }
 
     if accepted?.revision == revision || accepted?.bytes == bytes { return true }
@@ -2475,6 +2512,9 @@ extension MapTab {
     } else {
       read = startRead(of: bytes, revision: revision)
     }
+
+    // This read is of the map's own bytes, and waits on no drive.
+    run?.endWait()
 
     let outcome = await read.value
 
@@ -2514,7 +2554,11 @@ extension MapTab {
     let ticket = run.ticket
     let name = url.lastPathComponent
 
-    switch await writeFile(bytes, url, expected, { ticket.mayReplace() }) {
+    sayWait(on: url.path, for: run)
+
+    let written = await writeFile(bytes, url, expected, { ticket.mayReplace() })
+
+    switch written {
     case .success:
       // A save that a Save As left behind, or a write for a file the tab has since moved off, says
       // nothing of the file the tab shows now.
@@ -2627,9 +2671,19 @@ extension MapTab {
 
   /// What the file at `path` holds now, by a read that takes its turn on the drive.
   func readDisk(_ path: String, as kind: ReadKind) async -> MapOnDisk {
-    await readOnDisk(path) { [weak self] in
+    // A read that somebody waits for says so, through its lookup too. A renewal says nothing, and a
+    // save's own wait covers the read before it.
+    let over = kind == .renewal || kind == .beforeSave ? nil : waitingOnDrive(path)
+    defer { over?() }
+
+    return await readOnDisk(path) { [weak self] in
       await self?.diskRead(path, as: kind) ?? .withdrawn
     }
+  }
+
+  /// Says over the map that the drive of `path` has yet to answer. Call the result once it has.
+  private func waitingOnDrive(_ path: String) -> @MainActor () -> Void {
+    readWait.waitingForAnswer(from: pane?.sources.reads.driveName(of: path))
   }
 
   /// Reads the file whole, however large it has grown, since a save compares every byte.
@@ -2724,8 +2778,11 @@ extension MapTab {
     let generation = openGeneration
     let bookmark = record.bookmark
     let ask = SourceAsk(again: kind == .view, isRenewal: kind == .renewal)
+    let over = kind == .view ? waitingOnDrive(path) : nil
 
     opening = Task { [weak self] in
+      defer { over?() }
+
       guard let sources = self?.pane?.sources else { return }
 
       let resolved = await sources.resolve(
@@ -2747,7 +2804,8 @@ extension MapTab {
         let reading = SourceFile(
           source.file, rereading: sources.folders, asking: ask, budget: sources.reads.lookedFiles)
         let gated = await self.readMap(
-          reading, at: source.file, as: kind, isCurrent: { generation == self.openGeneration })
+          reading, at: source.file, as: kind, isCurrent: { generation == self.openGeneration },
+          onRead: over)
 
         guard let result = gated, generation == self.openGeneration, !self.closed else { return }
 

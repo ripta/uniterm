@@ -1100,6 +1100,12 @@ run holds, and shows it in a tab the program owns. The data viewer takes no `ope
   A tab holds at most 32 handles at once, and a closed tab ends its own.
 - A program may not read the title of a tab whose file lies outside its read scope. `list-panes` and `find-tabs` give
   such a tab an empty title, and so does a pane list for the pane's own title while that tab is selected.
+- A tab is judged by the files it really read, with links followed. A text, map, or data viewer tab, or an image
+  viewer tab on a folder, that read a file outside the scope through a link stays hidden for that path. A text, map,
+  or image viewer tab stays hidden after a file in the scope is put back there. A data viewer tab is told again once
+  another load of the path replaces its table, since the old rows are gone then. A change of sheet is not such a load.
+- For a single image, the title in `list-panes` and `find-tabs` follows the tab's path and the folder the viewer
+  listed. Captures, events, and results follow the file shown.
 - A File Explorer tab follows the same read scope, by the folder it shows. Its tab bar may title a tab with more of its
   path, to tell two folders of one name apart. A program is told the folder's own name, and a `find-tabs` title query
   matches that name only.
@@ -1212,6 +1218,9 @@ beside its terminal. The app does not bundle it. Run it with
 - An image shows a file of the user's only where the program's read scope holds the file. Otherwise the capture is
   refused with `outside-read-scope`. That includes a map that shows such a file, since the map's region is fitted to the
   file's pins and shows the file's extent. A map with no file captures whole. It shows the pins the pane holds, the user's and any program's, since both edit the same unsaved document.
+- A capture of a document is also refused with `outside-read-scope` once it has shown an image or a PDF page from a
+  file outside the scope. The refusal stays for that document's path in that tab. The user still sees the image, and
+  the program may still read the document's text and title.
 - A failure raises a struct of `:kind` and `:message`. A failure of the capture itself begins its message with the
   reason, such as `outside-tab-scope:`, which is a published name that programs may switch on.
 - A browser page whose content process waits on a dialog fails at once with `page-blocked`. That is a page under its

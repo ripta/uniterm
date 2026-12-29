@@ -4,8 +4,10 @@ import DocumentTestSupport
 import LookupWire
 import SourceAccess
 import SourceTestSupport
+import Synchronization
 import WebKit
 import XCTest
+import os
 
 @testable import TextViewerApplet
 
@@ -74,6 +76,79 @@ final class TextDriveReadTests: XCTestCase {
 
   private func rtf(_ name: String, _ body: String) throws -> URL {
     try scratch.write(name, DocumentFixtures.rtf(body: body))
+  }
+
+  /// Catches a reload that keeps the old page and says nothing while its lookup gets no answer, and
+  /// words that stay after the pane stopped waiting.
+  func testAReloadThatWaitsForItsLookupSaysWhichDrive() async throws {
+    let gate = LookupGate()
+    let held = OSAllocatedUnfairLock(initialState: false)
+    var lookups = SourceLookups.testing()
+    let look = lookups.look
+
+    lookups.look = { path, ask in
+      if held.withLock({ $0 }) { await gate.wait() }
+
+      return await look(path, ask)
+    }
+
+    let reads = DriveReads()
+    reads.askLookups { _ in .named("share") }
+
+    let applet = Harness.applet(
+      startDirectory: scratch.url.path, sources: SourceResolver(lookups: lookups, reads: reads))
+    addTeardownBlock { @MainActor in applet.close() }
+    applet.content.readWait.patience = {}
+
+    let file = try rtf("a.rtf", "a")
+    applet.addTab(opening: file, startDirectory: scratch.url.path, for: nil)
+    await settle("the file") { !applet.selected.isLoading && applet.content.readWait.text == nil }
+
+    held.withLock { $0 = true }
+    applet.selected.reload()
+
+    await settle("the words") {
+      applet.content.readWait.text == "Waiting for \u{201C}share\u{201D}."
+    }
+
+    await gate.release()
+
+    await settle("the words gone") {
+      !applet.selected.isLoading && applet.content.readWait.text == nil
+    }
+  }
+
+  /// Catches words that blame the drive for a reload that has read its file and waits to decode it.
+  func testTheWordsOfAReloadEndOnceTheFileIsRead() async throws {
+    let reads = DriveReads()
+    reads.askLookups { _ in .named("share") }
+
+    let applet = Harness.applet(
+      startDirectory: scratch.url.path,
+      sources: SourceResolver(lookups: .testing(), reads: reads))
+    addTeardownBlock { @MainActor in applet.close() }
+
+    let file = try rtf("a.rtf", "a")
+    applet.addTab(opening: file, startDirectory: scratch.url.path, for: nil)
+    await settle("the file") { !applet.selected.isLoading && applet.content.readWait.text == nil }
+
+    var isPatienceOver = false
+
+    applet.content.readWait.patience = { isPatienceOver = true }
+
+    let gate = applet.loadGate
+
+    for _ in 0..<gate.limit { gate.request(isSelected: { false }, admitted: {}) }
+
+    applet.selected.reload()
+
+    await settle("the reload at the gate") { gate.waitingCount == 1 && isPatienceOver }
+    XCTAssertNil(applet.content.readWait.text, "the words blame the drive for the decode's wait")
+    XCTAssertTrue(applet.selected.isLoading)
+
+    for _ in 0..<gate.limit { gate.leave() }
+
+    await settle("the reload") { !applet.selected.isLoading }
   }
 
   /// Catches opening words that name no drive for a file that a link leads to another drive.

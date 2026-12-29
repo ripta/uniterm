@@ -71,6 +71,9 @@ final class MapSaveRun {
   /// meanwhile, and a save that ends takes this with it.
   var waitsForFolder = false
 
+  /// Ends the words that say the save waits for a drive, while they are told.
+  private var waitOver: (@MainActor () -> Void)?
+
   private var result: Bool?
   private var waiters: [CheckedContinuation<Bool, Never>] = []
 
@@ -86,11 +89,26 @@ final class MapSaveRun {
     return await withCheckedContinuation { waiters.append($0) }
   }
 
+  /// Tells the save's wait through `say`, unless one is told already or the save has ended. One
+  /// wait covers the whole save, from the read to the write.
+  func waits(_ say: () -> @MainActor () -> Void) {
+    guard result == nil, waitOver == nil else { return }
+
+    waitOver = say()
+  }
+
+  /// Ends the words, as while the save waits for the user or for a read of its own bytes.
+  func endWait() {
+    waitOver?()
+    waitOver = nil
+  }
+
   /// Ends the save for everyone who waits. A second end does nothing.
   func end(_ outcome: Bool) {
     guard result == nil else { return }
 
     result = outcome
+    endWait()
 
     let waiting = waiters
 

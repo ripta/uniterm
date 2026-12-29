@@ -3,6 +3,7 @@ import HelperHost
 import ImageTestSupport
 import ImageViewerModel
 import ImageWire
+import ProcessTestSupport
 import XCTest
 
 @testable import ImageViewerApplet
@@ -20,6 +21,9 @@ final class HelperClientTests: XCTestCase {
 
   override func tearDown() async throws {
     for client in clients { client.shutdown() }
+
+    // XCTest keeps each test case to the end of the run, and its helpers' sockets with it.
+    clients = []
 
     try? FileManager.default.removeItem(at: folder.deletingLastPathComponent())
   }
@@ -378,19 +382,15 @@ final class HelperClientTests: XCTestCase {
   func testAHelperWhoseExitIsSlowIsReportedAsCrashed() async throws {
     var settings = Harness.settings()
 
-    settings.reaping = HelperReaping(reap: { _ in nil }, exitDelay: .milliseconds(1))
+    let held = HeldReaping()
+
+    addTeardownBlock { held.release() }
+    settings.reaping = held.reaping(exitDelay: .milliseconds(1))
 
     let (client, log) = makeClient(settings)
     client.open(try openedFile(ImageFixtures.fault("crash"), named: "crash.png", in: folder))
     await expectEventually { log.opened != nil }
 
-    let pid = try XCTUnwrap(client.processID)
-
-    addTeardownBlock {
-      var status: Int32 = 0
-
-      waitpid(pid, &status, 0)
-    }
     client.decode(maxPixel: 0, frame: 0, kind: .still)
 
     await expectEventually { log.ended != nil }

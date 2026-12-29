@@ -213,20 +213,20 @@ final class LookupHelperSandboxTests: XCTestCase {
 
   /// Catches a helper left at the limit it was started with, which about a hundred watches use up.
   func testAHelperStartedWithALowLimitHoldsHundredsOfWatches() throws {
-    var limit = rlimit()
+    // A shell lowers its own limit and then becomes the helper. The test process keeps its limit,
+    // which counts every descriptor that any earlier test still holds.
+    let lowered = folder + "/lowered"
+    let script = """
+      #!/bin/sh
+      ulimit -S -n 256 || exit 1
+      exec '\(RunningHelper.executable.path)' "$@"
 
-    XCTAssertEqual(getrlimit(RLIMIT_NOFILE, &limit), 0)
+      """
 
-    var low = limit
-    low.rlim_cur = 256
-    XCTAssertEqual(setrlimit(RLIMIT_NOFILE, &low), 0)
+    try Data(script.utf8).write(to: URL(fileURLWithPath: lowered))
+    XCTAssertEqual(chmod(lowered, 0o700), 0)
 
-    // A child gets the limit its parent has as it is spawned.
-    let spawned = Result { try RunningHelper(self) }
-
-    XCTAssertEqual(setrlimit(RLIMIT_NOFILE, &limit), 0)
-
-    let limited = try spawned.get()
+    let limited = try RunningHelper(self, executable: URL(fileURLWithPath: lowered))
 
     for request in 1...UInt64(300) {
       let file = folder + "/\(request)"

@@ -49,8 +49,9 @@ final class RunningHelper: @unchecked Sendable {
     return (products ?? URL(fileURLWithPath: ".")).appendingPathComponent("LookupHelper")
   }
 
-  init(_ test: XCTestCase, connects: Bool = true) throws {
-    process = try HelperProcess.spawn(executable: Self.executable)
+  init(_ test: XCTestCase, executable: URL = RunningHelper.executable, connects: Bool = true) throws
+  {
+    process = try HelperProcess.spawn(executable: executable)
     limitReads(process.socket)
     channel = LookupChannel(socket: process.socket)
     test.addTeardownBlock { [self] in end() }

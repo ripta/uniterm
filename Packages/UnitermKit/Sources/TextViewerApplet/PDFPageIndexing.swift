@@ -126,16 +126,19 @@ public enum PDFPageIndexer {
 
     guard size <= limit else { throw tooLarge }
 
-    if turn.isOnStartupDisk { return OpenedDocumentFile(owning: passed, path: "", size: size) }
-
     do {
-      let copy = try LocalCopy.make(
-        of: passed, path: "", size: size, limit: limit, isCancelled: { turn.isCancelled })
-
-      return OpenedDocumentFile(owning: copy.file, path: "", size: copy.size)
+      if !turn.isOnStartupDisk,
+        let copy = try LocalCopy.make(
+          of: passed, path: "", size: size, limit: limit, isCancelled: { turn.isCancelled },
+          freeSpace: turn.freeSpace)
+      {
+        return OpenedDocumentFile(owning: copy.file, path: "", size: copy.size)
+      }
     } catch FileReadError.tooLarge {
       throw tooLarge
     }
+
+    return OpenedDocumentFile(owning: passed, path: "", size: size)
   }
 
   /// The helper is untrusted, so none of its bytes reach the user's terminal. Each kind has one

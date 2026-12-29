@@ -57,6 +57,16 @@ extension TextViewerApplet {
       return
     }
 
+    // The tab whose page is drawn, and the path of the document in it. The user can switch tabs, or
+    // another file take the document's place, before the page has drawn.
+    let drawn = selected
+    let drawnPath = drawn.record.path
+
+    if let refusal = drawnRefusal(for: request, of: drawn, at: drawnPath) {
+      completion(.failure(refusal))
+      return
+    }
+
     let base: CGImage
 
     switch renderingCapture(request, { ViewCapture.image(of: source, scale: request.scale) }) {
@@ -80,8 +90,11 @@ extension TextViewerApplet {
         completion(.failure(failure))
 
       case .success(let page):
-        // The file may have been replaced while the page drew, so the scope is asked again.
-        if let refusal = self.readRefusal(for: request) {
+        // The file may have been replaced while the page drew, and an image read, so the scope is
+        // asked again.
+        if let refusal = self.readRefusal(for: request)
+          ?? self.drawnRefusal(for: request, of: drawn, at: drawnPath)
+        {
           completion(.failure(refusal))
           return
         }
@@ -98,6 +111,27 @@ extension TextViewerApplet {
           ).map { CapturedImage(image: $0, scale: request.scale) })
       }
     }
+  }
+}
+
+extension TextViewerApplet {
+  /// The refusal for a program whose read scope does not hold every file read for the page being
+  /// drawn, or nil. A document may name images above its folder or through links. Only the pixels
+  /// show them, so the program may still read the document's text and title.
+  ///
+  /// `drawn` was the path of the tab's document when the capture began. What was read for it is
+  /// judged beside what was read for the path the tab has now, since either may be in the picture.
+  fileprivate func drawnRefusal(
+    for request: CaptureRequest, of tab: TextTab, at drawn: String?
+  ) -> CaptureFailure? {
+    guard let access = request.caller.readAccess else { return nil }
+
+    let read = [drawn, tab.record.path].flatMap { path in
+      tab.readTrail.realPaths(of: path) + tab.imageTrail.realPaths(of: path)
+    }
+
+    return read.allSatisfy { access.mayShow(source: $0) }
+      ? nil : CaptureFailure(.outsideReadScope)
   }
 }
 

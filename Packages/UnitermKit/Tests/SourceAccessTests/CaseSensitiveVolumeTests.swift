@@ -4,18 +4,11 @@ import XCTest
 
 @testable import SourceAccess
 
-/// The scoped open and the slide-image walk on a real case-sensitive APFS volume.
+/// `PathComparison.ofVolume` on a real case-sensitive APFS volume, which every scope check takes its
+/// case rule from.
 ///
-/// The class builds one small disk image in a temporary folder and attaches it there. The fixtures
-/// hold twins that differ only in case, such as `grant` and `GRANT`, which only a case-sensitive
-/// volume can hold. A walk that folded case would take a path in the twin as inside the scope. It
-/// would then open the scope's own file in place of the twin's, or answer `missing` where a path
-/// outside the scope must get `unavailable`. On the default case-insensitive volume the twin cannot
-/// exist, so the other tests cannot catch this.
-///
-/// The comparison comes from `PathComparison.ofVolume`, as it does in the app, so these tests also
-/// catch a volume whose rule is misread. A host where `hdiutil` cannot create or attach an image
-/// skips them.
+/// The class builds one small disk image in a temporary folder and attaches it there. A host where
+/// `hdiutil` cannot create or attach an image skips the tests.
 final class CaseSensitiveVolumeTests: XCTestCase {
   private struct Volume {
     let root: String
@@ -24,20 +17,6 @@ final class CaseSensitiveVolumeTests: XCTestCase {
 
     func write(_ name: String, _ text: String) throws {
       try Data(text.utf8).write(to: URL(fileURLWithPath: path(name)))
-    }
-
-    func folder(_ name: String) throws {
-      try FileManager.default.createDirectory(
-        atPath: path(name), withIntermediateDirectories: true)
-    }
-
-    func text(_ opened: OpenedPath) -> String? {
-      guard case .file(let info) = opened.kind else { return nil }
-
-      let data = RegularFile.read(
-        descriptor: opened.fileDescriptor, path: "opened", size: info.size, limit: 1 << 20)
-
-      return (try? data.get()).map { String(decoding: $0, as: UTF8.self) }
     }
   }
 
@@ -182,120 +161,5 @@ final class CaseSensitiveVolumeTests: XCTestCase {
       try String(contentsOfFile: volume.path("probe"), encoding: .utf8), "lower",
       "creating PROBE changed probe")
     XCTAssertTrue(PathComparison.ofVolume(at: volume.root).isCaseSensitive)
-  }
-
-  /// Catches a scoped open that folds case on a case-sensitive volume. The request names a file in
-  /// the scope folder's case twin. A folding walk would take the twin for the scope and open the
-  /// scope's own `a.txt` in its place. Nothing in the twin may be looked up, and names that differ
-  /// only in case inside the scope open their own files.
-  func testTheScopedOpenNeverReachesACaseTwinOfTheScope() throws {
-    let volume = try volume()
-
-    try volume.folder("scope")
-    try volume.folder("SCOPE")
-    try volume.write("scope/a.txt", "inside")
-    try volume.write("SCOPE/a.txt", "twin")
-    try volume.write("scope/b.txt", "lower b")
-    try volume.write("scope/B.txt", "upper b")
-
-    let scope = try ReadScope(directories: [volume.path("scope")])
-    let protected = ProtectedLocations(home: volume.path("home"))
-    var looked: [String] = []
-
-    func open(_ path: String, in scope: ReadScope = scope) -> Result<OpenedPath, ScopedOpenError> {
-      ScopedOpen.open(path: path, in: scope, protected: protected) { looked.append($0) }
-    }
-
-    XCTAssertEqual(volume.text(try open(volume.path("scope/a.txt")).get()), "inside")
-    XCTAssertEqual(volume.text(try open(volume.path("scope/b.txt")).get()), "lower b")
-    XCTAssertEqual(volume.text(try open(volume.path("scope/B.txt")).get()), "upper b")
-    XCTAssertEqual(open(volume.path("scope/A.txt")).failure, .missing)
-
-    looked.removeAll()
-
-    XCTAssertEqual(open(volume.path("SCOPE/a.txt")).failure, .unavailable)
-    XCTAssertEqual(open(volume.path("scope/../SCOPE/a.txt")).failure, .unavailable)
-    XCTAssertTrue(looked.isEmpty, "the walk looked at \(looked) outside the scope")
-
-    let upperScope = try ReadScope(directories: [volume.path("SCOPE")])
-
-    XCTAssertEqual(volume.text(try open(volume.path("SCOPE/a.txt"), in: upperScope).get()), "twin")
-
-    looked.removeAll()
-
-    XCTAssertEqual(open(volume.path("scope/a.txt"), in: upperScope).failure, .unavailable)
-    XCTAssertTrue(looked.isEmpty, "a scope in the other case looked at \(looked)")
-  }
-
-  /// Catches a link inside the scope whose target is in the scope's case twin. A folding walk would
-  /// take the absolute target as inside the scope and look it up there, answering `missing` for a
-  /// path outside the scope.
-  func testTheScopedOpenRefusesALinkIntoACaseTwin() throws {
-    let volume = try volume()
-
-    try volume.folder("scope")
-    try volume.folder("SCOPE")
-    try volume.write("SCOPE/secret.txt", "twin")
-    try FileManager.default.createSymbolicLink(
-      atPath: volume.path("scope/abs.txt"), withDestinationPath: volume.path("SCOPE/secret.txt"))
-    try FileManager.default.createSymbolicLink(
-      atPath: volume.path("scope/rel.txt"), withDestinationPath: "../SCOPE/secret.txt")
-
-    let scope = try ReadScope(directories: [volume.path("scope")])
-    let protected = ProtectedLocations(home: volume.path("home"))
-
-    for name in ["abs.txt", "rel.txt"] {
-      XCTAssertEqual(
-        ScopedOpen.open(path: volume.path("scope/" + name), in: scope, protected: protected)
-          .failure, .unavailable, name)
-    }
-  }
-
-  /// Catches a slide-image walk that folds case on a case-sensitive volume, with the comparison the
-  /// app takes from the grant's volume. A base folder in the grant's case twin lies outside the
-  /// grant. A link to an image in the twin is outside it too, where a folding walk would look the
-  /// image up in the grant and answer `missing`. An image name opens only the file of that case.
-  func testTheSlideWalkNeverReachesACaseTwinOfTheGrant() throws {
-    let volume = try volume()
-
-    try volume.folder("grant/deck")
-    try volume.folder("GRANT/deck")
-    try volume.write("grant/deck/a.png", "lower a")
-    try volume.write("grant/deck/A.PNG", "upper a")
-    try volume.write("grant/deck/only.png", "only")
-    try volume.write("GRANT/deck/secret.png", "twin")
-    try FileManager.default.createSymbolicLink(
-      atPath: volume.path("grant/deck/abs.png"),
-      withDestinationPath: volume.path("GRANT/deck/secret.png"))
-
-    let grant = volume.path("grant")
-    let comparison = PathComparison.ofVolume(at: grant)
-    let protected = ProtectedLocations(home: volume.path("home"))
-    var looked: [String] = []
-
-    func open(_ name: String, relative: [String] = ["deck"]) -> Result<
-      OpenedPath, ScopedOpenError
-    > {
-      ScopedOpen.open(
-        relative: relative, name: name, underCanonical: grant, comparison: comparison,
-        protected: protected, afterLookup: { looked.append($0) }, afterCheck: nil)
-    }
-
-    XCTAssertEqual(volume.text(try open("a.png").get()), "lower a")
-    XCTAssertEqual(volume.text(try open("A.PNG").get()), "upper a")
-    XCTAssertEqual(open("ONLY.png").failure, .missing)
-    XCTAssertEqual(open("only.png", relative: ["DECK"]).failure, .missing)
-
-    XCTAssertNil(
-      comparison.relativePart(of: volume.path("GRANT/deck"), inside: grant),
-      "a base folder in the grant's other case is inside the grant")
-    XCTAssertEqual(comparison.relativePart(of: volume.path("grant/deck"), inside: grant), ["deck"])
-
-    looked.removeAll()
-
-    XCTAssertEqual(open("abs.png").failure, .unavailable)
-    XCTAssertEqual(open("../../GRANT/deck/secret.png").failure, .unavailable)
-    XCTAssertEqual(open("../GRANT/deck/secret.png", relative: []).failure, .unavailable)
-    XCTAssertFalse(looked.contains("GRANT"), "the walk looked up the grant's case twin")
   }
 }

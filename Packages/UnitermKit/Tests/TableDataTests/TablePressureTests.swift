@@ -64,6 +64,9 @@ final class TablePressureTests: XCTestCase {
     XCTAssertTrue(session.isWaitingForMemory)
     XCTAssertEqual(session.stopReason, .pressure)
 
+    // The rows on screen are still numbered as the stopped read numbered them.
+    let numbered = session.rowsRevision
+
     var fewest = Int.max
     let before = session.onChange
 
@@ -81,6 +84,7 @@ final class TablePressureTests: XCTestCase {
     XCTAssertFalse(session.isWaitingForMemory)
     XCTAssertNil(session.stopReason)
     XCTAssertGreaterThanOrEqual(fewest, held)
+    XCTAssertNotEqual(session.rowsRevision, numbered, "a highlight would move to another read")
   }
 
   /// Catches a stop that waits under the fallback rule. The fallback ends the load and does not

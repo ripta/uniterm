@@ -240,6 +240,7 @@ extension DataViewerApplet {
 
     old.onChange = nil
     old.close()
+    tab.endReadingAgain()
 
     tab.bookmarkRenewal.cancel()
     tab.lookupUnanswered = false

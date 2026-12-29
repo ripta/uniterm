@@ -4,6 +4,7 @@ import AppletTestSupport
 import ImageTestSupport
 import ImageViewerModel
 import SourceAccess
+import SourceTestSupport
 import StatusKit
 import XCTest
 import os
@@ -160,7 +161,7 @@ final class ImageViewerControlTests: XCTestCase {
 
     for (argument, path) in dispatcher.pathArguments(of: submission, for: applet.applet) {
       opened[argument] =
-        granted.map { ScopedOpen.open(path: path, in: $0) } ?? .failure(.unavailable)
+        granted.map { scopedOpen(path, in: $0) } ?? .failure(.unavailable)
     }
 
     dispatcher.submit(

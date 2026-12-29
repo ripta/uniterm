@@ -333,13 +333,13 @@ public final class WindowSet {
     serial == 1 ? "main-window" : "main-window-\(serial)"
   }
 
-  /// The window that menu actions and new windows follow: the key window, else the main one, else
-  /// the one opened last.
   /// The frame a new window is placed from, without the room `window` grew for its banner.
   private func restingFrame(of window: NSWindow) -> NSRect {
     controllers.first { $0.window === window }?.restingFrame ?? window.frame
   }
 
+  /// The window that menu actions and new windows follow: the key window, else the main one, else
+  /// the one opened last.
   public var activeController: MainWindowController? {
     controllers.last { $0.window?.isKeyWindow == true }
       ?? controllers.last { $0.window?.isMainWindow == true }

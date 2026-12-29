@@ -1,10 +1,14 @@
 import Foundation
 import SourceAccess
+import SourceTestSupport
+import WindowKit
 import os
 
-/// Where folders lead, read from this disk, for a test of what rests on the answer. The app asks
-/// the lookup helpers instead, and a test of those gives its own resolver.
-public let diskFolders: FolderResolving = { folder in FolderResolution.onDisk(folder) }
+/// Where folders lead on this disk, for a test of what rests on the answer. It is the app's own
+/// resolver, over a helper that runs in the test process.
+public let diskFolders: FolderResolving = { folder in
+  await withInProcessLookups { pool in await LookupFolderResolver.tracing(over: pool)(folder) }
+}
 
 /// Folders read from this disk, but for those a test has lost, which answer as a drive that no
 /// longer does.

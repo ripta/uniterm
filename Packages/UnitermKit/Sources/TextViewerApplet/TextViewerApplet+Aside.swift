@@ -338,9 +338,10 @@ extension TextTab {
 
     case .markdown:
       let limit = limits.maxMarkdownBytes
+      let images = documentImages(at: [path])
       let result = try await readInTurn(source, name: name, format: format) { checked, turn in
         MarkdownLoading.load(
-          checked, path: path, limit: limit, sentByProgram: sentByProgram,
+          checked, path: path, limit: limit, sentByProgram: sentByProgram, images: images,
           isCancelled: { turn.isCancelled })
       }
 
@@ -381,10 +382,18 @@ extension TextTab {
   ) async throws -> Kept {
     guard let reads = pane?.sources.reads else { throw CancellationError() }
 
+    let trail = readTrail
+    let shown = [source.url.path]
+
     do {
       return try await reads.read(
         source, as: .view, isSelected: { [weak self] in self?.isSelectedTab ?? false },
-        waiting: driveWaiting, body, then: then)
+        waiting: driveWaiting,
+        { checked, turn in
+          trail.note(checked, for: shown)
+
+          return try body(checked, turn)
+        }, then: then)
     } catch is CancellationError {
       throw CancellationError()
     } catch {

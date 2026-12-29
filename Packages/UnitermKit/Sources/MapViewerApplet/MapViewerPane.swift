@@ -789,6 +789,12 @@ extension MapViewerApplet: UserFileSourcing {
 
   public func userFileSource(of tab: AppletTabID) -> String? { tabByID[tab]?.record.path }
 
+  public func userFileRealPaths(of tab: AppletTabID) -> [String] {
+    guard let tab = tabByID[tab] else { return [] }
+
+    return tab.readTrail.realPaths(of: tab.record.path)
+  }
+
   /// The tab bar a capture draws, so the titles of tabs the caller may not read can be blanked.
   public var captureTabBar: AppletTabBar? { publishedTabs.showsBar ? container.tabBar : nil }
 }

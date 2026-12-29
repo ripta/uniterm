@@ -43,7 +43,13 @@ final class BrowserRawTests: XCTestCase {
 
     if let limits { services.rawLimits = limits }
 
-    return try await BrowserHarness.make(services: services, hosting: .window, handler: Self.pages)
+    let harness = try await BrowserHarness.make(
+      services: services, hosting: .window, handler: Self.pages)
+
+    // A server nobody stops listens to the end of the run.
+    addTeardownBlock { @MainActor in harness.stop() }
+
+    return harness
   }
 
   private func controller(_ harness: BrowserHarness, powers: Set<AppletCommandPermission>? = nil)

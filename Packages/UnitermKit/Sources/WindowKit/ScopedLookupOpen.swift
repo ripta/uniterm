@@ -16,6 +16,9 @@ import SourceAccess
 /// folders that a path needs are asked about, so one on a drive that stopped answering holds back
 /// no path under another.
 ///
+/// The real path of what was opened is checked against the scope at the end, so a rename that raced
+/// the walk cannot widen it.
+///
 /// A lookup that could not be completed is neither a yes nor a no. It is only ever one for a name
 /// inside the scope or for one of the scope's own folders, so it says nothing about any other place.
 struct ScopedLookupOpen {

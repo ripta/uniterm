@@ -57,7 +57,22 @@ struct MarkdownDocument: Sendable {
   /// Set for Markdown a program sent with the slide style. The page sizes its type to the pane.
   var slide: SlideContent?
 
+  /// Where the reads of the document's own images note the files they open. Only a document with a
+  /// folder reads any.
+  var images: DocumentImages?
+
   var isSlide: Bool { slide != nil }
+}
+
+/// The record of the images a file's document read, apart from the record of the document. An image
+/// shows only in the page's pixels, so only a capture is judged by it.
+struct DocumentImages: Sendable {
+  let trail: ReadTrail
+  let sources: [String]
+
+  func note(_ descriptor: Int32) {
+    trail.note(descriptor: descriptor, for: sources)
+  }
 }
 
 /// What a program sent with the slide style besides the text. The grant of images lives and ends
@@ -299,9 +314,11 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     let reads = reads
+    let images = document.images
 
     imageReads[id] = Task { [weak self] in
-      let bytes = await Self.readImage(name: name, folder: folder, limit: limit, reads: reads)
+      let bytes = await Self.readImage(
+        name: name, folder: folder, images: images, limit: limit, reads: reads)
 
       guard !Task.isCancelled, let self else { return }
 
@@ -382,6 +399,7 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
 
     let grant = document.slide?.images
     let folder = document.folder
+    let images = document.images
     let reads = reads
 
     draws[id] = Task { [weak self] in
@@ -403,7 +421,7 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
           } ?? .failed
       } else if let folder {
         if let file = await Self.openConfined(
-          name: name, folder: folder, limit: limit, reads: reads)
+          name: name, folder: folder, images: images, limit: limit, reads: reads)
         {
           end = await draw(file)
         } else {
@@ -437,13 +455,16 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
   }
 
   private static func openConfined(
-    name: String, folder: ConfinedFile.Folder, limit: Int, reads: DriveReads
+    name: String, folder: ConfinedFile.Folder, images: DocumentImages?, limit: Int,
+    reads: DriveReads
   ) async -> OpenedDocumentFile? {
     let held = LocalCopy.Held()
 
     return try? await withTaskCancellationHandler {
       try await reads.run(onDriveOf: drive(of: folder), as: .view) { turn in
         let opened = try ConfinedFile.open(name: name, in: folder).get()
+
+        images?.note(opened.descriptor)
 
         return try OpenedDocumentFile.drawing(
           LookupFile.passed(opened.descriptor), path: name, size: opened.info.size, limit: limit,
@@ -470,7 +491,8 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
   }
 
   private static func readImage(
-    name: String, folder: ConfinedFile.Folder, limit: Int, reads: DriveReads
+    name: String, folder: ConfinedFile.Folder, images: DocumentImages?, limit: Int,
+    reads: DriveReads
   ) async -> Data? {
     let held = ReadBytes()
 
@@ -479,6 +501,9 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
         let opened = try ConfinedFile.open(name: name, in: folder).get()
 
         defer { Darwin.close(opened.descriptor) }
+
+        // Noted before the bytes are served, so no image shows ahead of it.
+        images?.note(opened.descriptor)
 
         return try RegularFile.read(
           descriptor: opened.descriptor, path: name, size: opened.info.size, limit: limit,

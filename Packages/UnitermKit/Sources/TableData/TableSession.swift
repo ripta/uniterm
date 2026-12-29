@@ -34,6 +34,10 @@ public final class TableSession {
 
   public private(set) var replacement: Replacement?
   public private(set) var snapshot = TableSnapshot.empty
+
+  /// Moves when a new read's rows take the place of the old ones. A row number names the same row
+  /// only while this holds still.
+  public private(set) var rowsRevision = 0
   public private(set) var progress = LoadProgress()
 
   /// The rows to show.
@@ -90,6 +94,9 @@ public final class TableSession {
   /// it stopped with stay on screen the whole time. Only the budget's state guard waits.
   public private(set) var isWaitingForMemory = false
 
+  /// Whether the file is being read again while the rows of the stopped read stay on screen.
+  public var isReadingAgain: Bool { isRestarting }
+
   /// Why `tryAgain()` has a read to make, or nil when it has none, as while that read runs.
   public var uncheckedReason: String? {
     guard !isRestarting, case .unchecked(let reason)? = stopReason else { return nil }
@@ -136,6 +143,20 @@ public final class TableSession {
 
   /// Opens the table's file again, and gives its reads their turns.
   private let sources: SourceResolver
+
+  /// The files the session's reads opened. It outlives a new load, since the sheet list and the
+  /// rows of an earlier read can stay.
+  private let readTrail = ReadTrail()
+
+  /// The real paths of the files the session's rows may come from, read as `path` or as the
+  /// session's own path.
+  public func realPaths(readAs path: String?) -> [String] {
+    var own: String?
+
+    if case .file(let url, _)? = source { own = url.path }
+
+    return readTrail.realPaths(of: path) + readTrail.realPaths(of: own)
+  }
 
   /// Told when a read must wait for a place on its file's drive.
   public var waiting: DriveWaiting?
@@ -283,7 +304,7 @@ public final class TableSession {
     run(
       TableRead(
         content: content, lease: lease, pageTarget: pageTarget,
-        kind: isResume ? .resumedTableLoad : .tableLoad, sources: sources,
+        kind: isResume ? .resumedTableLoad : .tableLoad, sources: sources, trail: readTrail,
         isSelected: { [weak self] in self?.isSelected ?? false }, waiting: waiting))
   }
 
@@ -380,6 +401,7 @@ public final class TableSession {
     guard isRestarting else { return }
 
     isRestarting = false
+    rowsRevision += 1
     isWaitingForMemory = false
     retiredLease = nil
     stopReason = nil
@@ -573,6 +595,7 @@ public final class TableSession {
 
   private func reset() {
     generation += 1
+    rowsRevision += 1
     findQuery = ""
     readGeneration += 1
     loadTask?.cancel()
@@ -832,17 +855,19 @@ public final class TableSession {
 
       self.evaluation = nil
 
-      if self.evaluationIsStale {
-        self.evaluationIsStale = false
+      let isStale = self.evaluationIsStale
+      self.evaluationIsStale = false
 
+      // Said before any wait, so a view never draws one result and reads rows from another.
+      self.onChange?()
+
+      if isStale {
         try? await Task.sleep(for: Self.evaluationInterval)
 
         if self.evaluation == nil, !Task.isCancelled, self.generation == started {
           self.startEvaluation()
         }
       }
-
-      self.onChange?()
     }
   }
 

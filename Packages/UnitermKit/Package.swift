@@ -486,9 +486,10 @@ let package = Package(
     .target(name: "TableTestSupport", path: "Tests/TableTestSupport"),
     // The recording host the applet tests share, so each applet's tests read one set of deliveries.
     .target(
-      name: "AppletTestSupport", dependencies: ["AppletKit", "SourceAccess", "StatusKit"],
+      name: "AppletTestSupport",
+      dependencies: ["AppletKit", "SourceAccess", "SourceTestSupport", "StatusKit", "WindowKit"],
       path: "Tests/AppletTestSupport"),
-    // What tests share to find a viewer's file on this Mac's disk, without a lookup helper.
+    // What tests share to find a viewer's file on this Mac's disk, without a lookup helper process.
     //
     // `SourceLookups.testing` takes a `SystemLookups` by default, and its caller builds that value.
     // So a test target that calls it names LookupServing as well. Without the name, an incremental
@@ -497,8 +498,8 @@ let package = Package(
     .target(
       name: "SourceTestSupport",
       dependencies: [
-        "FileWatching", "FileWatchingTestSupport", "LookupPool", "LookupServing", "LookupWire",
-        "SourceAccess",
+        "FileWatching", "FileWatchingTestSupport", "HelperHost", "HelperWire", "LookupPool",
+        "LookupServing", "LookupWire", "SourceAccess", "WindowKit",
       ],
       path: "Tests/SourceTestSupport"),
     // Hosted slide, notes, and chart applets with real command and event schemas. The exec wire
@@ -514,12 +515,15 @@ let package = Package(
     // host's tests and the REPL applet's.
     .target(
       name: "ScriptTestSupport",
-      dependencies: ["PaneModel", "ProcessInspection", "ScriptHost", "SourceAccess"],
+      dependencies: [
+        "PaneModel", "ProcessInspection", "ScriptHost", "SourceAccess", "SourceTestSupport",
+        "WindowKit",
+      ],
       path: "Tests/ScriptTestSupport"),
     // The one way a package test signals a process that something other than the test reaps. It
     // signals only the process whose pid and start time the test recorded.
     .target(
-      name: "ProcessTestSupport", dependencies: ["ProcessInspection"],
+      name: "ProcessTestSupport", dependencies: ["HelperHost", "ProcessInspection"],
       path: "Tests/ProcessTestSupport"),
     // The one way a package test starts libghostty and builds a terminal engine, and a reader of
     // the environment a terminal's child saw.
@@ -659,6 +663,7 @@ let package = Package(
         "ImageViewerApplet", "ImageViewerModel", "ImageWire", "ImageDecoding", "ImageDecoderHelper",
         "HelperHost", "AppletKit",
         "StatusKit", "Theme", "SourceAccess", "AppletTestSupport", "ImageTestSupport",
+        "ProcessTestSupport",
       ],
       resources: [.copy("Fixtures")]),
     .testTarget(
@@ -682,7 +687,7 @@ let package = Package(
     .target(
       name: "DocumentTestSupport", dependencies: ["TableTestSupport"],
       path: "Tests/DocumentTestSupport"),
-    .testTarget(name: "HelperHostTests", dependencies: ["HelperHost"]),
+    .testTarget(name: "HelperHostTests", dependencies: ["HelperHost", "ProcessTestSupport"]),
     .testTarget(
       name: "DocumentDecodingTests",
       dependencies: ["DocumentDecoding", "DocumentWire", "DocumentTestSupport"]),
@@ -744,7 +749,7 @@ let package = Package(
       dependencies: [
         "ExecDriver", "AppletKit", "AppletFixtures", "ChildGuardWire", "ControllerPackage",
         "SourceAccess", "StatusKit", "TableTestSupport", "ExecTestSupport", "ProcessInspection",
-        "ProcessTestSupport",
+        "ProcessTestSupport", "SourceTestSupport",
       ]),
     .testTarget(
       name: "LayoutKitTests", dependencies: ["LayoutKit", "AppletKit", "PaneModel", "SourceAccess"]),
@@ -770,7 +775,7 @@ let package = Package(
     .testTarget(
       name: "WindowKitTests",
       dependencies: [
-        "SourceTestSupport", "ImageViewerModel", "HelperHost", "FileWatching",
+        "SourceTestSupport", "ImageViewerModel", "HelperHost", "FileWatching", "LookupServing",
         "FileWatchingTestSupport",
         "RoutingTestSupport", "DirectoryTestSupport", "LookupHelper", "LookupPool",
         "LookupTestSupport", "LookupWire",

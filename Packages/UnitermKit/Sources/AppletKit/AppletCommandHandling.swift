@@ -100,6 +100,12 @@ public protocol UserFileSourcing: Applet {
   /// closed.
   func userFileSource(of tab: AppletTabID) -> String?
 
+  /// The real paths of the files whose content `tab` may still hold, read as its
+  /// `userFileSource`. A caller is told of the tab only when its read scope holds these too, so a
+  /// link left at the path shows it nothing from outside. An applet that reads a path it follows
+  /// answers them. The default answers none, which judges the tab by its path alone.
+  func userFileRealPaths(of tab: AppletTabID) -> [String]
+
   /// The title of `tab` as a program is told it, or nil when that is the published title. An applet
   /// whose published titles say something of its other tabs answers the tab's own name here, since
   /// the longer form would tell a program about a tab it may not read. The read scope is checked
@@ -136,6 +142,8 @@ extension UserFileSourcing {
     return userFileSource
   }
 
+  public func userFileRealPaths(of tab: AppletTabID) -> [String] { [] }
+
   /// True when the caller may be told about `tab`: its title, its content, and a result that
   /// belongs to it. A tab the applet no longer holds is told to nobody, so a handle that outlives
   /// its tab reveals nothing.
@@ -143,6 +151,7 @@ extension UserFileSourcing {
     guard publishedTabs.contains(tab) else { return false }
 
     return access.mayShow(source: userFileSource(of: tab))
+      && userFileRealPaths(of: tab).allSatisfy { access.mayShow(source: $0) }
   }
 }
 

@@ -125,15 +125,31 @@ final class ImageTab: ViewerTab {
   var types: SupportedImageTypes { pane?.types ?? SupportedImageTypes() }
   var phase = Phase.empty
 
-  var folder: OpenedFolder?
+  var folder: OpenedFolder? {
+    didSet {
+      guard let folder, let path = record.path else { return }
+
+      // A folder that may hold a link is noted as the empty path when the system named none,
+      // which no read scope holds.
+      readFolders[path, default: []].insert(folder.realPath ?? "")
+    }
+  }
+
+  /// The real paths of the folders listed as each source path. The names the tab shows come from
+  /// them, and a link left at the path leads a listing anywhere.
+  private(set) var readFolders: [String: Set<String>] = [:]
+
   var openFile: OpenedImageFile?
   var listing = ImageListing(sort: .name)
   var folderNotListed = false
   var notListedNoticePosted = false
+  /// Ends the words of a Reload Folder whose listing is still out.
+  var reloadWaitOver: (@MainActor () -> Void)?
   var scanTask: Task<Void, Never>? {
     didSet {
       guard scanTask == nil else { return }
 
+      endReloadWait()
       settleDrivenLoad()
       resumeSettleWaiters()
     }
@@ -675,8 +691,9 @@ final class ImageTab: ViewerTab {
     refresh()
   }
 
-  /// Hands `file` to the helper as the image it decodes. The descriptor must be one that no dead
-  /// drive can hold.
+  /// Hands `file` to the helper as the image it decodes. A file of another drive than the startup
+  /// disk comes through `readable` first. The helper then holds no file that a dead drive can hold,
+  /// except where the disk had no room for a copy.
   func decode(_ file: OpenedImageFile) {
     shownSourceLost = false
     openFile = file

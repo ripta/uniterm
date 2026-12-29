@@ -14,7 +14,13 @@ enum ListPanesProjection {
   /// Whether the caller may be told the pane's text. A pane showing a user's file outside the
   /// caller's read scope is listed, but without its titles and directory.
   static func shown(_ applet: any Applet, access: ReadAccess) -> Bool {
-    access.mayShow(source: (applet as? any UserFileSourcing)?.userFileSource)
+    guard let sourcing = applet as? any UserFileSourcing else { return true }
+
+    // The path is asked first, since a pane it hides must have no tab of it read.
+    guard access.mayShow(source: sourcing.userFileSource) else { return false }
+
+    return sourcing.userFileRealPaths(of: sourcing.publishedTabs.selected)
+      .allSatisfy { access.mayShow(source: $0) }
   }
 
   /// Whether the caller may be told the text of one tab. The pane's own title and directory follow

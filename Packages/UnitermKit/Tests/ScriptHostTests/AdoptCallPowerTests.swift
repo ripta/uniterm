@@ -40,6 +40,10 @@ final class AdoptCallPowerTests: XCTestCase {
 
     host.stop()
     try? FileManager.default.removeItem(at: directory)
+
+    // XCTest keeps each test case to the end of the run, and its sockets with it.
+    peers = []
+    host = nil
   }
 
   private func connect() async throws -> (peer: FramedSocket, connection: UInt64) {

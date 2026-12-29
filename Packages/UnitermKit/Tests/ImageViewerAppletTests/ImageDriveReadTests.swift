@@ -197,7 +197,7 @@ final class ImageDriveReadTests: XCTestCase {
 
   /// Catches a step that says nothing of the copy it took over and that failed.
   func testAStepSaysWhyTheCopyItWaitedForFailed() async throws {
-    let copies = HeldCopies(holding: "b.png", failing: .diskFull)
+    let copies = HeldCopies(holding: "b.png", failing: .failed(EIO))
     let tab = try await openedWithACopyOfTheNextHeld(copies)
 
     tab.step(.next)
@@ -205,13 +205,27 @@ final class ImageDriveReadTests: XCTestCase {
 
     copies.release()
 
-    let text = LocalCopyError.diskFull.message(for: "\u{201C}b.png\u{201D}")
+    let text = LocalCopyError.failed(EIO).message(for: "\u{201C}b.png\u{201D}")
     await expectEventually("\(tab.phase) \(tab.content.noticeText ?? "")") {
       tab.content.noticeText == text
     }
     XCTAssertNil(tab.loadingName)
     XCTAssertEqual(tab.committedName, "a.png")
     XCTAssertEqual(copies.started(of: "b.png"), 1)
+  }
+
+  /// Catches an image of another drive that does not open because there is no room for its copy.
+  func testWithNoRoomForACopyTheImageStillOpens() async throws {
+    let file = try write("a.png")
+    let (_, tab) = pane()
+
+    tab.copyImage = { try $0.localCopy(held: $1, freeSpace: { _ in 0 }, isCancelled: $2) }
+    try tab.replaceSource(with: file, startDirectory: folder.path)
+
+    await expectEventually("\(tab.phase) \(tab.content.messageText)") {
+      tab.phase == .showing && tab.committedName == "a.png" && self.reads.held == 0
+    }
+    XCTAssertEqual(tab.openFile?.isLocalCopy, false)
   }
 
   /// Catches a dropped prefetch whose copy goes on reading its drive and filling the disk.

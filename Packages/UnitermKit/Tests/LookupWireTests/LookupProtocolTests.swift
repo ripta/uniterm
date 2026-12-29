@@ -420,6 +420,12 @@ final class LookupChannelTests: XCTestCase {
     channel = LookupChannel(socket: app)
   }
 
+  // XCTest keeps each test case to the end of the run, and its sockets with it.
+  override func tearDown() {
+    helper = nil
+    channel = nil
+  }
+
   private func assertClosed(file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertThrowsError(
       try helper.readFrame { _ in LookupProtocol.maxRequestBody }, file: file, line: line

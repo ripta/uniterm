@@ -14,10 +14,10 @@ drive, so a drive that stops answering cannot hold back the others. This report 
 | UTERM-089 M3 | DONE |
 | UTERM-089 M4 | DONE |
 | UTERM-089 M5 | DONE |
-| UTERM-089 M6 | IN PROGRESS |
-| UTERM-089 M7 | QUEUED |
-| UTERM-089 M8 | QUEUED |
-| UTERM-089 M9 | QUEUED |
+| UTERM-089 M6 | DONE |
+| UTERM-089 M7 | DONE |
+| UTERM-089 M8 | DONE |
+| UTERM-089 M9 | DONE |
 
 No row is held or blocked. The run is serial, with no row branch or worktree. The run and the row start from the snip
 marker that follows "Schedule UTERM-089". The specs live in this repo, so the code commits are the specs commits.
@@ -960,3 +960,222 @@ Checks: 9,246 package tests on a clean build, with 50 skipped, and 79 UI tests. 
 package tests, with 5 skipped, and 15 UI tests ran. The 37 fuzz tests passed before the review fixes, which changed only
 a comment in the wire files. The crash reports all came from faults that tests inject into helpers. No UI run reached a
 process outside the build.
+
+### The frozen servers
+
+The app ran in a VM against an NFS export and an SMB share of its own, both on loopback. The SMB server was impacket's.
+The NFS mount used `port=12049,actimeo=600` through a proxy that holds back READ calls. A freeze either dropped every
+packet or held only the reads. Probe tests and rig scripts are not in the repo.
+
+| Item | NFS | SMB |
+| ---- | --- | --- |
+| 4 places filled, by viewer: text, Markdown, PDF, table, workbook, map, image, step, slideshow, saved tab file, program's open | 4 drive threads in `pread`, no shared or main thread | The same. A slideshow filled 3, and a fifth read 4. Some runs had one more thread closing a lookup |
+| Local opens while frozen | 0.1 to 0.3 s. A first Markdown view 1.2 to 1.71 s | 0.1 to 0.29 s. A first Markdown view 1.2 to 1.7 s |
+| 20 tabs opened and closed | 4 threads blocked | 4, or 5 with a lookup's close |
+| Words | Name the drive | Name the drive |
+| `statfs` or `getattrlist` on the share for the names | None, over the text, image, program, tab file, and reload runs | None, over the viewers' runs |
+| Decoder's descriptors of the share, and bytes of a cancelled copy | 0 and 0 | 0 and 0 with reads held. Not measured with packets dropped, where `lsof` hangs |
+| Reload of text, Markdown, PDF, image | Waits and names the drive | The same |
+| Reload of table, workbook, map | Off, so nothing waits | The same |
+| Edited map: save and Revert | Waiting words, edits kept, file unchanged, the save lands after the thaw | The same |
+| After the thaw | New opens in 0.2 s | 0.06 to 0.2 s. After one short drop, 4 reads were still stuck 10 s after it and the first new open failed |
+| Remount while reads are stuck | `umount -f` ends them. A new read took 0.15 to 0.17 s | A new mount, with the second mount of the same server name gone, read in 0.2 s |
+| 200 MB image on a healthy share | 1.18, 1.18, 1.26 s. Before the image part 0.88, 0.88, 0.91 s | 1.77, 1.71, 1.98 s. Before it 1.70, 1.51, 1.55 s |
+| Quit with 4 reads stuck | Ends in under 0.4 s. One stuck lookup helper can stay until the server answers | Does not end. See below |
+
+The Markdown time was the same before M9, 1.69 and 1.22 s for a first view, and 0.03 s with another Markdown view open.
+It is WebKit starting.
+
+With the SMB server, a shell's read of a second mount of the same server name was held too, since both mounts share one
+session. So a remount check there needs the second mount gone.
+
+#### Quit on SMB
+
+With one or four reads stuck, Cmd-Q closed the windows within 2 s, and Finder came to the front. The Dock kept uniterm's
+tile with its dot. uniterm and one lookup helper showed as exiting and stayed until the server answered, about 112 s in
+the runs that waited. `kill -9` had no effect. A click on the Dock tile started nothing, and `open` failed with error
+-600. The layout was written during the quit with every tab, and its locks were free.
+
+macOS showed "Server connections interrupted". Disconnect All ended the old process while the server stayed silent. So
+did `umount -f`. uniterm then started, restored its windows, and said of an unreachable file that it could not be
+checked. A stuck lookup helper with no stuck read did not hold uniterm.
+
+#### Saves and Apple's SMB server
+
+impacket wrote a zero byte in place of the last byte of a 491-byte map. A plain write and rename from the same mount did
+too, so the fault is that server's. Apple's SMB server wrote all 491 bytes, as did NFS.
+
+On Apple's server, a save over another user's file of mode 644 was refused, in a folder the mounted user may write.
+`FileManager.replaceItemAt` refuses a target that the user cannot write, with errno 13, before it renames. A plain
+rename is allowed there. The call predates this work, so it is filed and not changed.
+
+#### Defects found and fixed
+
+A reload of text, Markdown, PDF, or an image, a map's save, Revert, and reload, and the data viewer's Try Again each
+waited with no words. Each has a test that failed first.
+
+#### Not run
+
+A restore while reads were stuck, and anything on real hardware or a real server.
+
+#### Checks
+
+On the first tree of this part: the package tests in a VM ran 9,255 tests, with 50 skipped and no failure. The UI
+classes of the five viewers and of file opens ran 118 tests with no failure, and reached no process outside the build.
+The 12 crash reports of the package run all came from faults that tests inject into helpers.
+
+#### After the review
+
+The review's findings were fixed, each with a test that failed first where a test can show it: the words of a map's
+save that outlived it, words that blamed the drive for a decode or a parse, a Save As that said nothing, and a save
+that said its wait twice. A table's Try Again was traced and left: it reads and parses its file in one pass, so it has
+no point where the drive's part ends before the rows do.
+
+The same change set holds three things beside this part. A local copy now leaves at least 10 GB free on the disk, which
+the user set. A file whose copy would leave less opens without one, and the decoder gets the file itself, so with a full
+disk and a dead drive together a decoder can wait on the drive. This replaces what the parts above say of a full disk
+and of a decoder that never holds a dead drive's file. A launch removes the names an ended uniterm left in the copies'
+folder. A save flushes the new file and checks its size before the swap. Escape cancels a close question.
+
+A second look at these changes found three more, fixed with tests that failed first where a test can show it. A volume
+with no flush saves as it did before. Copies under way count each other's bytes against the reserve. A closed map tab's
+save says nothing of a drive.
+
+On the final tree, `make lint` and `make check` passed. The full package run before the second look ran 9,274 tests,
+with 50 skipped and no failure. After it, the test targets of the changed files ran 1,363 tests, with 11 skipped and no
+failure. The UI classes of the map, image, and text viewers, the browser, the remote browser, and the canvas ran 126
+tests with no failure, and reached no process outside the build. Every crash report came from a fault that a test
+injects.
+
+#### Triage by the coordinator
+
+The first review had 5 findings and the second 4, all low, and all were accepted. The ADR check over the whole milestone
+asked for two ADR-07 deviations, which the proposal now records: reads stay in uniterm, and the places of a drive are
+shared by all panes. Its ADR-14 concern was dismissed, since the user decided the link rule and the approval sheet
+states it.
+
+Limits that stay: on a disk with no room for a copy, one stuck decode can make a healthy image report that it took too
+long. The 10 GB reserve counts one uniterm's own copies, not what other programs write meanwhile.
+
+Test cost: the project has no `test-cost` target.
+
+### Table highlights
+
+The user decided on 2026-12-27 that a highlight follows its rows. The data viewer now keeps it by each row's number in
+the file, through a sort, a filter, and a load that adds rows or ends. "Keep table highlights on their rows" holds it.
+
+Best guesses:
+
+- A highlighted row that a filter hides is highlighted again when it shows. Once the user clicks in the table or changes
+  the highlight, the hidden rows are forgotten. So nothing that the user cannot see is ever selected.
+- A new read drops the highlight: another file, a sheet change, Try Again, or a restart after memory pressure. Finding
+  rows again in a changed file is UTERM-090's work.
+
+Measured with an optimized build on 5 million rows, in a window that was not shown. Select All and then a sort costs a
+few milliseconds. During a load slowed to 103 seconds, with half the rows highlighted, each result held the main thread
+for 48 to 77 ms, against 7 to 11 ms with no highlight. That was 4.4% of the load. VoiceOver was not tried.
+
+The review had one low finding, which is fixed. When highlighted rows traded places in a sort, the arrow keys went on
+from another row.
+
+A second defect was found and fixed in "Say a sorted table as soon as it takes effect". A sorted result took effect up
+to 250 ms before the view heard of it, so opening a cell could show another row's value.
+
+Checks: 344 package tests with 1 skipped, and 20 UI tests of the data viewer, with no failure. Other fixes were in the
+tree while they ran.
+
+### The reach check of M9
+
+It found no defect and three UI classes that had not run since the code they reach last changed. They then ran on the
+tree with the table highlight fix in it, with no failure: `PresentationUITests` 8 tests, `ExecPaneUITests` 10, and
+`DirectoryWaitUITests` 3.
+
+## Row review
+
+Two reviewers and an ADR check read the whole range. Neither reviewer found a loss of data, a deadlock, a leak, or a
+security defect that this work brought in.
+
+- Fix: the old walk for scoped opens has no caller in the app, but most of its safety tests still run it.
+- Fix: a way to open a document by its path is used only by tests. A doc comment sits on the wrong method. The
+  proposal's Updated date and this report's status table were behind.
+- Fix: the proposal lacks a deviation from ADR-15 P1 for the image folder that a program's tab does not find again. Two
+  deviations no longer matched the code in full.
+- Trace: a tab that a program opened may show a file outside its scope after the file is replaced with a link. This is
+  older than the work.
+- Trace: the browser looks for a finished download's file on the main thread.
+
+ADR candidates: "a question that could not be answered decides nothing" passes the bar, with two open points in the
+Decision Log. "A remembered approval names the path as written" would be an amendment to ADR-14 P10, not a new ADR.
+
+### What the fixes did
+
+- "Test scoped opens through the walk the app uses" deletes the old walk and moves its tests to the real one. The rules
+  were broken in 14 ways in a scratch copy, and each break failed tests. No moved test found a fault in the real walk.
+- "Judge a program's view of a tab by the files it really read" closes gaps that are older than this work. Tests
+  confirmed each before its fix.
+- The map save race test pressed Stop Saving before the save's first question. Nothing was written, and the save did
+  stop. This run's fix was dropped in the rebase, since upstream had its own: "Hold a map save's read only after its
+  first question is answered".
+- "File the download check that can hang on a stuck drive" files the browser's check on the main thread. It is traced,
+  not run.
+
+### What a program could see
+
+A program with read access to a folder and to panes could open a file there, replace it with a link to a file outside,
+and have the tab read it again. Captures, searches, titles, and lists then told it about the outside file. This held for
+text, maps, and tables, and for the names in an image folder. A Markdown file in the folder could also show an image
+from outside it in a capture.
+
+Each read now records the real path of the file it opened, and a program must be allowed every one.
+
+Best guesses:
+
+- A tab stays hidden from the program for that path, even after the file is put back. A data tab is told again once the
+  path is loaded again, since its old rows are gone.
+- The user still sees an image from outside the folder. The program's capture is refused, and stays refused for that
+  document in that tab. Its text and title stay readable. The other choice was to hide such images from the user too.
+- A file whose real path the system cannot name is refused. So can a hard link be, when its other name lies outside the
+  folder.
+
+### The final review
+
+The run has one row, so the last review took the row's fixes, with the ADR check of the same range. Its first pass found
+the Markdown images. Its second pass found no security or data safety defect, two sentences in `docs/scripting.md` that
+said too much, and two rare cases in captures. All are fixed.
+
+`proposals.py freeze` lists older edits in UTERM-003, 017, 037, 042, 058, 062, 071, 072, and 075. This run did not make
+them.
+
+### The last full run
+
+The first full `make test-package` on the reviewed code failed one of 9,310 tests,
+`testAHelperStartedWithALowLimitHoldsHundredsOfWatches`. The test process held 271 descriptors, and the test had set its
+limit to 256. Before the row review's fixes it held 159.
+
+- 95 of the new ones came from the in-process lookup doubles this run added. Nothing ended them. An ended pool closes
+  its sockets, so the pool was not at fault.
+- Most others were older tests that kept their sockets.
+- One was in uniterm. A script's connection outlived its listener while an event stayed unread. The app lets a listener
+  go only as it quits, so no user effect was found. "Release a script's connection once its listener is gone" fixes it.
+
+At the same point the process now holds 20. About 12 closed sockets still stay to the end of a run, and were not traced
+to their tests. The final run passed 9,312 tests, with 50 skipped. It left no crash report on the Mac. The VM's folder
+has four, all from faults that tests inject. Whether two of them are from this run was not checked.
+
+### Test runs and VMs
+
+The user asked that no run wait for a VM while another is free. "Give every VM test run the first free VM in the list"
+ignores `UNITERM_UI_VM`, and drops the preference for the VM used last. `make test-ci` passes.
+
+### The rebase
+
+The user asked for `develop` to be rebased onto `upstream/main` once the work was done. 154 commits had landed there
+already and were dropped. The one conflict was the map save race test, where upstream's fix stays. Two redundant snips
+were dropped.
+
+On the rebased branch, `make check` passes. `make test-package` passes 9,312 tests, with 50 skipped.
+`ScriptOpenUITests`, `ScriptRunUITests`, and `ControllerRunUITests` pass 13 tests, and reached no process outside the
+build.
+
+Three `xctest` crash reports on the Mac, from 17:04 to 17:05 on 2026-12-28, match the time of a `make test-ci` run,
+whose fixtures abort a stand-in for the test process on purpose.

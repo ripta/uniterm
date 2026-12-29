@@ -122,6 +122,46 @@ final class TableSessionTests: XCTestCase {
     XCTAssertEqual(keys, keys.sorted())
   }
 
+  /// Catches a sorted result that takes effect without the session saying so, as one did while newer
+  /// rows waited for the next run. A view that opens a cell then reads another row than it drew.
+  func testEverySortedResultIsToldAsItTakesEffect() async throws {
+    let scratch = try Scratch(self)
+    let session = TableSession(
+      budget: TableBudget(limit: 1 << 30, floor: 1 << 20), sources: .testing())
+    let file = try numbered(rows: 200_000, in: scratch)
+    let (gate, open) = AsyncStream.makeStream(of: Void.self)
+
+    // The partial table is cut from the finished one, so more rows arrive exactly when asked.
+    session.loader = { read, emit in
+      let events = EventLog()
+      await TableLoader.load(read, emit: events.add)
+
+      guard case .finished(let final, _, let progress)? = events.events.last else { return }
+
+      emit(.snapshot(TableSnapshot(columns: final.columns, pages: [final.pages[0]]), progress))
+      for await _ in gate {}
+      emit(.snapshot(final, progress))
+    }
+
+    session.load(.file(file))
+    _ = await until(session) { session.snapshot.rowCount > 0 }
+
+    let partial = session.snapshot.rowCount
+    XCTAssertLessThan(partial, 200_000)
+
+    var told = session.selection
+    session.onChange = { [unowned session] in told = session.selection }
+
+    // The rows that arrive during the sort make its result stale.
+    session.setSort(SortSpec(column: .named("key"), ascending: true))
+    open.finish()
+
+    let sorted = await until(session, timeout: 60) { session.selection != .all(count: partial) }
+
+    XCTAssertTrue(sorted)
+    XCTAssertTrue(told == session.selection, "the sorted rows took effect untold")
+  }
+
   /// Catches a newer file that inherits the old file's sort and filter, and an old load that keeps
   /// writing rows into the new table.
   func testOpeningAnotherFileClearsTheQueryAndTheOldRows() async throws {

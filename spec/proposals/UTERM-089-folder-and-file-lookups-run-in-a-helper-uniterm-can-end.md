@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-24
-**Updated:** 2026-12-27
+**Updated:** 2026-12-28
 
 ## Dependencies
 
@@ -91,18 +91,19 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
   are set up again. A watch that ends the helper more than about 8 seconds after each setup cannot be told from the
   others. A faster one is not told apart either while any other lookup on that drive is out at each crash. After 8
   crashes with no request from the user, and no 10 minutes of running without one, every watch on that drive is given
-  up, healthy ones too, and each pane says so and offers Try Again. Without a limit, uniterm would start and crash
-  helpers without end. The crashes count against healthy lookups that are out each time too. A crash is laid to a
-  lookup only when no other call is out and no watch but its own runs or is being set up. While a lookup sent again is
-  unanswered, no new watch is set up in its helper for up to 8 seconds, so those watches and listings wait. A drag check
-  sent again keeps no watch out. A healthy lookup that answers within that time is not failed for a watch that ends the
-  helper. One that takes longer can have watches beside it at each crash, and then fails at its eighth. Run best guess,
-  2026-12-25, which the user has not ruled on.
+  up, healthy ones too, and each pane says so and offers Try Again. A text tab or a map tab offers Reload instead.
+  Without a limit, uniterm would start and crash helpers without end. The crashes count against healthy lookups that
+  are out each time too. A crash is laid to a lookup only when no other call is out and no watch but its own runs or is
+  being set up. While a lookup sent again is unanswered, no new watch is set up in its helper for up to 8 seconds, so
+  those watches and listings wait. A drag check sent again keeps no watch out. A healthy lookup that answers within
+  that time is not failed for a watch that ends the helper. One that takes longer can have watches beside it at each
+  crash, and then fails at its eighth. Run best guess, 2026-12-25, which the user has not ruled on.
 - ADR-05 P4: uniterm checks a file that a helper passed it with `fstat`, and closes it, on queues that nothing waits
   on. Each drive has one queue for checks and one for closes, and one more queue closes the descriptors that no reply
   named a drive for. A check or a close that a dead drive holds keeps its thread after its tab has gone, with nothing
   that shows it. So one dead drive holds at most one thread in a check, one in a close, and one in the shared queue.
-  Later files of that drive wait behind them, open, and so their opens are not answered until the check returns. A
+  Up to 32 later files of that drive wait behind the check, open, and so their opens are not answered until it
+  returns. A file past those is closed unchecked, and its open says that the drive is not answering. A
   withdrawn open whose check hangs ends its helper as stuck only once nobody waits on that drive, and another helper
   then answers the drive's later lookups. While another lookup waits there, the helper stays, and the withdrawn call
   keeps its place. The thread that reads a helper's replies touches no passed file, so a hung check never hides a
@@ -113,11 +114,20 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
   Again start at once. Run best guess, 2026-12-26, which the user has not ruled on.
 - ADR-15 P1: a failed `open-file` call goes back to the program, and offers no Try Again in the banner, where the user's
   failed open offers one. Run best guess, 2026-12-26, which the user has not ruled on.
-- ADR-07 P1: saved tab files on one drive are read in turn, so a stuck read holds back the later ones on that drive, in
-  every window. It holds one thread of that drive's queue and no shared thread. Each waiting file shows in the banner
-  with Cancel, which takes it out of the line before its read starts. Nothing bounds how long the stuck read lasts. M9
-  gives this read its turn within the drive's limit on viewers' reads. Run best guess, 2026-12-26, which the user has not
-  ruled on.
+- ADR-07 P1: saved tab files take turns with viewers' reads, so four stuck reads on a drive hold back the saved tab
+  files after them on that drive, in every window. Each read holds one thread of that drive and no shared thread. Each
+  waiting file shows in the banner with Cancel, which takes it out of the line before its read starts. Nothing bounds how
+  long a stuck read lasts. Run best guess, 2026-12-26, which the user has not ruled on. Amended 2026-12-28; see Decision
+  Log.
+- ADR-07 P2 and P1: viewers' reads stay in uniterm, so one read stuck on SMB holds the quit and the restart of the whole
+  app. The reads stay by the user's decision "Viewers' lookups move too, and their reads get a limit for each drive".
+  The bound is the four places of each drive, and closing every tab does not free a place that a stuck read holds.
+  UTERM-091 moves the reads out of uniterm. Found in the runs of 2026-12-28.
+- ADR-07 P1: the viewers of all panes and windows share the four places of a drive, the startup disk included. Four
+  stuck reads in some panes so hold back every other pane's reads on that drive.
+- ADR-07 P2: where the disk has no room for a local copy, a decoder gets the drive's own file. A drive that stops
+  answering can then hold that decoder, outside every place and limit. Run best guess, 2026-12-28, which the user has
+  not ruled on.
 - ADR-07 P1: a lookup that keeps crashing its drive's helper delays every other lookup on that drive by the growing wait
   before each new helper. The longest wait is 8 seconds. Other drives do not wait. Run best guess, 2026-12-26, which the
   user has not ruled on.
@@ -145,6 +155,9 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
 - ADR-07 P1: a viewer's bookmark lookups, and the image viewer's listings, link lookups, and opens, those of the images
   of a run's folder included, share their drive's helper and its calls with other panes' lookups. Enough of them stuck on
   one drive hold back other panes' lookups on that drive. Run best guess, 2026-12-27, which the user has not ruled on.
+- ADR-15 P1: after a folder is renamed or replaced, an image tab that the user opened lists it again and follows it. A
+  tab that a program opened only says that the folder moved, with no Try Again, even when the user steps. Finding the
+  folder again could widen what the program may read. Run best guess, 2026-12-27, which the user has not ruled on.
 - ADR-05 P4: after a viewer's tab has closed, the end of its file watch can still close descriptors, or finish a look at
   the file, in the helper, and nothing shows it. At most 8 closes run at once in one helper, and each watch holds at most
   one look. Neither is bounded in time. Such a call does not make a helper stuck, so it can stay until the helper ends.
@@ -379,7 +392,8 @@ None.
 - **uniterm still cannot quit while a call of its own is stuck on SMB** — likelihood: unknown, impact: high. Viewer
   reads, copies, moves, and AppKit's drag lookups stay in uniterm. The probe saw a small process that SIGKILL could not
   end, not uniterm. Mitigation: M9 records whether uniterm quits with a read stuck on a frozen SMB share. A finding
-  that it cannot goes to the user.
+  that it cannot goes to the user. M9 found that it cannot: see [the
+  bug](../bugs/20261228-uniterm-cannot-finish-quitting-while-a-read-is-stuck-on-smb.md).
 - **An app replaced while it runs gets no new helper** — likelihood: medium, at each update in place, impact: medium. A
   drive that needs a fresh helper then gets "could not be checked" until a relaunch. A new terminal there waits with
   its button, where today it starts. Mitigation: the two sides compare the version of their messages, not the build, so
@@ -1186,7 +1200,7 @@ Amended 2026-12-25; see Decision Log.
 
 ### M9: Viewers' reads take turns for each drive
 
-**Status:** IN PROGRESS
+**Status:** DONE
 
 - With reads stuck on a dead drive, a viewer opens a file from another drive at once.
 - No viewer's read runs on Swift's shared threads.
@@ -1250,12 +1264,26 @@ Amended 2026-12-25; see Decision Log.
   a prefetch, a Markdown page's images, and a run folder's images. An image on the startup disk takes no turn, since
   uniterm reads nothing of it and the decoder gets the file itself. A file there that a sync service has not
   downloaded can still make the decoder wait for the download.
-- An image of another drive is copied to this Mac before the decoder gets it, up to 1 GiB. It is read whole before
+- An image of another drive is copied to this Mac before the decoder gets it, up to 1 GiB, where the disk has room
+  for the copy. It is read whole before
   anything shows, and takes local disk space of its size for as long as the decoder or the tab holds it. A prefetched
   neighbor takes its size too. Before this part the decoder mapped the file on the drive. The cost on a network drive
   was not measured. On a mounted disk image in a VM, in a debug build, three rounds each: the first picture of a
   201 MB uncompressed file took 0.55 to 0.66 seconds before this part and 0.18 to 0.24 after it. Ten steps through
   50 MB files, each taken as soon as the last showed, took 1.49 to 1.62 seconds before and 0.58 to 0.62 after.
+- The copies that one uniterm makes, however many at once, never leave less than 10 GB free on the disk. Each counts
+  what it has yet to write before it writes it. The free space is read from the copy's own file, before the
+  first byte and again every 16 MiB, so no call is made on the user's drive. A file whose copy would leave less opens
+  without one, and so does one whose copy reaches that point part way, whose bytes are given back first. The decoder
+  then gets the file itself, as for a file on the startup disk, and can wait on its drive. The size limit still holds.
+  The drive's place is held while the file is checked and copied, and not while the decoder reads it. It cannot be: the
+  helper keeps an image's source for as long as it shows, so four shown images would hold all the places of a drive.
+  A document, a Markdown page's images, and the PDF page index are handed over the same way. A launch removes the
+  copies' names that an ended uniterm left. A copy being made holds a lock from its creation, so another running
+  uniterm's stays.
+- A limit of that handover: a pane's images share one helper. On a disk with no room for a copy, a file of a drive
+  that stopped answering can hold that helper. An image that is healthy, or already on screen, can then be reported as
+  one that "took longer to decode than uniterm allows". Nothing is built for this.
 - A step onto a prefetched neighbor whose copy has started waits for that copy. One whose prefetch still waits for its
   turn withdraws it and asks again. A dropped prefetch ends its copy. A step back to a cached image holds no file in
   uniterm. The helper still holds its source, so a zoom past fit there copies nothing.
@@ -1271,6 +1299,33 @@ Amended 2026-12-25; see Decision Log.
 - Shortfalls remain. A lookup that first reaches the drive after that half second leaves a viewer's words as they were.
   A user's open in the banner is named once, as its row appears. Until a link has been followed, the words name the
   drive of the path as written, which for a link from one share into another is the link's drive.
+- The sixth part ran the app in a VM against a frozen NFS server and a frozen SMB server, with every packet dropped and
+  with only reads held back. Both servers were on loopback. The SMB server was impacket's, except where a line says
+  Apple's. The runs and their times are in [the report](../reports/20261224-uterm-089-m1-m9-lookup-helper.md).
+- With a drive's 4 places filled, a sample showed only that drive's threads in a read on the share, and neither a shared
+  thread nor the main thread. SMB runs sometimes showed one more thread closing a lookup. A file of each type on the
+  startup disk opened in 0.1 to 0.3 seconds. A first Markdown view took 1.2 to 1.7 seconds, the same as before M9, since
+  WebKit starts for it. 20 tabs opened and closed on the frozen share left 4 threads blocked.
+- A reload, a save, a Revert, or a Try Again that keeps the content on screen showed nothing while it waited. It now says
+  which drive it waits for, after half a second.
+- A table, a workbook, and a map have no Reload that is on while their file is unchanged and was read, so nothing waits
+  there. Try Again reads a failed table again, and Revert reads an edited map again.
+- With one read stuck on a frozen SMB share, Cmd-Q closed the windows and the process did not end until the server
+  answered or the share was disconnected. uniterm could not be started again meanwhile. macOS's Disconnect All ended
+  it. Nothing saved was lost. On NFS it quit in under half a second. A stuck lookup helper alone held nothing but
+  itself. [The bug](../bugs/20261228-uniterm-cannot-finish-quitting-while-a-read-is-stuck-on-smb.md) is filed.
+- A 200 MB image opened in 1.18 to 1.26 seconds from the healthy NFS share and 1.71 to 1.98 seconds from the SMB one.
+  Before the image part it took 0.88 to 0.91 and 1.51 to 1.70 seconds, three rounds each.
+- A map save on Apple's SMB server wrote every byte of a file the user could write. It was refused for another user's
+  file of mode 644 in a writable folder, as before this work.
+  [The bug](../bugs/20261228-a-save-is-refused-for-a-file-the-user-cannot-write-in-a-writable-folder.md) is filed.
+- Shortfalls of the runs. After a short drop of the SMB server, 4 reads were still stuck about 10 seconds after it
+  answered again, and the first new open said that the drive was not answering. A later open worked. A restore while
+  reads were stuck was not run. Real servers and hardware are M10's.
+- A review changed when the words end. A map's save holds one wait from its read to its write, ends it while it asks
+  the user, and ends it when the save is stopped, replaced by a Save As, or left by a closed tab. A Save As now says it
+  waits while the chosen name is looked at. The words of a text reload and of a map's Revert end once the file is read.
+  Those of the data viewer's Try Again did not change: it reads and parses the file in one pass.
 
 ### M10: The user's check
 
@@ -1380,8 +1435,10 @@ Amended 2026-12-25; see Decision Log.
   milliseconds.
 - 2026-12-25 (run best guess): "ADR Deviations" gained an entry for ADR-05 P4, on a call that a closed pane leaves stuck
   in a helper that another lookup still waits on.
-- 2026-12-25: ADR candidate (cuts across the system): a lookup that could not be completed is neither a yes nor a no,
-  and uniterm concludes nothing from it. M6, M7, and M8 follow it. Undecided. Found in UTERM-089 M3.
+- 2026-12-25: ADR candidate (cuts across the system): uniterm concludes nothing from a question it could not answer,
+  not that a thing is gone, allowed, or refused, and it substitutes no default. Two points are open. One is the user's
+  own explicit answer, such as Allow for This Run on an unchecked folder. The other is a bookmark into a folder without
+  permission, which still reads as "not there". Undecided. Found in UTERM-089 M3.
 - 2026-12-25 (run best guess): a focused pane waits out 60 seconds since it last recovered by itself, so a drive that
   sticks each time cannot end and start helpers in a tight loop. The recovery is delayed, never dropped. It runs only if
   the pane is still focused then. M4's check says such a pane "watches again at once". The check's text stands, and the
@@ -1762,7 +1819,8 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-27 (run best guess): the document decoder gets a local copy of a file that is not on the startup disk. The
   decoder maps what it is handed, and would wait on a dead drive outside any limit. The copy lasts one decode, is
   readable by the user alone, and has no name before its first byte is written. The size limit is checked before and
-  while it is copied, and a full local disk has its own words. A startup-disk file is passed as before.
+  while it is copied, and a full local disk has its own words. A startup-disk file is passed as before. Amended 2026-12-28; see
+  Decision Log.
 - 2026-12-27 (run best guess): a viewer that waits for a place keeps its loading state. After half a second it also says
   which drive it waits for, from the mount table, as one piece that every viewer shares. VoiceOver hears it once.
 - 2026-12-27 (run best guess): closing the tab, or Cancel in the banner for a saved tab file, withdraws a waiting read.
@@ -1793,7 +1851,8 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-27 (run best guess): an image on the startup disk takes no turn and is handed to the decoder as it is. Every
   other drive's image is copied, a local one too, such as a USB disk, as the document decoder's files are.
 - 2026-12-27 (run best guess): an image's copy that fails for a full disk, a change, or an error keeps the shown image
-  and offers Try Again. One over 1 GiB is refused with no retry. A prefetch that fails says nothing.
+  and offers Try Again. One over 1 GiB is refused with no retry. A prefetch that fails says nothing. Amended 2026-12-28; see
+  Decision Log.
 - 2026-12-27 (run best guess): a Markdown image whose read is cancelled gets no reply, since a failed reply makes the
   page drop the image.
 - 2026-12-27 (run best guess): a map save whose file could not be checked is refused. It asks nothing and writes
@@ -1819,6 +1878,26 @@ Amended 2026-12-25; see Decision Log.
   image that is being prefetched withdraws the prefetch and asks again at the usual priority. No message changes a
   lookup's priority once it is asked." Withdrawing a copy under way threw it away, so a folder of large photos on a
   healthy drive copied each nearly twice.
+- 2026-12-28 (run best guess): a reload, a save, a Revert, or a Try Again that keeps the content on screen says which
+  drive it waits for, after half a second. A frozen server showed that such a wait said nothing. The words say that
+  other files are still being read only for a wait behind other reads.
+- 2026-12-28 (run best guess): amended the ADR-07 entry on saved tab files. Before, it read: "saved tab files on one
+  drive are read in turn, so a stuck read holds back the later ones on that drive, in every window. It holds one thread
+  of that drive's queue and no shared thread. Each waiting file shows in the banner with Cancel, which takes it out of
+  the line before its read starts. Nothing bounds how long the stuck read lasts. M9 gives this read its turn within the
+  drive's limit on viewers' reads." M9 did that, so tab files share the drive's 4 places.
+- 2026-12-28: the risk that uniterm cannot quit while a read is stuck on SMB now says that M9 found it so.
+- 2026-12-28: ADR candidate (cuts across the system): a remembered folder approval names the path as written. An
+  approved link is followed, a real folder that became a link asks again, and older approvals ask once. ADR-14 P10
+  covers most of it, so it would be an amendment there, not a new ADR. Undecided. Found in UTERM-089 M9.
+- 2026-12-28 (user): a local copy leaves at least 10 GB free on the disk, and more would be fine. In the user's words:
+  "that needs to be at least 10 GB if not more. I don't know if you can do anything with only 1 GB free on macOS."
+- 2026-12-28 (run best guess): a file whose copy would leave less than that opens without one, and the decoder gets the
+  file itself. Refusing it would stop a Mac that is low on space from showing even a small picture from a USB disk or a
+  share, which opened before the copies. The cost: with a full disk and a drive that stopped answering at once, a
+  decoder can wait on that drive, as it did before the copies. Amended the entries on the document decoder's copy and
+  on an image's copy that fails: a full disk no longer has its own words. Before, they read "a full local disk has its
+  own words" and "an image's copy that fails for a full disk, a change, or an error keeps the shown image".
 
 ## References
 

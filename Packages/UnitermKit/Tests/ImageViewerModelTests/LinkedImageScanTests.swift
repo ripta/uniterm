@@ -152,7 +152,7 @@ final class LinkedImageScanTests: XCTestCase {
       return .other
     }
 
-    let open = try ScopedOpen.open(path: real, in: scope).get()
+    let open = try scopedOpen(real, in: scope).get()
     let scoped = try XCTUnwrap(OpenedFolder(scoped: open, path: real, access: access))
     let listed = await scoped.list(supporting: SupportedImageTypes(), sort: .name)
 

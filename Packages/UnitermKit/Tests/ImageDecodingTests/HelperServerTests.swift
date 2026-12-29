@@ -49,6 +49,9 @@ final class HelperServerTests: XCTestCase {
   override func tearDown() {
     app.shutdownAndClose()
     _ = ending.ended()
+
+    // XCTest keeps each test case to the end of the run, and its socket with it.
+    app = nil
   }
 
   private func read() throws -> HelperMessage {

@@ -7,6 +7,7 @@ import ExecTestSupport
 import HelperHost
 import ImageTestSupport
 import ImageViewerModel
+import LookupTestSupport
 import PaneModel
 import ScriptHost
 import ScriptTestSupport
@@ -569,11 +570,13 @@ final class ExecDriverReadTests: XCTestCase {
     let pane = controller.focusedPane
     let release = DispatchSemaphore(value: 0)
 
+    let inScope = WindowScripting.scopedOpener(over: liveLookupPool())
+
     controller.maxDriverWalks = 2
     controller.scopedOpener = { path, scope in
       await held(by: release)
 
-      return ScopedOpen.open(path: path, in: scope)
+      return await inScope(path, scope)
     }
 
     let declaration = try ExecDeclaration(

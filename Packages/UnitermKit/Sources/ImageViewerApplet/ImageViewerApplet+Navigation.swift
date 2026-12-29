@@ -18,6 +18,7 @@ extension ImageTab {
   func startScan(reload: Bool = false, ask: SourceAsk = SourceAsk()) {
     guard let folder else { return }
 
+    endReloadWait()
     scanTask?.cancel()
     scanGeneration += 1
     reloadBuffer = reload ? [] : nil
@@ -607,7 +608,8 @@ extension ImageTab {
         }
 
         self.folder = OpenedFolder(
-          SourceFolder(path: folderPath, identity: found.identity), access: sources.folders)
+          SourceFolder(path: folderPath, identity: found.identity), access: sources.folders,
+          realPath: found.realPath)
         self.dropPrefetched()
         self.startScan(reload: true, ask: ask)
 
@@ -739,6 +741,15 @@ extension ImageTab {
     }
 
     startScan(reload: true, ask: SourceAsk(again: true))
+
+    // The image stays through a reload, so only these words say that it has not finished.
+    reloadWaitOver = content.readWait.waitingForAnswer(
+      from: pane?.sources.reads.driveName(of: path))
+  }
+
+  func endReloadWait() {
+    reloadWaitOver?()
+    reloadWaitOver = nil
   }
 
   var hasSource: Bool { record.path != nil && phase != .empty }

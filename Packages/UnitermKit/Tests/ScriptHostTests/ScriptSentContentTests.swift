@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import ProcessInspection
 import ScriptWire
+import SourceAccess
 import XCTest
 
 @testable import ScriptHost
@@ -41,6 +42,17 @@ final class ScriptSentContentTests: XCTestCase {
     XCTAssertEqual(try mode(file), 0o600)
     XCTAssertEqual(try Data(contentsOf: file), Data("synthetic".utf8))
     XCTAssertEqual(file.lastPathComponent, "a.txt")
+  }
+
+  /// Catches a sent file named through a link. A pane judges a program by the real path of the
+  /// file it read, so content named otherwise would be hidden from the program that sent it. The
+  /// temporary folder is reached through `/var`, which is a link.
+  func testASentFileIsNamedByItsRealPath() throws {
+    let store = try ScriptSentContent(root: root)
+    let file = try store.write(Data("synthetic".utf8), named: "a.txt")
+
+    XCTAssertEqual(RealPath.of(file.path).value, file.path)
+    XCTAssertTrue(file.path.hasPrefix(store.rootPath + "/"), store.rootPath)
   }
 
   /// Catches a name that escapes the folder, or one that routes by a trick. Only a plain file name

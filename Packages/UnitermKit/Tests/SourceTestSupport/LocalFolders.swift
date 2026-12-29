@@ -5,8 +5,10 @@ import LookupServing
 import LookupWire
 import SourceAccess
 
+@testable import WindowKit
+
 /// Lists and opens on this Mac's own disk in the test process, with the helper's own calls. A scoped
-/// open is `ScopedOpen`'s, since the app's asks a helper.
+/// open is the app's own walk, over a helper that runs in the test process.
 extension FolderAccess {
   public static func testing(_ system: SystemLookups = SystemLookups()) -> FolderAccess {
     FolderAccess(
@@ -93,22 +95,10 @@ extension FolderAccess {
           modified: Double(found.st_mtimespec.tv_sec)
             + Double(found.st_mtimespec.tv_nsec) / 1_000_000_000)
       },
-      scoped: { path, scope, protected, folder, _ in
-        let found = ScopedOpen.open(path: path, in: scope, protected: protected)
-
-        // As the helper's walk answers: a folder on the way that is gone is a missing name, or a
-        // path outside the scope when it was the scope's own. Only a folder that stands at the path
-        // and is another one is told apart.
-        if case .failure(.unavailable) = found { return found }
-
-        if let folder,
-          let standing = FileIdentity.at(path: (path as NSString).deletingLastPathComponent),
-          standing != folder
-        {
-          return .failure(.otherFolder)
+      scoped: { path, scope, protected, folder, ask in
+        await withInProcessLookups(system) { pool in
+          await HelperFolderAccess.over(pool).scoped(path, scope, protected, folder, ask)
         }
-
-        return found
       })
   }
 

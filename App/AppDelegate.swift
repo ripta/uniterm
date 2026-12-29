@@ -600,6 +600,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     logger.info("libghostty \(TerminalSurfaceInfo.libraryVersion, privacy: .public)")
 
+    LocalCopyCleanup.start()
+
     let appearance = AppearanceController(store: settings)
     self.appearance = appearance
 

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import ScriptWire
+import SourceAccess
 
 /// Where content a script sends waits for the pane that reads it.
 ///
@@ -55,9 +56,15 @@ public final class ScriptSentContent: @unchecked Sendable {
       }
     }
 
-    directory = root.appendingPathComponent(process.folderName, isDirectory: true)
+    let made = root.appendingPathComponent(process.folderName, isDirectory: true)
 
-    try ScriptSocketDirectory.prepare(directory)
+    try ScriptSocketDirectory.prepare(made)
+
+    // A read scope is checked against the real path of the file a pane reads, so a sent file is
+    // named by its real path too. The folder is on the local disk, under the user's home.
+    directory =
+      RealPath.of(made.path).value.map { URL(fileURLWithPath: $0, isDirectory: true) }
+      ?? made
   }
 
   /// The folder this instance keeps its sent content in. Every file `write` returns is inside it.

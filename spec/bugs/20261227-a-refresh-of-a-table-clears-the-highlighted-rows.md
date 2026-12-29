@@ -1,8 +1,8 @@
 # A refresh of a table clears the highlighted rows
 
-**Status:** open
+**Status:** fixed
 **Observed:** 2026-12-27
-**Validation:** confirmed with a temporary test of the view, not run in the app
+**Validation:** reproduced by tests of the view run on the unfixed code. The unfixed code was not run in the app
 
 ## Observed
 
@@ -29,3 +29,16 @@ The highlight follows the rows themselves, across a refresh, a sort, and a filte
 row, such as its place in the file. The user decided this on 2026-12-27.
 
 Rejected: keeping the highlight only while the order of the rows stays, which would still lose it on a sort.
+
+## Fixed
+
+The table keeps the highlight by each row's number in the file, so it stays on the same rows through a sort, a filter,
+and a load that adds rows or ends. A row that a filter hides is not selected while it is hidden. It is highlighted again
+when it shows, unless the user changed the highlight in between: a click in the table, or any other change to the
+selection, leaves only what shows.
+
+A new read of the file drops the highlight, since a row number may then name another row. That is so for another file,
+another sheet, Try Again, and a load that starts again after memory pressure.
+
+`DataViewerHighlightTests` has the cases, and `DataViewerUITests` has a plain click in the running app. On the unfixed
+code, every test but the one for a new read failed.

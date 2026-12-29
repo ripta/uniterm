@@ -115,7 +115,8 @@ final class HelperSandboxTests: XCTestCase {
 
     let source = LookupFile(descriptor: descriptor, device: 1)
     let size = try Data(contentsOf: file).count
-    let copy = try LocalCopy.make(of: source, path: file.path, size: size, limit: size)
+    let copy = try XCTUnwrap(
+      try LocalCopy.make(of: source, path: file.path, size: size, limit: size))
     var found = stat()
 
     XCTAssertEqual(copy.file.withDescriptor { fstat($0, &found) }, 0)

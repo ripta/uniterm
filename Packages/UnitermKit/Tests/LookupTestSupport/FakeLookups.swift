@@ -39,6 +39,9 @@ public struct FakeOpened: Sendable {
   public var info: LookupInfo
   public var realPath: String?
 
+  /// The bytes of the real path, for one that is not text. It wins over `realPath`.
+  public var realPathBytes: Data?
+
   /// The open file, which the pool takes over, or nil for a folder.
   public var descriptor: Int32?
 
@@ -365,7 +368,9 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
         switch found {
         case .success(let opened):
           var facts = LookupOpenedFacts(
-            info: opened.info, realPath: opened.realPath.flatMap { LookupPath($0) },
+            info: opened.info,
+            realPath: opened.realPathBytes.flatMap { LookupPath(bytes: $0) }
+              ?? opened.realPath.flatMap { LookupPath($0) },
             isCaseSensitive: opened.isCaseSensitive)
           var descriptor = opened.descriptor
 

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import HelperHost
+import ProcessTestSupport
 import XCTest
 
 @testable import TextViewerApplet
@@ -27,22 +28,17 @@ final class DocumentHelperExitTests: XCTestCase {
     )
   }
 
-  private func reapAtEnd(_ pid: pid_t) {
-    addTeardownBlock {
-      var status: Int32 = 0
-
-      waitpid(pid, &status, 0)
-    }
-  }
-
   /// Catches a cancel that waits for a helper to exit, which may be never.
   func testACancelReturnsThoughTheHelperNeverExits() async throws {
-    let (job, file) = try job("exec /bin/sleep 30", reaping: HelperReaping(reap: { _ in nil }))
+    let held = HeldReaping()
+
+    addTeardownBlock { held.release() }
+
+    let (job, file) = try job("exec /bin/sleep 30", reaping: held.reaping())
     let finished = Task { @MainActor in await job.run(kind: .rtf, file: file) }
 
     while job.processID == nil { await Task.yield() }
 
-    reapAtEnd(try XCTUnwrap(job.processID))
     job.cancel()
 
     let result = await finished.value
@@ -52,38 +48,15 @@ final class DocumentHelperExitTests: XCTestCase {
 
   /// Catches a helper that is gone but not reaped leaving the decode to wait for good.
   func testAHelperWhoseExitIsSlowEndsTheDecode() async throws {
-    let child = HeldChild()
-    let (job, file) = try job("exit 0", reaping: child.reaping)
+    let held = HeldReaping()
 
-    addTeardownBlock { child.reap() }
+    addTeardownBlock { held.release() }
+
+    let (job, file) = try job("exit 0", reaping: held.reaping(exitDelay: .milliseconds(1)))
 
     let result = await job.run(kind: .rtf, file: file)
 
     XCTAssertEqual(result.failure, .helper(.crashed("The document reader stopped.")))
-  }
-}
-
-/// A child whose reap is held back, remembered so the test can reap it. A child left unreaped would
-/// fail a later test that counts the process's children.
-private final class HeldChild: @unchecked Sendable {
-  private let lock = NSLock()
-  private var pid: pid_t?
-
-  var reaping: HelperReaping {
-    HelperReaping(
-      reap: { pid in
-        self.lock.withLock { self.pid = pid }
-
-        return nil
-      }, exitDelay: .milliseconds(1))
-  }
-
-  func reap() {
-    guard let pid = lock.withLock({ self.pid }) else { return }
-
-    var status: Int32 = 0
-
-    waitpid(pid, &status, 0)
   }
 }
 

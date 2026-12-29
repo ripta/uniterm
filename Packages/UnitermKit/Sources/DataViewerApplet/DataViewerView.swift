@@ -25,11 +25,16 @@ struct SheetDisplay: Equatable {
   var selected: String?
 }
 
-/// What a table on screen carries beside its session: where the user scrolled, and the widths the
-/// user set by hand. A pane that swaps back to a table it covered puts them back.
+/// What a table on screen carries beside its session: where the user scrolled, the widths the user
+/// set by hand, and the rows the user highlighted. A pane that swaps back to a table it covered
+/// puts them back.
 struct TableViewState {
   var scroll: NSPoint
   var widths: [Int: CGFloat]
+  var highlight: RowSet?
+
+  /// The session's rows that `highlight` numbers.
+  var rowsRevision = 0
 }
 
 /// A nested cell that the user asked to open: its compact JSON text, a title for it, and where the
@@ -39,6 +44,17 @@ struct NestedRequest {
   let title: String
   let rect: NSRect
   let anchor: NSView
+}
+
+/// A table that says when the user clicks it. A click on the only selected row changes no
+/// selection, and still says which rows the user means.
+private final class DataTable: NSTableView {
+  var onClick: (() -> Void)?
+
+  override func mouseDown(with event: NSEvent) {
+    onClick?()
+    super.mouseDown(with: event)
+  }
 }
 
 /// The data viewer's body: a filter field, the table, and a message that stands in for it. It
@@ -86,7 +102,7 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
   /// True while this tab's find bar is shown. Each tab's view keeps its own.
   var isFindVisible: Bool { findVisible }
   private let scrollView = NSScrollView()
-  let tableView = NSTableView()
+  let tableView: NSTableView = DataTable()
   private let messageLabel = NSTextField(wrappingLabelWithString: "")
   private let openButton = NSButton(title: "Open\u{2026}", target: nil, action: nil)
   private let messageStack = NSStackView()
@@ -182,6 +198,7 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     tableView.setAccessibilityIdentifier("data-viewer-table\(suffix)")
     tableView.target = self
     tableView.doubleAction = #selector(cellDoubleClicked)
+    (tableView as? DataTable)?.onClick = { [weak self] in self?.highlight = nil }
 
     scrollView.documentView = tableView
     scrollView.contentView.postsBoundsChangedNotifications = true
@@ -343,10 +360,13 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         uniqueKeysWithValues: userSizedColumns.compactMap { index in
           index < tableView.tableColumns.count
             ? (index, tableView.tableColumns[index].width) : nil
-        }))
+        }),
+      highlight: wholeHighlight(), rowsRevision: shownRevision)
 
     session = next
     pendingState = state
+    takeHighlight(
+      state?.rowsRevision == next.rowsRevision ? state?.highlight : nil, of: next.rowsRevision)
 
     for column in tableView.tableColumns {
       tableView.removeTableColumn(column)
@@ -500,7 +520,7 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     self.sort = sort
     syncColumns()
     updateIndicators(sort: sort)
-    tableView.reloadData()
+    reloadRows()
     applyPendingState()
     updateEdgeJumps()
   }
@@ -603,7 +623,127 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     findRow.apply(colors)
     edgeJumps.apply(palette)
     readWait.apply(palette)
-    tableView.reloadData()
+    reloadRows()
+  }
+
+  // MARK: Highlighted rows
+
+  /// The whole highlight by row number, rows that a filter hides included, or nil while the
+  /// table's own selection is all of it. It is kept from the first refresh that moves rows until
+  /// the user changes the highlight.
+  private var highlight: RowSet?
+
+  /// The rows the table's selection counts places among, or nil when the highlight has yet to be
+  /// placed.
+  private var shownRows: RowSelection?
+
+  /// The session's rows that `highlight` and `shownRows` number.
+  private var shownRevision = 0
+
+  /// True while the view moves the selection itself, so the change is not taken for the user's.
+  private var placingHighlight = false
+
+  private func wholeHighlight() -> RowSet? {
+    if let highlight { return highlight }
+
+    guard let shownRows, !tableView.selectedRowIndexes.isEmpty else { return nil }
+
+    return RowSet(at: tableView.selectedRowIndexes, in: shownRows)
+  }
+
+  private func takeHighlight(_ rows: RowSet?, of revision: Int) {
+    placingHighlight = true
+    tableView.deselectAll(nil)
+    placingHighlight = false
+
+    highlight = rows
+    shownRows = nil
+    shownRevision = revision
+  }
+
+  /// Reloads the rows and keeps the highlight on the rows the user highlighted, wherever a sort or
+  /// a filter put them. A row that a filter hides is not selected, so nothing that reads the
+  /// selection gets a row the user cannot see.
+  private func reloadRows() {
+    guard let session else { return tableView.reloadData() }
+
+    // Another read's row numbers may name other rows.
+    if session.rowsRevision != shownRevision { takeHighlight(nil, of: session.rowsRevision) }
+
+    let rows = session.selection
+    let selected = tableView.selectedRowIndexes
+
+    guard highlight != nil || !selected.isEmpty else {
+      shownRows = rows
+      tableView.reloadData()
+      return
+    }
+
+    var places = selected
+    var focus: Int?
+
+    if let shownRows, shownRows.keepsPlaces(in: rows) {
+      focus = tableView.selectedRow
+    } else {
+      if let shownRows, selected.contains(tableView.selectedRow) {
+        focus = rows.place(of: shownRows.row(at: tableView.selectedRow))
+      }
+
+      highlight = wholeHighlight()
+      places = highlight?.places(in: rows, of: session.snapshot.rowCount) ?? []
+    }
+
+    shownRows = rows
+    placingHighlight = true
+    defer { placingHighlight = false }
+
+    // `reloadData()` drops the selection. Reloading in place keeps it, and a selection that stays
+    // where it was is then not announced again.
+    tableView.noteNumberOfRowsChanged()
+    reloadShownRows(columns: IndexSet(integersIn: 0..<tableView.numberOfColumns))
+    select(places, focus: focus)
+  }
+
+  private func reloadShownRows(columns: IndexSet) {
+    var rows = IndexSet()
+    tableView.enumerateAvailableRowViews { _, row in rows.insert(row) }
+
+    if !rows.isEmpty, !columns.isEmpty {
+      tableView.reloadData(forRowIndexes: rows, columnIndexes: columns)
+    }
+  }
+
+  /// Selects `places`. The row at `focus` is selected last, which is where the arrow keys go on
+  /// from.
+  private func select(_ places: IndexSet, focus: Int?) {
+    // Highlighted rows can trade places among themselves, which moves the row to go on from.
+    guard
+      tableView.selectedRowIndexes != places || (focus != nil && focus != tableView.selectedRow)
+    else { return }
+
+    guard let focus, places.contains(focus), places.count > 1 else {
+      tableView.selectRowIndexes(places, byExtendingSelection: false)
+      return
+    }
+
+    var others = places
+    others.remove(focus)
+
+    tableView.selectRowIndexes(others, byExtendingSelection: false)
+    tableView.selectRowIndexes([focus], byExtendingSelection: true)
+  }
+
+  /// Select All over rows that are all selected changes nothing, so it arrives here alone. It still
+  /// says which rows the user means.
+  func tableView(
+    _ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet
+  ) -> IndexSet {
+    highlight = nil
+    return proposed
+  }
+
+  func tableViewSelectionDidChange(_ notification: Notification) {
+    if !placingHighlight { highlight = nil }
   }
 
   // MARK: Columns
@@ -746,13 +886,7 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     updateIndicators(sort: sort)
     applyPendingState()
 
-    var rows = IndexSet()
-    tableView.enumerateAvailableRowViews { _, row in rows.insert(row) }
-
-    if !rows.isEmpty {
-      tableView.reloadData(
-        forRowIndexes: rows, columnIndexes: IndexSet(integersIn: before..<identities.count))
-    }
+    reloadShownRows(columns: IndexSet(integersIn: before..<identities.count))
   }
 
   // MARK: Column window
@@ -814,12 +948,7 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     let moved = IndexSet(integersIn: new).symmetricDifference(IndexSet(integersIn: old))
       .filteredIndexSet { $0 < tableView.numberOfColumns }
 
-    var rows = IndexSet()
-    tableView.enumerateAvailableRowViews { _, row in rows.insert(row) }
-
-    if !rows.isEmpty, !moved.isEmpty {
-      tableView.reloadData(forRowIndexes: rows, columnIndexes: moved)
-    }
+    reloadShownRows(columns: moved)
   }
 
   private func updateIndicators(sort: SortSpec?) {

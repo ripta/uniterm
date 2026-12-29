@@ -5,6 +5,7 @@ import ImageTestSupport
 import ImageViewerModel
 import ImageWire
 import SourceAccess
+import SourceTestSupport
 import StatusKit
 import XCTest
 
@@ -263,7 +264,7 @@ final class ImageAsideRecoveryTests: XCTestCase {
       settings: Harness.settings(timeBound: .seconds(30)))
     let scope = try ReadScope(directories: [folder.path])
 
-    guard case .success(let opened) = ScopedOpen.open(path: slow.path, in: scope) else {
+    guard case .success(let opened) = scopedOpen(slow.path, in: scope) else {
       return XCTFail("the scope did not open the file")
     }
 

@@ -9,6 +9,12 @@ import XCTest
 
 /// The copy a decoder is handed in place of a file it could get stuck on.
 final class LocalCopyTests: XCTestCase {
+  /// The copy of a call that was to make one.
+  private func made(_ copy: (file: LookupFile, size: Int)?) throws -> (file: LookupFile, size: Int)
+  {
+    try XCTUnwrap(copy)
+  }
+
   private func source(_ text: String) throws -> (LookupFile, Int) {
     let scratch = try Scratch(self)
     let file = try scratch.write("source.bin", text)
@@ -40,8 +46,9 @@ final class LocalCopyTests: XCTestCase {
 
       return Darwin.write(descriptor, bytes, count)
     }
-    let copy = try LocalCopy.make(
-      of: file, path: "/a/b", size: size, limit: size, write: counting)
+    let copy = try made(
+      LocalCopy.make(
+        of: file, path: "/a/b", size: size, limit: size, write: counting))
 
     copy.file.withDescriptor { descriptor in
       let found = Self.status(descriptor)
@@ -74,6 +81,188 @@ final class LocalCopyTests: XCTestCase {
     }
 
     XCTAssertEqual(writes.withLock { $0 }, 0)
+  }
+
+  /// A source of `size` zero bytes that takes no room on disk.
+  private func sparseSource(_ size: Int) throws -> LookupFile {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("sparse.bin", "")
+
+    XCTAssertEqual(truncate(file.path, off_t(size)), 0)
+
+    let descriptor = Darwin.open(file.path, O_RDONLY)
+
+    XCTAssertGreaterThanOrEqual(descriptor, 0, "the fixture could not be opened")
+
+    return LookupFile(descriptor: descriptor, device: 1)
+  }
+
+  /// Catches a copy that starts where it would leave less than the reserve free, or that fails the
+  /// open there.
+  func testACopyThatWouldLeaveTooLittleFreeIsNotMade() throws {
+    let (file, size) = try source("0123456789")
+    let writes = Mutex(0)
+
+    let counting: LocalCopy.Writer = { descriptor, bytes, count in
+      writes.withLock { $0 += 1 }
+
+      return Darwin.write(descriptor, bytes, count)
+    }
+
+    XCTAssertNil(
+      try LocalCopy.make(
+        of: file, path: "/a/b", size: size, limit: size, write: counting,
+        freeSpace: { _ in LocalCopy.reservedSpace + size - 1 }))
+    XCTAssertEqual(writes.withLock { $0 }, 0)
+
+    XCTAssertNotNil(
+      try LocalCopy.make(
+        of: file, path: "/a/b", size: size, limit: size,
+        freeSpace: { _ in LocalCopy.reservedSpace + size }))
+  }
+
+  /// Catches a file over the limit that is handed over because there was no room to copy it.
+  func testAFileOverTheLimitIsRefusedWithNoRoomToo() throws {
+    let (file, _) = try source("0123456789")
+
+    XCTAssertThrowsError(
+      try LocalCopy.make(of: file, path: "/a/b", size: 4, limit: 4, freeSpace: { _ in 0 })
+    ) { XCTAssertEqual($0 as? FileReadError, .tooLarge(path: "/a/b", bytes: 10, limit: 4)) }
+  }
+
+  /// Catches a copy that looks at the disk once and then fills it, and one that keeps its bytes
+  /// after it stops.
+  func testACopyStopsWhenTheDiskRunsShortAndGivesItsSpaceBack() throws {
+    let size = 40 << 20
+    let file = try sparseSource(size)
+    var looks = 0
+    let kept = Mutex<Int32>(-1)
+
+    defer { close(kept.withLock { $0 }) }
+
+    XCTAssertNil(
+      try LocalCopy.make(
+        of: file, path: "/a/b", size: size, limit: size,
+        write: { descriptor, bytes, count in
+          kept.withLock { if $0 < 0 { $0 = dup(descriptor) } }
+
+          return Darwin.write(descriptor, bytes, count)
+        },
+        freeSpace: { _ in
+          looks += 1
+
+          return looks < 2 ? Int.max / 2 : LocalCopy.reservedSpace
+        }))
+    XCTAssertEqual(looks, 2)
+    XCTAssertEqual(Self.status(kept.withLock { $0 }).st_size, 0, "the stopped copy kept its bytes")
+  }
+
+  /// Catches copies under way at once that each count only their own bytes, and pass the reserve
+  /// together.
+  func testCopiesUnderWayLeaveRoomForEachOther() throws {
+    let (file, size) = try source("0123456789")
+    let free: @Sendable (Int32) throws -> Int = { _ in LocalCopy.reservedSpace + size + size / 2 }
+    let second = Mutex<Bool?>(nil)
+
+    let first = try LocalCopy.make(
+      of: file, path: "/a/b", size: size, limit: size,
+      write: { descriptor, bytes, count in
+        second.withLock { second in
+          if second == nil {
+            second =
+              (try? LocalCopy.make(
+                of: file, path: "/a/b", size: size, limit: size, freeSpace: free)) != nil
+          }
+        }
+
+        return Darwin.write(descriptor, bytes, count)
+      },
+      freeSpace: free)
+
+    XCTAssertNotNil(first)
+    XCTAssertEqual(second.withLock { $0 }, false, "a second copy took room the first had counted")
+    XCTAssertNotNil(
+      try LocalCopy.make(of: file, path: "/a/b", size: size, limit: size, freeSpace: free))
+  }
+
+  /// Catches a cancelled copy, still inside a read that its drive has not answered, that keeps room
+  /// from the others.
+  func testADroppedCopyCountsNoLonger() throws {
+    let (file, size) = try source("0123456789")
+    let free: @Sendable (Int32) throws -> Int = { _ in LocalCopy.reservedSpace + size + size / 2 }
+    let held = LocalCopy.Held()
+    let second = Mutex<Bool?>(nil)
+
+    XCTAssertThrowsError(
+      try LocalCopy.make(
+        of: file, path: "/a/b", size: size, limit: size, held: held,
+        write: { descriptor, bytes, count in
+          held.drop()
+          second.withLock { second in
+            second =
+              (try? LocalCopy.make(
+                of: file, path: "/a/b", size: size, limit: size, freeSpace: free)) != nil
+          }
+
+          return Darwin.write(descriptor, bytes, count)
+        },
+        freeSpace: free)
+    ) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+
+    XCTAssertEqual(second.withLock { $0 }, true)
+  }
+
+  /// Catches a copy that asks for the free space less often than it says, or at every chunk.
+  func testTheFreeSpaceIsAskedAgainAsTheCopyGrows() throws {
+    let size = 40 << 20
+    let file = try sparseSource(size)
+    var looks = 0
+
+    _ = try LocalCopy.make(
+      of: file, path: "/a/b", size: size, limit: size,
+      freeSpace: { _ in
+        looks += 1
+
+        return Int.max / 2
+      })
+
+    XCTAssertEqual(looks, 3)
+  }
+
+  /// Catches a free space read that answers nothing of the volume of the copies.
+  func testTheFreeSpaceOfAVolumeIsRead() throws {
+    let (file, _) = try source("x")
+
+    XCTAssertGreaterThan(try file.withDescriptor { try LocalCopy.freeSpace(of: $0) }, 0)
+  }
+
+  /// Catches a launch that leaves a file a uniterm left behind, or takes one that a running
+  /// uniterm has just made and still holds.
+  func testLeftoversGoAndAFileStillBeingMadeStays() throws {
+    let scratch = try Scratch(self)
+    let left = try scratch.write("copy.AAAAAA", "")
+    let making = try scratch.write("copy.BBBBBB", "")
+    let holding = Darwin.open(making.path, O_WRONLY | O_EXLOCK)
+
+    defer { close(holding) }
+
+    LocalCopy.removeLeftovers(in: left.deletingLastPathComponent().path)
+
+    XCTAssertFalse(FileManager.default.fileExists(atPath: left.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: making.path))
+  }
+
+  /// Catches a new copy that another uniterm's launch can remove before it has opened it.
+  func testACopyBeingMadeSurvivesAnotherLaunch() throws {
+    let scratch = try Scratch(self)
+    let folder = try scratch.write("mark", "").deletingLastPathComponent().path + "/copies"
+
+    let (writing, reading) = try LocalCopy.unnamedFile(in: folder) {
+      LocalCopy.removeLeftovers(in: $0)
+    }
+
+    close(writing)
+    close(reading)
   }
 
   /// Catches a cancelled copy that keeps its bytes while a read of a dead drive does not return.
@@ -211,8 +400,8 @@ final class LocalCopyTests: XCTestCase {
     }
   }
 
-  /// Catches a full disk that reads as a damaged file.
-  func testAFullDiskSaysSo() throws {
+  /// Catches a disk that is full all the same, which fails the open of a file that needs no copy.
+  func testAFullDiskHandsOverNoCopy() throws {
     let (file, size) = try source("0123456789")
 
     let full: LocalCopy.Writer = { _, _, _ in
@@ -221,12 +410,6 @@ final class LocalCopyTests: XCTestCase {
       return -1
     }
 
-    XCTAssertThrowsError(
-      try LocalCopy.make(of: file, path: "/a/b", size: size, limit: size, write: full)
-    ) { error in
-      XCTAssertEqual(error as? LocalCopyError, .diskFull)
-    }
-
-    XCTAssertTrue(LocalCopyError.diskFull.message(for: "The file").contains("disk is full"))
+    XCTAssertNil(try LocalCopy.make(of: file, path: "/a/b", size: size, limit: size, write: full))
   }
 }

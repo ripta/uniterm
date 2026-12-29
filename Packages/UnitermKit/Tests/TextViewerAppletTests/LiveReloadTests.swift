@@ -191,6 +191,55 @@ final class LiveReloadTests: XCTestCase {
     applet.close()
   }
 
+  /// Catches a file that came back being called moved or deleted again. Its reload is still waiting
+  /// for the drive when the renewed bookmark brings the tab up to date.
+  func testARenewedBookmarkDuringTheReturnsReloadWarnsNoSecondTime() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("a.pdf", DocumentFixtures.pdf(pages: ["first"]))
+    let host = RecordingHost()
+    let reads = DriveReads()
+    let applet = Harness.applet(
+      startDirectory: scratch.url.path, host: host, watching: Self.fast,
+      sources: SourceResolver(lookups: .testing(), reads: reads))
+
+    func bookmark() -> Data? { try? TextViewerDescription.decode(applet.describe()).bookmark }
+
+    try applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    _ = await Harness.settled(applet)
+
+    let marked = await Harness.eventually { bookmark() != nil }
+    XCTAssertTrue(marked)
+
+    let first = bookmark()
+    var found = stat()
+    XCTAssertEqual(stat(file.path, &found), 0)
+
+    host.forgetSent()
+    try FileManager.default.removeItem(at: file)
+
+    let gone = await Harness.eventually {
+      applet.segments.contains { $0.text == "Moved or deleted" }
+    }
+    XCTAssertTrue(gone)
+
+    let held = await HeldDrive(reads, device: FileIdentity(found).device)
+    try DocumentFixtures.pdf(pages: ["back"]).write(to: file)
+
+    let renewed = await Harness.eventually { reads.waiting == 1 && bookmark() != first }
+    XCTAssertTrue(renewed)
+    XCTAssertTrue(pdfShows(applet, "first"))
+    XCTAssertEqual(host.posts.filter { $0.text.contains("moved or deleted") }.count, 1)
+
+    await held.release()
+
+    let back = await Harness.eventually {
+      self.pdfShows(applet, "back") && !applet.segments.contains { $0.text == "Moved or deleted" }
+    }
+    XCTAssertTrue(back)
+    XCTAssertEqual(host.posts.filter { $0.text.contains("moved or deleted") }.count, 1)
+    applet.close()
+  }
+
   /// Catches a gone segment that sticks when the file returns with content that cannot load. The file
   /// is there, so the segment clears and the failed-load warning shows what is wrong.
   func testAFileThatReturnsUnreadableClearsTheSegmentAndWarnsOfTheFailure() async throws {

@@ -68,16 +68,24 @@ public final class OpenedImageFile: @unchecked Sendable {
   /// The largest image the viewer reads, which is the largest the decoder maps.
   public static let maxBytes = 1 << 30
 
-  /// A copy of this file on this Mac, for a decoder that must never hold a file of a drive that can
-  /// stop answering. It reads the drive, so it runs inside the file's turn. The copy keeps the
-  /// name, the time, and the real path of the file it was made from.
+  /// A copy of this file on this Mac, so that the decoder holds no file of a drive that can stop
+  /// answering. It reads the drive, so it runs inside the file's turn. The copy keeps the name, the
+  /// time, and the real path of the file it was made from.
+  ///
+  /// Where the disk has no room for a copy, this is the file itself, and the decoder can wait on its
+  /// drive.
   public func localCopy(
-    held: LocalCopy.Held, isCancelled: () -> Bool
+    held: LocalCopy.Held,
+    freeSpace: (Int32) throws -> Int = { try LocalCopy.freeSpace(of: $0) },
+    isCancelled: () -> Bool
   ) throws -> OpenedImageFile {
     let source = owner ?? LookupFile.passed(dup(descriptor))
     let copy = try LocalCopy.make(
       of: source, path: path, size: size, limit: Self.maxBytes, held: held,
-      isCancelled: isCancelled)
+      isCancelled: isCancelled, freeSpace: freeSpace)
+
+    // With no room for a copy, the decoder gets the file itself and can wait on its drive.
+    guard let copy else { return self }
 
     return OpenedImageFile(
       descriptor: copy.file.withDescriptor { $0 }, path: path, modified: modified, size: copy.size,
@@ -98,14 +106,19 @@ public final class OpenedFolder: Sendable {
   let access: FolderAccess
   private let scope: Scope?
 
+  /// The folder with every link to it followed, as it was when it was opened, or nil when the
+  /// system named none.
+  public let realPath: String?
+
   private struct Scope: Sendable {
     let read: ReadScope
     let protected: ProtectedLocations
   }
 
-  public init(_ folder: SourceFolder, access: FolderAccess) {
+  public init(_ folder: SourceFolder, access: FolderAccess, realPath: String? = nil) {
     self.folder = folder
     self.access = access
+    self.realPath = realPath
     scope = nil
   }
 
@@ -115,6 +128,7 @@ public final class OpenedFolder: Sendable {
 
     folder = SourceFolder(path: path, identity: identity)
     self.access = access
+    realPath = path
     scope = Scope(read: opened.scope, protected: opened.protected)
   }
 
