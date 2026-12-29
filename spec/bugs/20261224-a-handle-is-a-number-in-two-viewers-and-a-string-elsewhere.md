@@ -1,8 +1,8 @@
 # A handle is a number in the text and image viewers and a string in the other applets
 
 **Status:** open
-**Estimate:** large, since it changes the type of a script-facing value in two viewers. No choice between equal options is
-open. The user confirms the change of a published interface, as for the other script interface bugs.
+**Estimate:** large, since it changes the type of a script-facing value in two viewers. No choice between equal options
+is open. The user confirms the change of a published interface, as for the other script interface bugs.
 **Observed:** 2026-12-24
 
 ## Observed
