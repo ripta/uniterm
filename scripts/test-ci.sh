@@ -1295,6 +1295,107 @@ for target in build test-helper-sandbox; do
 done
 echo "PASS: test-app-shard builds into the same folder as test-app"
 
+# Xcode can reuse the GhosttyKit module it compiled from another `ghostty.h`, so every recipe that
+# builds with Xcode deletes those modules first, in the folder it builds into. This proves the files
+# are gone when the build starts. It does not reproduce Xcode's failure.
+#
+# The recipes run from a copy of the Makefile and scripts, against scratch folders. Stand-ins for
+# xcodebuild, xcrun, and the UI runner record what they find, so this takes no screen and no lock. The
+# UI runner's stand-in must still find the module, since a UI recipe deletes under the runner's lock.
+modules="$scratch/modules"
+module_dir="Build/Intermediates.noindex/SwiftExplicitPrecompiledModules"
+mkdir -p "$modules/bin" "$modules/home" "$modules/app/scripts"
+cp "$root/Makefile" "$modules/app/"
+cp -R "$root/scripts/." "$modules/app/scripts/"
+cat >"$modules/bin/xcodebuild" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+derived="" bundle="" enumeration="" action=""
+while (($#)); do
+  case "$1" in
+    -derivedDataPath) derived="$2" ;;
+    -resultBundlePath) bundle="$2" ;;
+    -test-enumeration-output-path) enumeration="$2" ;;
+    build | build-for-testing | test | test-without-building) action="$1" ;;
+  esac
+  shift
+done
+
+# Listing the tests builds nothing.
+if [[ "$action" == test-without-building ]]; then
+  printf '{"values":[{"children":[{"name":"uniterm UITests","children":[{"name":"TabsUITests","children":[{}]}]}]}]}' \
+    >"$enumeration"
+  exit 0
+fi
+
+ghostty=gone other=gone
+[[ ! -e "$derived/$MODULE_DIR/GhosttyKit-x.pcm" ]] || ghostty=present
+[[ ! -e "$derived/$MODULE_DIR/Other-x.pcm" ]] || other=present
+echo "$action ghostty=$ghostty other=$other" >>"$MODULE_LOG"
+
+# A build leaves a module of its own, which the next build must delete again.
+mkdir -p "$derived/$MODULE_DIR"
+: >"$derived/$MODULE_DIR/GhosttyKit-x.pcm"
+[[ -z "$bundle" ]] || mkdir -p "$bundle"
+EOF
+cat >"$modules/app/scripts/run-ui-tests.sh" <<'EOF'
+#!/usr/bin/env bash
+ghostty=gone
+[[ ! -e "$UI_DERIVED/$MODULE_DIR/GhosttyKit-x.pcm" ]] || ghostty=present
+echo "lock ghostty=$ghostty" >>"$MODULE_LOG"
+exec "$@"
+EOF
+printf '#!/bin/sh\necho "{\\"totalTestCount\\": 1}"\n' >"$modules/bin/xcrun"
+chmod +x "$modules/bin/xcodebuild" "$modules/bin/xcrun" "$modules/app/scripts/run-ui-tests.sh"
+
+plant_modules() {
+  local folder
+  for folder in "$modules/app/DerivedData" "$modules/app/DerivedData-test"; do
+    mkdir -p "$folder/$module_dir"
+    : >"$folder/$module_dir/GhosttyKit-x.pcm"
+    : >"$folder/$module_dir/Other-x.pcm"
+  done
+}
+
+# Arguments: a name, what the stand-ins must record, and the make target with its arguments.
+expect_modules() {
+  local name="$1" expected="$2" status=0
+  shift 2
+  : >"$modules/log"
+  HOME="$modules/home" PATH="$modules/bin:$PATH" MODULE_DIR="$module_dir" MODULE_LOG="$modules/log" \
+    UI_DERIVED="$modules/app/DerivedData-test" \
+    make -C "$modules/app" -o ghostty -o check-ghosttykit-imports -o check-private-webkit \
+    -o check-janet-isolation -o check-resolved-directory \
+    DERIVED_DATA="$modules/app/DerivedData" TEST_DERIVED_DATA="$modules/app/DerivedData-test" \
+    "$@" >"$scratch/log" 2>&1 || status=$?
+  if [[ $status -ne 0 ]] || [[ "$(cat "$modules/log")" != "$expected" ]]; then
+    echo "FAIL: stale GhosttyKit modules: $name: exit $status, expected:" >&2
+    echo "$expected" >&2
+    echo "got:" >&2
+    cat "$modules/log" "$scratch/log" >&2
+    exit 1
+  fi
+}
+
+expect_modules "make build with no build folder yet" "build ghostty=gone other=gone" build
+
+plant_modules
+expect_modules "make build" "build ghostty=gone other=present" build
+
+plant_modules
+expect_modules "make test-app-here" \
+  $'lock ghostty=present\ntest ghostty=gone other=present' test-app-here
+
+plant_modules
+expect_modules "make test-app-select-here" \
+  $'lock ghostty=present\ntest ghostty=gone other=present' test-app-select-here UI_TESTS=TabsUITests
+
+plant_modules
+expect_modules "make test-app-shard-here" \
+  $'build-for-testing ghostty=gone other=present\nlock ghostty=present\nlock ghostty=present\ntest ghostty=gone other=present' \
+  test-app-shard-here SHARD=0 SHARDS=1
+echo "PASS: every Xcode build starts without the compiled GhosttyKit modules"
+
 # The stop has no override. A UI run through make clears the record's folder variable in the
 # recipe's own text, so a value set in the environment or on the command line never reaches the
 # runner. Only these fixtures, which call the runner directly, use a scratch record.

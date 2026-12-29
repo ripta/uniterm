@@ -1,6 +1,7 @@
 # A UI run in the VM fails to build after a run of a branch with another `ghostty.h`
 
-**Status:** open
+**Status:** fixed 2026-12-28
+**Fixed:** 2026-12-28
 **Observed:** 2026-12-22, and again on 2026-12-25, each time while two sessions shared the `uniterm-ui` VM
 **Estimate:** small; no open design decisions. Delete `GhosttyKit-*.pcm` before every Xcode build in the Makefile.
 
@@ -66,3 +67,13 @@ without, and no Swift file recompiled.
 
 So delete them before every Xcode build rather than record the artifact key. A branch without the fix can share the VM's
 checkout. It builds its own modules and leaves the recorded key alone, so the next fixed run would keep stale ones.
+
+## Fixed, 2026-12-28
+
+Every recipe that builds with Xcode now runs `scripts/drop-ghosttykit-modules.sh` on its DerivedData folder first, which
+deletes the compiled `GhosttyKit-*.pcm` modules: `build`, `test-app-here`, `test-app-select-here`, and
+`test-app-shard-here` in the `Makefile`. The UI recipes run it under the screen lock, and the shard recipe also before
+its `build-for-testing`. The guest script is unchanged. A switch between branches with different `ghostty.h` files no
+longer leaves a module from the other header for the next build.
+
+`make test-ci` checks that the modules are gone when each build starts. It does not reproduce Xcode's failure.

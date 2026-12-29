@@ -97,6 +97,9 @@ xcodebuild_into = xcodebuild -project uniterm.xcodeproj -scheme uniterm \
 	-clonedSourcePackagesDirPath $(SOURCE_PACKAGES) $(xcode_swiftpm_ci_flags)
 XCODEBUILD := $(call xcodebuild_into,$(DERIVED_DATA))
 XCODEBUILD_TEST := $(call xcodebuild_into,$(TEST_DERIVED_DATA))
+# Goes ahead of every Xcode build, so none reuses a GhosttyKit module compiled from another header.
+drop_modules = scripts/drop-ghosttykit-modules.sh "$(DERIVED_DATA)"
+drop_test_modules = scripts/drop-ghosttykit-modules.sh "$(TEST_DERIVED_DATA)"
 # The UI test build's products. A process a UI run reaches counts as the build's own only under here.
 ui_products = UNITERM_UI_PRODUCTS="$(abspath $(TEST_DERIVED_DATA))/Build/Products"
 #
@@ -124,6 +127,7 @@ ghostty: ## Build the pinned GhosttyKit and link it into the package (needs Zig,
 
 .PHONY: build
 build: check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory ghostty ## Build uniterm.app
+	$(drop_modules)
 	$(XCODEBUILD) build
 
 # Runs the binary in the foreground, not through `open`, so the shell owns the process and sees its logs
@@ -326,7 +330,7 @@ test-app-shard: ## Run one shard of the UI tests, e.g. make test-app-shard SHARD
 .PHONY: test-app-here
 test-app-here: ghostty
 	UNITERM_UI_RECORD_DIR= UNITERM_UI_KEPT_LOG="$(TEST_DERIVED_DATA)/ui-test-kept-log.txt.gz" $(ui_products) \
-		scripts/run-ui-tests.sh $(XCODEBUILD_TEST) $(UI_TEST_FLAGS) test
+		scripts/run-ui-tests.sh $(drop_test_modules) $(XCODEBUILD_TEST) $(UI_TEST_FLAGS) test
 
 # Like test-package-select, an empty list fails instead of running the whole suite. This fails loudly
 # when a named class does not exist, so a selection that matches nothing cannot pass.
@@ -334,7 +338,7 @@ test-app-here: ghostty
 test-app-select-here: ghostty
 	$(if $(strip $(value UI_TESTS)),,$(error UI_TESTS is empty. Name the tests to run, or use make test-app for the full suite))
 	UNITERM_UI_RECORD_DIR= UNITERM_UI_KEPT_LOG="$(TEST_DERIVED_DATA)/ui-test-kept-log.txt.gz" $(ui_products) \
-		scripts/run-ui-test-selection.sh "$(TEST_DERIVED_DATA)" $(call shell_quote,$(value UI_TESTS)) "$(EXPECTED_TESTS)" "$(UI_TEST_TARGET)" $(XCODEBUILD_TEST) $(UI_TEST_FLAGS)
+		scripts/run-ui-test-selection.sh "$(TEST_DERIVED_DATA)" $(call shell_quote,$(value UI_TESTS)) "$(EXPECTED_TESTS)" "$(UI_TEST_TARGET)" $(drop_test_modules) $(XCODEBUILD_TEST) $(UI_TEST_FLAGS)
 
 .PHONY: test-app-shard-here
 test-app-shard-here: ghostty
@@ -343,6 +347,7 @@ test-app-shard-here: ghostty
 	if ! [[ "$(SHARD)" =~ ^[0-9]+$$ ]] || ! [[ "$(SHARDS)" =~ ^[0-9]+$$ ]]; then echo "Error: SHARD and SHARDS must be numbers" >&2; exit 1; fi; \
 	if [[ "$(SHARD)" -lt 0 ]] || [[ "$(SHARD)" -ge "$(SHARDS)" ]]; then echo "Error: SHARD $(SHARD) out of range 0..$$(( $(SHARDS) - 1 ))" >&2; exit 1; fi
 	@echo "Building test bundle..."
+	$(drop_test_modules)
 	$(XCODEBUILD_TEST) build-for-testing
 	@echo "Enumerating test classes under screen lock..."
 	@UNITERM_UI_RECORD_DIR= $(ui_products) scripts/run-ui-tests.sh scripts/list-ui-test-classes.sh $(XCODEBUILD_TEST) >$(TEST_DERIVED_DATA)/class-list.txt
@@ -357,7 +362,7 @@ test-app-shard-here: ghostty
 	echo "Reproduce this shard with: make test-app-select UI_TESTS='$$shard_classes' EXPECTED_TESTS=$$test_count"; \
 	echo "Selected $$test_count tests"; \
 	UNITERM_UI_RECORD_DIR= UNITERM_UI_KEPT_LOG="$(TEST_DERIVED_DATA)/ui-test-kept-log-shard-$(SHARD).txt.gz" $(ui_products) \
-		scripts/run-ui-test-selection.sh "$(TEST_DERIVED_DATA)" "$$shard_classes" "$$test_count" "$(UI_TEST_TARGET)" $(XCODEBUILD_TEST) $(UI_TEST_FLAGS)
+		scripts/run-ui-test-selection.sh "$(TEST_DERIVED_DATA)" "$$shard_classes" "$$test_count" "$(UI_TEST_TARGET)" $(drop_test_modules) $(XCODEBUILD_TEST) $(UI_TEST_FLAGS)
 
 .PHONY: ui-test-times
 ui-test-times: ## Refresh scripts/ui-test-class-times.txt, the class times the UI shards balance by, from a CI run whose app shards all passed, e.g. make ui-test-times RUN=50953732520
