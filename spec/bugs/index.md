@@ -228,3 +228,4 @@
 | [20261228-a-save-is-refused-for-a-file-the-user-cannot-write-in-a-writable-folder](20261228-a-save-is-refused-for-a-file-the-user-cannot-write-in-a-writable-folder.md) | A save is refused for a file the user cannot write, though the folder allows a replace | open |
 | [20261228-revealing-a-download-checks-the-file-on-the-main-thread](20261228-revealing-a-download-checks-the-file-on-the-main-thread.md) | Show Latest Download checks the file on the main thread, so a stuck drive can hang uniterm (traced, not run) | open |
 | [20261228-open-with-refuses-a-file-that-open-accepts](20261228-open-with-refuses-a-file-that-open-accepts.md) | Open With refuses a file that Open accepts, when only its extension names a known type (traced, not run) | open |
+| [20261228-a-save-can-leave-the-path-empty-for-a-moment](20261228-a-save-can-leave-the-path-empty-for-a-moment.md) | A save can leave the path empty for a moment, even when saves take turns | open |
