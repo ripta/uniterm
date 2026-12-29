@@ -1,6 +1,7 @@
 # The terminal, the browser, and the Questions pane each declare their own copy of the tab commands
 
-**Status:** open
+**Status:** fixed 2026-12-29
+**Fixed:** 2026-12-29. See "Fix note".
 **Estimate:** medium; no open design decisions
 **Observed:** 2026-12-24
 
@@ -87,3 +88,17 @@ title, menu, or script-facing name.
 The regression test gives each applet's `next-tab` command a stub `TabSelecting` applet with two tabs. The shared
 command is available for it. Each copy is not, since it casts to its own applet type. The test pins the shared
 declaration, not a behavior a user can see.
+
+## Fix note
+
+The terminal, the browser, and the Questions pane now use the shared tab commands, and their own copies are gone. All
+three are `TabSelecting`. The terminal and the browser pass their own New Tab availability and action to
+`newTabCommand`. Questions takes `tabSelectionCommands` alone.
+
+No user saw a difference, before or after. Every command keeps its order, name, title, key, menu, section, palette
+listing, and availability.
+
+The files are `TerminalCommands.swift`, `BrowserCommands.swift`, `BrowserApplet.swift`, `QuestionsCommands.swift`,
+and `QuestionsApplet.swift`. The test is `TabCommandsTests` in `AppletCatalogTests`.
+`testEveryTabbedAppletUsesTheSharedSelectionCommands` failed for the three copies before the fix, and passes after
+it. `testEveryTabbedAppletShowsTheSameTabCommands` passed both before and after.

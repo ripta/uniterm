@@ -24,8 +24,8 @@ extension BrowserApplet {
     controlSupport: [.disconnected, .remoteControlled])
 
   /// The browser's own commands. Back and Forward sit in the applet menu with no key, since Cmd-[
-  /// and Cmd-] are uniterm's pane keys. The tab commands carry the terminal's titles, so a user's
-  /// App Shortcuts remap of an item matches both applets.
+  /// and Cmd-] are uniterm's pane keys. The tab commands are the shared ones, so a user's
+  /// App Shortcuts remap of an item matches every tabbed applet.
   ///
   /// Save Tabs As has no key. The window routes an applet's menu key before web content sees it,
   /// so any default would take that key from every page, such as a web editor's Cmd-S.
@@ -68,37 +68,10 @@ extension BrowserApplet {
     ])
 
   private static func tabCommands() -> [AppletCommand] {
-    var commands = [
-      AppletCommand(
-        name: "new-tab", title: "New Tab", key: KeyChord("t"), home: .file, section: 1,
+    [
+      AppletCommand.newTabCommand(
         isAvailable: { $0 is BrowserApplet },
-        run: { ($0 as? BrowserApplet)?.openTab() }),
-      AppletCommand(
-        name: "next-tab", title: "Select Next Tab", key: KeyChord("\t", .control),
-        home: .window, section: 1,
-        isAvailable: hasSeveralTabs,
-        run: { ($0 as? BrowserApplet)?.step(by: 1) }),
-      AppletCommand(
-        name: "previous-tab", title: "Select Previous Tab",
-        key: KeyChord("\t", [.control, .shift]), home: .window, section: 1,
-        isAvailable: hasSeveralTabs,
-        run: { ($0 as? BrowserApplet)?.step(by: -1) }),
-    ]
-
-    for number in 1...9 {
-      commands.append(
-        AppletCommand(
-          name: number == 9 ? "last-tab" : "tab-\(number)",
-          title: number == 9 ? "Select Last Tab" : "Select Tab \(number)",
-          key: KeyChord(String(number)), home: .window, section: 1, listedInPalette: false,
-          isAvailable: hasSeveralTabs,
-          run: { ($0 as? BrowserApplet)?.selectTab(number: number) }))
-    }
-
-    return commands
-  }
-
-  private static func hasSeveralTabs(_ applet: any Applet) -> Bool {
-    ((applet as? BrowserApplet)?.tabCount ?? 1) > 1
+        run: { ($0 as? BrowserApplet)?.openTab() })
+    ] + AppletCommand.tabSelectionCommands()
   }
 }
