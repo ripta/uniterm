@@ -73,6 +73,24 @@ fixed ones.
 
 ## Potential
 
+### `ExecDriverChannelTests`, a driver's log line that arrived after the event the test waited for
+
+- Seen: 2026-12-29, once, in CI run 52492660771, attempt 3, job `package (0)`, on PR #339, which did not change this
+  test or the code it covers.
+- Evidence: `testABadListIsAnsweredBadArgumentAndTheNextDeclarationStillReachesTheHost` failed at
+  `ExecDriverChannelTests.swift:940` and `:941`, with an empty status history. It was the first test of its class to
+  run, and it took 3.9 s.
+- Cause, reproduced: the test waited until the host was asked about the second list, then read the refusal of the first
+  one from the status history. The driver logs the refusal first, but its log goes through stderr and its requests go
+  through stdout. A thread of its own reads each pipe, so the request can arrive first. With each stderr line held for
+  200 ms, the test failed with the same two messages.
+- The same hold failed five more tests of the class. `testABadReadListIsAnsweredBadArgumentAndTheNextRequestStillReachesTheHost`
+  had the same race. The other four waited for one line and then read a line the driver writes after it.
+- Fix: "Wait for the driver's last log line before reading its log". Each of the six waits for the last line it reads.
+  All six passed with the same hold.
+- N: not counted yet. The CI attempts that ran the test before the fix have not been listed.
+- Status: fixed. Stays under Potential until its N is counted and reached.
+
 ### `LiveReloadTests.testADeletedFileKeepsItsRenderShowsASegmentAndReloadsWhenBack`, a second warning as the file came back
 
 - Seen: 2026-12-29, once, in CI `package (1)` attempt 1 of #338, run 52453090189, job 162263950863. #338 does not touch
