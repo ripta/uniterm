@@ -1,6 +1,7 @@
 # The image viewer's Reload has no key, while Reload is Cmd-R in the browser and the text viewer
 
-**Status:** open
+**Status:** fixed 2026-12-29
+**Fixed:** 2026-12-29
 **Estimate:** small; no open design decisions
 **Observed:** 2026-12-24
 
@@ -77,9 +78,22 @@ Small. The changes:
   tab has no source. The doc comment changes with it.
 - `BuiltInCommandsTests.swift`: the image viewer test expects Cmd-R and `.view` for `reload`, and its doc comment
   changes.
-- UTERM-006 "Navigation" lines about chord-free commands may want a dated amendment.
+- UTERM-006 is implemented and frozen, so it is not amended. Its "Navigation" line that none of these commands carries a
+  chord records the choice made then. It no longer holds for Reload Folder.
 
 The controller key rule is not touched. Only the Markdown view adopts `ControllerKeyBody`, so no controller binds
 Cmd-R on an image pane.
 
 UTERM-090, a draft, has "Cmd-R reads the image again" in M2. This fix only gives the existing folder reload its key.
+
+## Fix note
+
+Reload Folder in the image viewer is now on Cmd-R, in the View menu's default section, and no longer in the Image Viewer
+menu. Its title and availability are unchanged. The change is in
+`Packages/UnitermKit/Sources/ImageViewerApplet/ImageViewerCommands.swift`, with the expectations in
+`Packages/UnitermKit/Tests/AppletCatalogTests/BuiltInCommandsTests.swift`.
+
+One limit remains. Reload Folder reads the folder again, and not an image that is still shown. UTERM-090, a draft, plans
+"Cmd-R reads the image again".
+
+Cmd-R was not pressed in the running app.
