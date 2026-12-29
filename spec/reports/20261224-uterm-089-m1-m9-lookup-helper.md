@@ -1113,8 +1113,9 @@ Decision Log. "A remembered approval names the path as written" would be an amen
   were broken in 14 ways in a scratch copy, and each break failed tests. No moved test found a fault in the real walk.
 - "Judge a program's view of a tab by the files it really read" closes gaps that are older than this work. Tests
   confirmed each before its fix.
-- "Hold the save's own read in the map save race test" fixes a test. It pressed Stop Saving before the save's first
-  question. Nothing was written, and the save did stop. The entry in `spec/flaky-tests.md` has the order of events.
+- The map save race test pressed Stop Saving before the save's first question. Nothing was written, and the save did
+  stop. This run's fix was dropped in the rebase, since upstream had its own: "Hold a map save's read only after its
+  first question is answered".
 - "File the download check that can hang on a stuck drive" files the browser's check on the main thread. It is traced,
   not run.
 
@@ -1165,3 +1166,16 @@ has four, all from faults that tests inject. Whether two of them are from this r
 
 The user asked that no run wait for a VM while another is free. "Give every VM test run the first free VM in the list"
 ignores `UNITERM_UI_VM`, and drops the preference for the VM used last. `make test-ci` passes.
+
+### The rebase
+
+The user asked for `develop` to be rebased onto `upstream/main` once the work was done. 154 commits had landed there
+already and were dropped. The one conflict was the map save race test, where upstream's fix stays. Two redundant snips
+were dropped.
+
+On the rebased branch, `make check` passes. `make test-package` passes 9,312 tests, with 50 skipped.
+`ScriptOpenUITests`, `ScriptRunUITests`, and `ControllerRunUITests` pass 13 tests, and reached no process outside the
+build.
+
+Three `xctest` crash reports on the Mac, from 17:04 to 17:05 on 2026-12-28, match the time of a `make test-ci` run,
+whose fixtures abort a stand-in for the test process on purpose.
