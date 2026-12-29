@@ -138,6 +138,10 @@ running.
 The result bundle, the logs, and any crash reports from a VM run land in `.build/ui-test-vm/<VM>`, which the next run
 in that VM replaces. The run prints the folder when it ends.
 
+Each run also keeps its VM from growing. Before the tests, it deletes macOS's symbolication cache when that passes 5 GB,
+and any one-off `.build/swiftpm-*` folder in the VM that no build has used for a day. The folders the Makefile names
+stay, and so does one the run names, such as with `SWIFTPM_SCRATCH`.
+
 ### Hand checks
 
 Some checks need a person at the Mac. Examples are how a view looks, a trackpad or mouse gesture, a real sign-in, or
