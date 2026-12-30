@@ -82,8 +82,6 @@ SHARDS ?=
 UI_CLASSES ?=
 # Space-separated package test targets, for test-package-planned.
 PACKAGE_TARGETS ?=
-# Set to 1 to have test-package-planned run the log store tests, in a process of their own.
-PACKAGE_LOG_STORE ?=
 # What ci-package-job runs as its tests: shard, planned, or empty for none.
 TESTS ?=
 # Space-separated targets that ci-package-job runs before and after its tests.
@@ -229,14 +227,20 @@ test-webkit-smoke: ghostty ## Run the WebKit smoke tests against real web views 
 # targets, and they run as test-package runs them.
 planned_filter = ^($(subst $(space),|,$(strip $(PACKAGE_TARGETS))))\.
 
+# The named targets that hold log store classes, and the filter that takes those classes alone.
+log_store_targets = $(sort $(foreach found,$(shell find $(addprefix $(PACKAGE_DIR)/Tests/,$(PACKAGE_TARGETS)) -name '*LogStoreTests.swift' 2>/dev/null),$(firstword $(subst /, ,$(found:$(PACKAGE_DIR)/Tests/%=%)))))
+log_store_filter = ^($(subst $(space),|,$(log_store_targets)))\..*LogStoreTests
+
 .PHONY: test-package-planned
 test-package-planned: ghostty ## Run the named package test targets as CI runs them, e.g. make test-package-planned PACKAGE_TARGETS='AtomicFileTests ThemeTests'
 	$(if $(strip $(PACKAGE_TARGETS)),,$(error PACKAGE_TARGETS is empty. Name the test targets to run, or use make test-package for all of them))
 	cd $(PACKAGE_DIR) && $(keep_test_hangs) ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter '$(planned_filter)' --skip LogStoreTests --skip BrowserInspectorSmokeTests
-	if [[ -n "$(PACKAGE_LOG_STORE)" ]]; then \
+	if [[ -n "$(log_store_targets)" ]]; then \
 		cd $(PACKAGE_DIR) && $(keep_test_hangs) ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
-			swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter LogStoreTests; \
+			swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter '$(log_store_filter)'; \
+	else \
+		echo "No log store tests in the selected targets."; \
 	fi
 
 # A helper's sandbox cannot be proved from a package build. This runs the probe and the samples
@@ -408,6 +412,12 @@ ui-test-times: ## Refresh scripts/ui-test-class-times.txt, the class times the U
 	scripts/ui-test-class-times.py $(RUN) >scripts/ui-test-class-times.txt.new
 	mv scripts/ui-test-class-times.txt.new scripts/ui-test-class-times.txt
 
+.PHONY: package-test-times
+package-test-times: ## Refresh scripts/package-test-times.txt, the target times the package jobs split by, from a CI run whose two package jobs passed, e.g. make package-test-times RUN=50953732520
+	$(if $(strip $(RUN)),,$(error RUN is empty. Name a CI run whose two package jobs passed))
+	scripts/package-test-times.py $(RUN) >scripts/package-test-times.txt.new
+	mv scripts/package-test-times.txt.new scripts/package-test-times.txt
+
 .PHONY: ghostty-offline-check
 ghostty-offline-check: ## Rebuild the pinned Ghostty with the network off, from the kept caches
 	scripts/ghostty-offline-check.sh
@@ -443,7 +453,7 @@ test-app-changed: ## Run only the UI tests that test-changed would run
 # How test-changed runs both kinds of test in one VM run.
 .PHONY: test-planned-here
 test-planned-here:
-	make $(PACKAGE_STEP) PACKAGE_TARGETS='$(PACKAGE_TARGETS)' PACKAGE_LOG_STORE='$(PACKAGE_LOG_STORE)'
+	make $(PACKAGE_STEP) PACKAGE_TARGETS='$(PACKAGE_TARGETS)'
 	make $(UI_STEP) SHARD=$(SHARD) SHARDS=$(SHARDS) UI_CLASSES='$(UI_CLASSES)'
 
 ##@ Lint
@@ -470,8 +480,13 @@ check-repo-reads: ## Fail when a test builds a repo path other than through Repo
 	scripts/check-repo-reads.py --self-test
 	scripts/check-repo-reads.py
 
+.PHONY: check-helper-launches
+check-helper-launches: ## Fail when a test target can launch a built program it does not depend on, which the test selection would miss
+	scripts/check-helper-launches.py --self-test
+	scripts/check-helper-launches.py
+
 .PHONY: check
-check: check-repo-reads check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory check-file-url-kind check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions check-no-setenv check-async-continue-after-failure check-path-names ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, that no raw path reaches a terminal start, that file URLs say their kind, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, that nothing edits the process environment, that no async test sits beside continueAfterFailure = false, that no path is split or tested at a slash by characters, that tests read repo files only through RepoFile, and that the sandbox is off
+check: check-repo-reads check-helper-launches check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory check-file-url-kind check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions check-no-setenv check-async-continue-after-failure check-path-names ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, that no raw path reaches a terminal start, that file URLs say their kind, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, that nothing edits the process environment, that no async test sits beside continueAfterFailure = false, that no path is split or tested at a slash by characters, that tests read repo files only through RepoFile, that each test target depends on the programs it can launch, and that the sandbox is off
 	scripts/check-swift-mode.sh
 	scripts/check-sandbox-off.sh --self-test
 	scripts/check-sandbox-off.sh
@@ -591,7 +606,7 @@ ci-package-job: ## Run what one CI package job runs, e.g. make ci-package-job SH
 		*) echo "Error: TESTS must be shard, planned, or empty" >&2; exit 1 ;; \
 	esac; \
 	for step in $(CHECKS_BEFORE) $$tests $(CHECKS_AFTER); do \
-		make "$$step" SHARD=$(SHARD) PACKAGE_TARGETS='$(PACKAGE_TARGETS)' PACKAGE_LOG_STORE='$(PACKAGE_LOG_STORE)' || exit 1; \
+		make "$$step" SHARD=$(SHARD) PACKAGE_TARGETS='$(PACKAGE_TARGETS)' || exit 1; \
 	done
 
 .PHONY: ci-app

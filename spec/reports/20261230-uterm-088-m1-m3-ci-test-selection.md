@@ -12,8 +12,8 @@ on GitHub, since the run never pushes.
 | Milestone | Run status |
 |---|---|
 | UTERM-088 M1 | DONE |
-| UTERM-088 M2 | IN PROGRESS |
-| UTERM-088 M3 | QUEUED |
+| UTERM-088 M2 | DONE |
+| UTERM-088 M3 | IN PROGRESS |
 
 The row is serial, in the main checkout on `develop`. It starts from the commit "File the first-try report's misreading
 of runs that got no runner". The specs live in this repo, so the code commits are the specs commits. UTERM-088 M4 is a
@@ -203,6 +203,114 @@ to the user are listed above, and M1's As built block names each.
 - Not filed: `scripts/check-log-store-tests.sh` pipes into `grep -q` under `pipefail`. Its input is a few lines, and
   no way to reach the race was found.
 
+### UTERM-088 M2: package tests follow what a change can reach
+
+Commit, by subject: "Run the package tests a source change can reach, and split jobs by time".
+
+**The measurement, taken first.** `python3 scripts/ci-select.py replay --count 70`, run on 2026-12-30 with the
+sandbox off, since it reads GitHub. It covers the last 70 pull requests merged into `main`, #268 to #342, merged
+2026-12-18 to 2026-12-30. The graph and the declared reads are those of the commit "Select the tests a change can
+reach, in CI and in make test-changed". The times come from CI run 52650165592, which recorded 44.5 minutes of package
+tests. The replay's total of 45.3 minutes adds an estimate for `PathNamesTests`, which that run did not have. 59 of
+the 70 needed a build. A file list cannot say what a `Makefile` or workflow edit reaches, so there are two bounds.
+
+| A `Makefile` or workflow change | Median skipped, over the 59 | Over all 70 | Run every package test | Run none |
+|---|---|---|---|---|
+| forces every package test | 0% | 0% | 38 | 6 |
+| forces none | 0% | 15% | 34 | 8 |
+
+- The median pull request skips no package test time. The reviewer ran the replay again and got the same figures.
+- Source outside the package forces every package test in 16 of the 59, and is the only cause in 3 or 4. The
+  test-running scripts force it in 15, alone in 7. The manifest or the pins force it in 11, alone in 1.
+- The figure does not compare with the first-try reports' 0%, which use an older and wider rule over another set of
+  pull requests.
+
+**What it built.**
+
+- A package source change runs its module's test targets and those of every dependent, plus each declared reader. It
+  still runs every UI class.
+- Subset package jobs split by recorded time, with a second job past 1200 seconds. A shared package and UI job counts
+  the targets' recorded seconds.
+- `scripts/package-test-times.py` and `scripts/package-test-times.txt`, refreshed with
+  `make package-test-times RUN=<id>`.
+- `test-package-planned` finds the log store targets itself and runs only their classes in a process of their own.
+  `PACKAGE_LOG_STORE` and the matrix's `log_store` field are gone.
+- `ci-select.py replay`, and `ci-select.py graph --check`, which fails when the script's view of the package graph
+  differs from `swift package dump-package`. A `Package.swift` change makes `test-ci` due, so the comparison runs on
+  the pull request that breaks it.
+- `scripts/check-helper-launches.py` in `make check`. A test target that starts a built helper must depend on it.
+
+**Scope and checks.** The scope was the plan's. Two files fell outside the paths it assumed:
+`scripts/ci-first-try-report.py`, for a fix to the graph parser, and the new `scripts/check-helper-launches.py`. Both
+are covered by `make check` and `make test-ci`, so nothing widened. Every check passed.
+
+| Check | Where | Result |
+|---|---|---|
+| `make lint check test-ci` | host | exit 0, 479 passing cases on the final tree |
+| `test-ci`, `fmt-check`, and `lint` | VM | exit 0, 479 passing cases on the final tree |
+| `make test-package-changed`, one file changed in `Tests/BrowserModelTests` | VM | 227 tests, then `HSTSFileLogStoreTests` alone with 2 tests, 0 failures |
+| `make test-package-changed`, one file changed in `Tests/ThemeTests` | VM | 11 tests, and "No log store tests in the selected targets." |
+| `make test-package-changed`, one file changed in `Tests/BrowserInspectorTests` | VM | 226 tests, 0 failures, the smoke tests skipped |
+| `proposals.py check` | host | on UTERM-088, only the pending override |
+
+Each package run was on a committed scratch copy with one file differing, and printed a plan that named only that
+target. The inspector run changed a test file, not a file under `Sources/BrowserInspector`, since any Swift edit there
+moves the adapter's source digest and fails its digest test. The three package runs came before the review fixes,
+which changed no test recipe and no Swift file.
+
+**Crash reports.** Each `test-ci` run leaves `xctest-*.ips` reports from the watchdog fixtures. The package runs left
+none, and no `ExcUserFault_xctest` report appeared. The host also holds
+`unitermkit-manifest-2026-12-30-085853.ips`: a process named `unitermkit-manifest`, ended by `EXC_BREAKPOINT` with
+`SIGTRAP`, with no `XCTAutomationSupport` among its images. That is a compiled `Package.swift` that reached its
+`fatalError`, which it calls when `GhosttyKit.xcframework` is absent, as it is on this host. Which command ran it at
+08:58 was not established. It does not count against a UI run.
+
+**Red before green.** Seen failing first: the times parser, the one-module selection, the split by time, the manifest
+making `test-ci` due, and the graph comparison under the old parser. The replay fixture and three recipe cases were
+not. After the review, each was broken on purpose once and failed: three changes to the replay's arithmetic, a second
+run that filtered every log store class, a recipe that always ran the second run, and a planned run without the smoke
+skip.
+
+**Best guesses.**
+
+1. Only the measuring tools came before the figure.
+2. A file in no target, with no declared reader, runs every package test, as the user's decision says. So source under
+   `App/` does.
+3. A module that no test reaches runs every package test. Today that is `EasyListTool`.
+4. A module whose C or Objective-C code runs when the bundle loads runs every package test. No source module has such
+   code today.
+5. A UI test's declared read of a file in no target does not stop the package tests from running.
+6. The decision's fact "in package job 1 only" is read as the process of their own. A split subset runs each job's own
+   log store classes. This sits inside a user's decision, so it is listed for the user's ruling at the end of the run.
+7. The second package job starts past 1200 seconds, about what the larger full half holds.
+8. A selection that reaches every target counts as a full package run, in the two fixed halves.
+9. Package times come from a CI run's logs, since the plan sizes CI jobs.
+
+**Deviations.** No decision's text changed, and no pending override was added. M1's cases that asserted a source
+change runs every package test, the split by a count of targets, and the log store flag were replaced by M2's.
+
+**Review.** No changed path selects too few package tests in the tree as it is. Three findings, all fixed:
+
+- Three places said a file in no target with no reader runs every package test. The README and the `Makefile` fit
+  that and do not. They now say "a source file in no target".
+- The replay case counted its expected share over the real manifest, so any new test target would have failed it. It
+  now runs on a fixture manifest.
+- As built gave the timing run as 45.3 minutes. It recorded 44.5.
+
+Two notes were applied. The helper check above answers the note, raised by the reviewer and by `adr-impact`, that a
+test target which starts a helper it does not declare would be skipped when the helper changes. It cannot see a name
+built at run time. As built also says that a pull request with a source change now carries `subset` in its job names
+although every UI shard runs, so the class times, the first-try report, and the waiting-evidence count skip such runs.
+`adr-impact` reported no conflict, and found no way for a pull request to merge a break of an ADR principle that only
+the nightly run would catch.
+
+**Bugs found.**
+
+- Fixed, in the milestone's commit: the graph parser read `GhosttyKit`'s folder as `Sources/GhosttyKit`, since its
+  `path:` is a constant. No selection was wrong, since nothing under that folder is tracked. The graph comparison is
+  its regression test, and fails without the fix.
+- Noted, not a bug: `.cg.yaml` is unrecognized, so a change to it runs everything.
+
 ## Status of this report
 
-UTERM-088 M1 is committed. M2 and M3 are not started.
+UTERM-088 M1 and M2 are committed. M3 is not started.

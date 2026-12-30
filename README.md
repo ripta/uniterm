@@ -72,10 +72,13 @@ A pull request runs only the tests its changed files can affect. The `changes` j
 `scripts/ci-select.py`, and starts only the macOS jobs that have something to do. Its log and summary name the rule
 behind every test it chose.
 
-- Package tests follow the target graph in `Package.swift`. So far, of the package's own code only a change under
-  `Packages/UnitermKit/Tests/` is narrowed: it runs the test targets that depend on the changed target. A change to
-  package or app source runs every package test. A file that a test reads, and a change to the `Makefile` or
-  `.github/`, narrow too, as the items below say.
+- Package tests follow the target graph in `Package.swift`. A change to a module's source or tests runs that module's
+  test targets and those of every target that depends on it. A file that a test reads runs that test too. A source
+  file in no target that no package test declares, such as most of `App/`, runs every package test. So does a module
+  that no test target depends on. A change to the `Makefile` or `.github/` narrows too, as the items below say.
+- A subset's package tests take one job, or two of about even time past `package_job_seconds` in
+  `scripts/ci-job-times.txt`. The target times are in `scripts/package-test-times.txt`. Refresh them from a full run
+  with `make package-test-times RUN=<run id>`. A target with no time counts as the mean of the others.
 - UI tests follow names. A change under `UITests/` runs the changed classes and every class that uses a name the
   changed file declares, through helpers and the base class. A change to app source runs the whole UI suite, and so
   does a test support target the app links.
@@ -133,7 +136,8 @@ make test-changed BASE=origin/main
 It covers the uncommitted and untracked files, and `BASE` widens it to every change since its merge base with `HEAD`.
 It prints its range, what it leaves out, and the rule behind each test first. `test-package-changed` and
 `test-app-changed` run one kind. A plan that holds the full UI suite stops until `FULL_UI=1` asks for it. A change to
-app or package source plans that suite, so for one, name the UI classes yourself and run `make test-package-changed`.
+app or package source plans that suite, so for one, name the UI classes yourself and run `make test-package-changed`,
+which runs the package tests the source change reaches.
 On a machine without Xcode, the package tests run in the VM.
 
 To name tests yourself:

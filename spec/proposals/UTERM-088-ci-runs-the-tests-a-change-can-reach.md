@@ -517,7 +517,7 @@ One selection script serves CI and local runs. The nightly run ships with it, so
 
 ### M2: Package tests follow what a change can reach
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The share of package test seconds the median pull request would skip is recorded in the As built block before anything
   else is built
@@ -529,6 +529,44 @@ One selection script serves CI and local runs. The nightly run ships with it, so
   the selection reaches none
 - A selection that includes `BrowserInspectorTests` still skips `BrowserInspectorSmokeTests`, as CI does today
 - A `make test-ci` case on macOS fails when the selection's view of the graph differs from `Package.swift`
+
+**As built:**
+
+- Measured on 2026-12-30, before the selection changed, over the last 70 pull requests merged into `main`, #268 to #342,
+  merged 2026-12-18 to 2026-12-30. The target graph and the declared reads are those at the commit "Select the tests a
+  change can reach, in CI and in make test-changed". Test times come from the CI run 52650165592 of #342, which recorded
+  44.5 minutes of package tests. The replay's total of 45.3 minutes adds an estimate for one target that run did not
+  have. A file the tree no longer knows counts as unrecognized.
+- 59 of the 70 needed a build. A list of files cannot say which jobs a `Makefile` or workflow edit reaches, so there are
+  two bounds:
+
+  | A `Makefile` or workflow change | Median share of package test seconds skipped, over the 59 | Over all 70 | Run every package test | Run none |
+  |---|---|---|---|---|
+  | forces every package test | 0% | 0% | 38 | 6 |
+  | forces none | 0% | 15% | 34 | 8 |
+
+- Source outside the package, such as `App/`, forces every package test in 16 of the 59, and is the only cause in 3 of
+  them under the first bound and 4 under the second.
+- The figure does not compare with the first-try reports' 0%, which counts every script, the `Makefile`, and `.github/`
+  as build-wide and reads no declared file. The 2026-12-26 replay above found 78% and 27% of package test time run.
+- A source change now runs its module's test targets and those of every target that depends on it. It still runs every
+  UI class. A source file in no target runs only the package tests that declare it, and every package test when none
+  does. So does a module that no test target depends on.
+- A change that reaches every test target counts as a full package run, on the two jobs a full run has.
+- Target times come from the same CI run, and a command refreshes them. A target with none counts as the mean. A subset
+  takes a second package job past 1200 seconds of recorded time. A shared package and UI job now counts its targets'
+  recorded time against the step limit.
+- Each selected run takes the log store classes of its own targets in a process of their own, so two package jobs may
+  each do it. It runs no second process when it reaches none.
+- A change to the manifest makes `make test-ci` due, so the comparison with SwiftPM's view of the graph runs on the
+  pull request that could break it. The comparison found one difference: the selection read the binary target's folder
+  wrongly. That is fixed.
+- The selection sees a program that a test launches only through the test target's declared dependencies. `make check`
+  fails when a target names such a program, or uses a support target's launcher for one, without depending on it. It
+  does not see a name built at run time.
+- A pull request with a source change now carries "subset" in its job names, though every UI shard runs. So the class
+  times, the first-try report, and the waiting-evidence count no longer read such runs. The next first-try measurement
+  should expect that.
 
 ### M3: A source change runs a subset of UI tests
 
@@ -633,6 +671,15 @@ The window is the first 14 finished nightly runs and the first 30 merged pull re
   for, runs every UI class. A recipe line that gains or loses a prefix, or a special target that changes whether a
   failure fails, counts as a difference. The nightly run is trusted only when this repository's schedule or a hand
   start ran it from the nightly workflow file.
+- 2026-12-30 (run best guess): "Before anything else is built" means only the measuring tools come first. "In package
+  job 1 only", a fact under "How package tests are chosen", was read as the process of their own, so each package job
+  runs the log store classes of its own targets. The measurement places each pull request's file list by the
+  selection's own rule, not the first-try report's.
+- 2026-12-30 (run best guess): A module that no test target depends on runs every package test, and so does a module
+  whose C or Objective-C code runs as the test bundle loads. A UI test's declared read of a file in no target does not
+  keep the package tests from running.
+- 2026-12-30 (run best guess): A subset takes two package jobs past 1200 seconds of recorded target time, about what
+  one half of a full run holds.
 
 ## References
 

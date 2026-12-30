@@ -248,7 +248,10 @@ def package_targets():
             names = re.findall(r'"([^"]+)"', re.sub(r"\.product\([^)]*\)", "", inner))
 
         kind = match.group(1)
-        path = re.search(r'path:\s*"([^"]+)"', body)
+        path = re.search(r'path:\s*(?:"([^"]+)"|(\w+))', body)
+        if path and path.group(2):
+            # A path the manifest holds in a constant, such as a binary target's.
+            path = re.search(rf'\blet {path.group(2)}\s*=\s*"([^"]+)"', source)
         folder = path.group(1) if path else ("Tests/" if kind == "testTarget" else "Sources/") + name
         targets[name] = (kind, names, folder)
     return targets

@@ -5,11 +5,15 @@ CI and `make test-changed` both call it, so the same changed files select the sa
 
     ci-select.py ci                      plan a CI run from GitHub's environment variables
     ci-select.py local [options]         plan the changes in this checkout, and run them
+    ci-select.py replay [options]        measure what package selection skips over merged pull requests
+    ci-select.py graph --check DUMP      compare the target graph with `swift package dump-package`
 
 Package tests are chosen by the target graph in Package.swift, plus the repo files each test declares
 through RepoFile. UI tests are chosen by the names a changed UITests file declares, followed through
 the helpers and the base class to the classes that use them, plus the classes that declare a changed
-file. A change to app or package source runs everything, and so does a path nothing here recognizes.
+file. A package source change runs the package tests that reach its target, and the whole UI suite. A
+source file in no target that no package test declares, and a path nothing here recognizes, run every
+package test.
 
 Every part errs toward running more. See "How CI and local runs choose tests" in README.md.
 """
@@ -53,7 +57,8 @@ for _name in (
     "getmac-lock-flags.c",
 ):
     EVERYTHING[f"scripts/{_name}"] = "a script that runs the tests"
-for _name in ("ci-select.py", "swiftsrc.py", "ci-first-try-report.py", "ui-test-class-times.txt", "ci-job-times.txt"):
+for _name in ("ci-select.py", "swiftsrc.py", "ci-first-try-report.py", "ui-test-class-times.txt",
+              "ci-job-times.txt", "package-test-times.txt"):
     EVERYTHING[f"scripts/{_name}"] = "the selection itself"
 
 # Scripts that no test runs. The always-run Linux job covers them, and the macOS checks have inputs of
@@ -61,12 +66,13 @@ for _name in ("ci-select.py", "swiftsrc.py", "ci-first-try-report.py", "ui-test-
 NO_TEST_SCRIPTS = re.compile(
     r"scripts/(?:check-[\w-]+\.(?:sh|py)|ci-mac-choice\.sh|ci-rerun-unstarted\.sh|ci-result\.sh|"
     r"ci-nightly\.py|ci-waiting-evidence\.sh|flaky-clean-runs\.py|ui-test-class-times\.py|test-ci\.sh|"
+    r"package-test-times\.py|"
     r"ghostty-proof-key\.sh|ghostty-offline-check\.sh|swiftpm-offline-check\.sh|vendor-janet\.sh|"
     r"collect-licenses\.sh|fetch-starter-list\.sh|fetch-web-assets\.sh|adapter-digest\.sh|"
     r"private-webkit-signatures\.sh|make-host-look-alikes\.py)"
 )
 
-# What the app and its helpers are built from. Source changes run everything.
+# What the app and its helpers are built from. A change to one runs the whole UI suite.
 SOURCE_FOLDERS = (f"{PACKAGE}/Sources/", "App/", "Helpers/", "UITestFixtures/", "Support/", "Licenses/")
 
 # The files known to reach no test. A declared read of one still runs its test.
@@ -77,7 +83,8 @@ MAKE_GOALS = {
         ["ci-package-job", "SHARD=0", "TESTS=shard"],
         ["test-package-shard", "SHARD=0"],
         ["test-package-shard", "SHARD=1"],
-        ["test-package-planned", "PACKAGE_TARGETS=ATests", "PACKAGE_LOG_STORE=1"],
+        # A target with log store classes, so the dry run also shows how the recipe finds and runs them.
+        ["test-package-planned", "PACKAGE_TARGETS=BrowserModelTests"],
     ],
     "app": [["test-app-shard", "SHARD=0", "SHARDS=1"], ["test-app-shard-here", "SHARD=0", "SHARDS=1"]],
 }
@@ -195,7 +202,7 @@ class Layout:
         )
 
         manifest = read_head(root, f"{PACKAGE}/Package.swift") or ""
-        products = {
+        self.products = {
             match.group(1): re.findall(r'"([^"]+)"', match.group(2))
             for match in re.finditer(r'\.library\(\s*name:\s*"([^"]+)",\s*targets:\s*\[([^\]]*)\]', manifest)
         }
@@ -204,7 +211,7 @@ class Layout:
         linked = re.findall(r"productName = ([\w-]+);", read_head(root, PROJECT) or "")
         self.app_linked = set()
         for product in linked:
-            for name in products.get(product, []):
+            for name in self.products.get(product, []):
                 self.app_linked |= self.reach.get(name, set())
 
         helpers, self.unread_import = set(), ""
@@ -230,7 +237,7 @@ class Layout:
 
     def runs_at_load(self, target):
         folder = self.targets[target][2]
-        return folder.startswith("Tests/") and any(
+        return any(
             AT_LOAD.search(read_head(self.root, path) or "")
             for path in files_under(self.root, f"{PACKAGE}/{folder}", (".c", ".m", ".mm", ".cpp"))
         )
@@ -677,7 +684,7 @@ def due_checks(root, base, changed, layout, selection):
             selection.check("fmt-check", why)
 
         if path.startswith(("scripts/", ".github/", "ThirdParty/ghostty-patches/", f"{PACKAGE}/Tests/TestProcessGuard/")) or path in (
-            "Makefile", "ghostty.pin", "tart.pin",
+            "Makefile", "ghostty.pin", "tart.pin", f"{PACKAGE}/Package.swift",
         ):
             selection.check("test-ci", why)
 
@@ -704,34 +711,31 @@ def due_checks(root, base, changed, layout, selection):
             selection.check("swiftpm-offline-check", why)
 
 
-def select(root, base, changed):
-    """The tests and macOS checks that the changed paths need, against the base revision."""
-    selection = Selection()
-    layout = Layout(root)
-
-    try:
-        declared = package_reads(root)
-    except swiftsrc.Unreadable as problem:
-        selection.everything(f"a test's declared reads cannot be read: {problem}")
-        selection.all_checks(f"a test's declared reads cannot be read: {problem}")
-        declared = []
-
-    ui_texts = [read_head(root, path) for path in files_under(root, "UITests", ".swift")]
-    ui_paths = set()
-    for text in ui_texts:
+def ui_reads(root):
+    """The repo files the UI tests declare that they read, as (kind, paths)."""
+    paths = set()
+    for path in files_under(root, "UITests", ".swift"):
+        text = read_head(root, path)
         if "RepoFile." in text:
             try:
                 reads = swiftsrc.declared_reads(text, swiftsrc.mask(text))
-                ui_paths |= {(kind, tuple(paths)) for _, kind, paths in reads if kind}
+                paths |= {(kind, tuple(found)) for _, kind, found in reads if kind}
             except swiftsrc.Unreadable:
                 pass
+    return paths
 
+
+def place(root, base, layout, declared, ui_paths, changed, selection):
+    """Adds to the selection what each changed path needs, apart from what its contents decide.
+
+    A base of None places the paths by their names alone, against the checkout's targets.
+    """
     for path in changed:
-        read = False
+        read = package_read = False
 
         for holder, kind, paths in declared:
             if covers(kind, paths, path):
-                read = True
+                read = package_read = True
                 owner = layout.owner(holder)
                 if owner is None:
                     selection.all_package(f"{holder}, in no target, reads {path}")
@@ -753,7 +757,7 @@ def select(root, base, changed):
         elif path.startswith(f"{PACKAGE}/Tests/"):
             owner = layout.owner(path)
             dependents = layout.dependents(BUILT_BY.get(owner, owner)) if owner else []
-            if owner and (layout.runs_at_load(owner) or AT_LOAD.search(read_base(root, base, path) or "")):
+            if owner and (layout.runs_at_load(owner) or (base and AT_LOAD.search(read_base(root, base, path) or ""))):
                 selection.all_package(f"{path} is in {owner}, whose code runs under every test target")
                 continue
             if owner is None or (not dependents and layout.targets[owner][0] != "testTarget"):
@@ -766,7 +770,21 @@ def select(root, base, changed):
         elif path.startswith(UI_TESTS):
             continue
         elif path.startswith(SOURCE_FOLDERS) and not path.startswith("Support/Branding/"):
-            selection.everything(f"{path} is app or package source")
+            selection.all_ui(f"{path} is app or package source")
+
+            owner = layout.owner(path) if path.startswith(f"{PACKAGE}/Sources/") else None
+            if owner is None:
+                if not package_read:
+                    selection.all_package(f"{path} is in no target, and no package test declares that it reads it")
+                continue
+
+            dependents = layout.dependents(owner)
+            if layout.runs_at_load(owner) or (base and AT_LOAD.search(read_base(root, base, path) or "")):
+                selection.all_package(f"{path} is in {owner}, whose code runs under every test target")
+            elif not dependents:
+                selection.all_package(f"{path} is in {owner}, which no test target depends on")
+            for name in dependents:
+                selection.package.setdefault(name, f"{path} is in {owner}")
         elif (
             (path.endswith(".md") and (path.startswith("spec/") or "/" not in path))
             or (path.startswith("docs/") and path != "docs/scripting.md")
@@ -780,6 +798,25 @@ def select(root, base, changed):
             why = f"the selection does not recognize {path}"
             selection.everything(why)
             selection.all_checks(why)
+
+    if set(selection.package) >= set(layout.tests):
+        first = next((why for name, why in sorted(selection.package.items())), "every target is reached")
+        selection.all_package(f"every test target is reached, such as: {first}")
+
+
+def select(root, base, changed):
+    """The tests and macOS checks that the changed paths need, against the base revision."""
+    selection = Selection()
+    layout = Layout(root)
+
+    try:
+        declared = package_reads(root)
+    except swiftsrc.Unreadable as problem:
+        selection.everything(f"a test's declared reads cannot be read: {problem}")
+        selection.all_checks(f"a test's declared reads cannot be read: {problem}")
+        declared = []
+
+    place(root, base, layout, declared, ui_reads(root), changed, selection)
 
     select_ui(root, base, changed, selection)
 
@@ -808,12 +845,30 @@ def read_numbers(root, path):
     return values
 
 
+def recorded_seconds(targets, times):
+    """Each target's recorded test time. One with none counts as the mean of the recorded ones."""
+    average = sum(times.values()) / len(times) if times else 100
+    return {name: times.get(name, average) for name in targets}
+
+
+def package_groups(targets, times, limit):
+    """The targets of each package job: one job, or two of about even time past one job's limit."""
+    cost = recorded_seconds(targets, times)
+    if len(targets) < 2 or sum(cost.values()) <= limit:
+        return [sorted(targets)]
+
+    groups = [[], []]
+    for name in sorted(targets, key=lambda name: (-cost[name], name)):
+        min(groups, key=lambda group: sum(cost[member] for member in group)).append(name)
+    return [sorted(group) for group in groups]
+
+
 class Jobs:
     """The macOS jobs a selection needs. make test-ci holds the names to what the reports read."""
 
     def __init__(self, root, selection, ghostty_offline, swiftpm_missed):
-        layout = Layout(root)
         times = read_numbers(root, "scripts/ui-test-class-times.txt")
+        package_times = read_numbers(root, "scripts/package-test-times.txt")
         settings = read_numbers(root, "scripts/ci-job-times.txt")
         self.selection = selection
         self.ghostty_offline = ghostty_offline
@@ -822,34 +877,21 @@ class Jobs:
 
         def entry(shard, label, **fields):
             base = {
-                "shard": shard, "shards": 1, "label": label + mark, "tests": "", "targets": "", "log_store": "",
+                "shard": shard, "shards": 1, "label": label + mark, "tests": "", "targets": "",
                 "classes": "", "checks_before": "", "checks_after": "",
             }
             base.update(fields)
             return base
 
-        def planned(targets):
-            logs = any(
-                files_under(root, f"{PACKAGE}/{layout.targets[name][2]}", "LogStoreTests.swift") for name in targets
-            )
-            return {"tests": "planned", "targets": " ".join(targets), "log_store": "1" if logs else ""}
-
         self.package = []
         if selection.package_all:
             self.package = [entry(shard, str(shard), tests="shard") for shard in (0, 1)]
         elif selection.package:
-            targets = sorted(selection.package)
-            groups = [targets]
-            half = re.search(r"^package_shard_0_targets := \^\(([\w|]+)\)", read_head(root, "Makefile") or "", re.MULTILINE)
-            # A selection of more than half the test targets is too long for one job's limit.
-            if half and len(targets) * 2 > len(layout.tests):
-                first = set(half.group(1).split("|"))
-                groups = [[t for t in targets if t in first], [t for t in targets if t not in first]]
-            self.package = [entry(shard, str(shard), **planned(group)) for shard, group in enumerate(filter(None, groups))]
-            # One job's log store run takes every log store class, so only the first job does it.
-            if any(job["log_store"] for job in self.package):
-                for job in self.package:
-                    job["log_store"] = "1" if job is self.package[0] else ""
+            limit = settings.get("package_job_seconds", 1200)
+            self.package = [
+                entry(shard, str(shard), tests="planned", targets=" ".join(group))
+                for shard, group in enumerate(package_groups(sorted(selection.package), package_times, limit))
+            ]
 
         self.app = []
         seconds = 0
@@ -863,17 +905,18 @@ class Jobs:
             self.app = [entry(shard, str(shard), shards=count, classes=" ".join(classes)) for shard in range(count)]
 
         # A small package and UI selection shares one macOS job. The times that decide it are recorded.
+        package_seconds = sum(recorded_seconds(selection.package, package_times).values())
         if (
             len(self.package) == 1
             and self.package[0]["tests"] == "planned"
             and len(self.app) == 1
             and selection.ui
             and len(selection.package) <= settings.get("shared_package_targets", 0)
-            and settings.get("shared_overhead_seconds", float("inf")) + seconds
+            and settings.get("shared_overhead_seconds", float("inf")) + package_seconds + seconds
             <= settings.get("ui_test_step_seconds", 0)
         ):
             shared = self.package.pop()
-            self.app[0].update({name: shared[name] for name in ("tests", "targets", "log_store")})
+            self.app[0].update({name: shared[name] for name in ("tests", "targets")})
             self.app[0]["label"] = "0, package" + mark
 
         before = " ".join(name for name in CHECKS_BEFORE if name in selection.checks)
@@ -1099,8 +1142,7 @@ def local_commands(selection, kind):
         if selection.package_all:
             package = ["test-package"]
         else:
-            package = ["test-package-planned", f"PACKAGE_TARGETS={' '.join(sorted(selection.package))}",
-                       "PACKAGE_LOG_STORE=1"]
+            package = ["test-package-planned", f"PACKAGE_TARGETS={' '.join(sorted(selection.package))}"]
 
     if kind != "package" and (selection.ui_all or selection.ui):
         if selection.ui_all:
@@ -1185,6 +1227,176 @@ def run_local(root, arguments):
     return 0
 
 
+# The workflows a file list alone shows to run no test.
+UNTESTED_WORKFLOWS = (".github/workflows/nightly.yml", ".github/workflows/rerun-unstarted.yml")
+
+
+def merged_pull_requests(repository, count, gh):
+    """The last pull requests merged into main, oldest first, as (number, merged date, changed paths)."""
+
+    def lines(*arguments):
+        out = subprocess.run([gh, "api", *arguments], capture_output=True, text=True)
+        if out.returncode != 0:
+            sys.exit(f"error: gh could not read from GitHub: {out.stderr.strip()}")
+        return [line for line in out.stdout.split("\n") if line]
+
+    # GitHub cannot sort by merge date, so read well past the count by last update, and sort here.
+    found = []
+    for page in range(1, 2 + math.ceil(count * 2 / 100)):
+        found += [
+            line.split() for line in lines(
+                f"repos/{repository}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page={page}",
+                "--jq", '.[] | select(.merged_at) | "\\(.merged_at) \\(.number)"',
+            )
+        ]
+
+    pulls = []
+    for merged, number in sorted(found)[-count:]:
+        files = lines(
+            "--paginate", f"repos/{repository}/pulls/{number}/files?per_page=100",
+            "--jq", ".[] | .filename, (.previous_filename // empty)",
+        )
+        pulls.append((int(number), merged[:10], sorted(set(files))))
+    return pulls
+
+
+def median(values):
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    return ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+
+
+def run_replay(root, arguments):
+    """Measures what package selection would skip over merged pull requests. It changes nothing."""
+    parser = argparse.ArgumentParser(prog="ci-select.py replay", description=run_replay.__doc__)
+    parser.add_argument("--count", type=int, default=70, help="how many of the last merged pull requests")
+    parser.add_argument("--repo", default="space-armada/uniterm")
+    parser.add_argument("--times", default=os.path.relpath(os.path.join(SCRIPTS, "package-test-times.txt")))
+    options = parser.parse_args(arguments)
+
+    layout = Layout(root)
+    declared, ui_paths = package_reads(root), ui_reads(root)
+    times = read_numbers("", os.path.abspath(options.times))
+    if not times:
+        sys.exit(f"error: {options.times} holds no package test times")
+    average = sum(times.values()) / len(times)
+    total = sum(times.get(name, average) for name in layout.tests)
+
+    def selected(paths):
+        selection = Selection()
+        place(root, None, layout, declared, ui_paths, paths, selection)
+        return selection
+
+    pulls = merged_pull_requests(options.repo, options.count, os.environ.get("CI_SELECT_GH", "gh"))
+    if not pulls:
+        sys.exit(f"error: found no merged pull request in {options.repo}")
+
+    dates = sorted(merged for _, merged, _ in pulls)
+    numbers = sorted(number for number, _, _ in pulls)
+    print(f"Pull requests: {len(pulls)}, #{numbers[0]} to #{numbers[-1]}, merged {dates[0]} to {dates[-1]}")
+    print(f"Tree: {git(root, 'rev-parse', '--short', 'HEAD').stdout.decode().strip() or 'no commit'}, "
+          f"{len(layout.tests)} test targets, {total / 60:.1f} minutes of package tests by {options.times}")
+
+    # Which of its jobs a Makefile or workflow edit reaches takes both versions of the file, so the
+    # replay gives the two bounds.
+    for label, forces in (
+        ("A Makefile or workflow change forces every package test", True),
+        ("No Makefile or workflow change forces one", False),
+    ):
+        skipped, building, every, none, outside, alone, unknown = [], [], 0, 0, 0, 0, 0
+        for _, _, paths in pulls:
+            builds = any(not (path.endswith(".md") and (path.startswith("spec/") or "/" not in path)) for path in paths)
+            compared = [
+                path for path in paths
+                if path == "Makefile" or path == ".github/workflows/ci.yml" or path.startswith(".github/actions/")
+            ]
+            rest = [path for path in paths if path not in compared and path not in UNTESTED_WORKFLOWS]
+            selection = selected([path for path in rest if not path.startswith(".github/")])
+            forcing = [path for path in rest if path.startswith(".github/") or selected([path]).package_all]
+            if any(path.startswith(".github/") for path in rest):
+                selection.all_package("a workflow file the selection does not know")
+            if forces and compared:
+                selection.all_package("a Makefile or workflow change")
+                forcing += compared
+
+            seconds = total if selection.package_all else sum(times.get(name, average) for name in selection.package)
+            share = 100 * (1 - seconds / total)
+            skipped.append(share)
+            if builds:
+                building.append(share)
+                every += selection.package_all
+                none += not (selection.package_all or selection.package)
+
+            source = [
+                path for path in forcing
+                if path.startswith(SOURCE_FOLDERS) and not path.startswith(f"{PACKAGE}/")
+            ]
+            outside += bool(source)
+            alone += bool(source) and len(source) == len(forcing)
+            unknown += any(
+                selected([path]).package_why.startswith("the selection does not recognize") for path in forcing
+            )
+
+        print(f"{label}:")
+        print(f"  {len(building)} need a build. Median share of package test seconds skipped: "
+              f"{median(building) if building else 100:.1f}% of those, {median(skipped):.1f}% of all {len(pulls)}.")
+        print(f"  Of those that need a build, {every} run every package test and {none} run none.")
+        print(f"  Source outside the package forces every package test in {outside}, and alone in {alone}.")
+        print(f"  A path this tree does not recognize forces every package test in {unknown}.")
+
+    return 0
+
+
+# `swift package dump-package` names a target's kind its own way.
+DUMPED_KINDS = {"regular": "target", "test": "testTarget", "executable": "executableTarget", "binary": "binaryTarget"}
+
+
+def graph_differences(layout, dump):
+    """Where the targets and library products the selection reads differ from SwiftPM's view of them."""
+    names = {target["name"] for target in dump["targets"]}
+    theirs = {}
+    for target in dump["targets"]:
+        kind = DUMPED_KINDS.get(target["type"], target["type"])
+        named = {
+            value[0] for dependency in target["dependencies"]
+            for form, value in dependency.items() if form in ("byName", "target")
+        }
+        folder = target.get("path") or ("Tests/" if kind == "testTarget" else "Sources/") + target["name"]
+        theirs[target["name"]] = (kind, sorted(named & names), folder)
+
+    ours = {
+        name: (kind, sorted(set(named) & set(layout.targets)), folder)
+        for name, (kind, named, folder) in layout.targets.items()
+    }
+
+    found = [
+        f"target {name}: the selection reads {ours.get(name, 'no target')}, and SwiftPM {theirs.get(name, 'no target')}"
+        for name in sorted(set(ours) | set(theirs)) if ours.get(name) != theirs.get(name)
+    ]
+
+    listed = {
+        product["name"]: sorted(product["targets"]) for product in dump["products"] if "library" in product["type"]
+    }
+    read = {name: sorted(targets) for name, targets in layout.products.items()}
+    found += [
+        f"product {name}: the selection reads {read.get(name, 'no product')}, and SwiftPM {listed.get(name, 'no product')}"
+        for name in sorted(set(read) | set(listed)) if read.get(name) != listed.get(name)
+    ]
+    return found
+
+
+def run_graph(root, arguments):
+    parser = argparse.ArgumentParser(prog="ci-select.py graph", description=graph_differences.__doc__)
+    parser.add_argument("--check", required=True, help="the JSON that `swift package dump-package` printed")
+    options = parser.parse_args(arguments)
+
+    with open(options.check, encoding="utf-8") as handle:
+        found = graph_differences(Layout(root), json.load(handle))
+    for line in found:
+        print(f"error: {line}", file=sys.stderr)
+    return 1 if found else 0
+
+
 def main():
     arguments = sys.argv[1:]
     root = os.environ.get("CI_SELECT_ROOT") or os.path.dirname(SCRIPTS)
@@ -1194,8 +1406,12 @@ def main():
         return 0
     if arguments[:1] == ["local"]:
         return run_local(root, arguments[1:])
+    if arguments[:1] == ["replay"]:
+        return run_replay(root, arguments[1:])
+    if arguments[:1] == ["graph"]:
+        return run_graph(root, arguments[1:])
 
-    print("usage: ci-select.py ci | ci-select.py local [options]", file=sys.stderr)
+    print("usage: ci-select.py ci | local [options] | replay [options] | graph --check DUMP", file=sys.stderr)
     return 2
 
 

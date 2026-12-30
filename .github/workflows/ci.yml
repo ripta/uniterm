@@ -342,12 +342,11 @@ jobs:
           SHARD: ${{ matrix.shard }}
           TESTS: ${{ matrix.tests }}
           PACKAGE_TARGETS: ${{ matrix.targets }}
-          PACKAGE_LOG_STORE: ${{ matrix.log_store }}
           CHECKS_BEFORE: ${{ matrix.checks_before }}
           CHECKS_AFTER: ${{ matrix.checks_after }}
         run: >-
           make ci-package-job SHARD="$SHARD" TESTS="$TESTS" PACKAGE_TARGETS="$PACKAGE_TARGETS"
-          PACKAGE_LOG_STORE="$PACKAGE_LOG_STORE" CHECKS_BEFORE="$CHECKS_BEFORE" CHECKS_AFTER="$CHECKS_AFTER"
+          CHECKS_BEFORE="$CHECKS_BEFORE" CHECKS_AFTER="$CHECKS_AFTER"
 
       - name: Collect crash reports from this job
         if: failure() || cancelled()
@@ -451,7 +450,6 @@ jobs:
           UI_CLASSES: ${{ matrix.classes }}
           TESTS: ${{ matrix.tests }}
           PACKAGE_TARGETS: ${{ matrix.targets }}
-          PACKAGE_LOG_STORE: ${{ matrix.log_store }}
         run: |
           # The runner script ends the tests at this deadline, keeps the log, and fails. The step's
           # own timeout ends only its shell, and the tests would run on under the steps below. The 3
@@ -466,8 +464,7 @@ jobs:
           # A shared job runs its package tests first, inside this step's limit, and runs both.
           status=0
           if [[ -n "$TESTS" ]]; then
-            make ci-package-job SHARD="$SHARD" TESTS="$TESTS" PACKAGE_TARGETS="$PACKAGE_TARGETS" \
-              PACKAGE_LOG_STORE="$PACKAGE_LOG_STORE" || status=$?
+            make ci-package-job SHARD="$SHARD" TESTS="$TESTS" PACKAGE_TARGETS="$PACKAGE_TARGETS" || status=$?
           fi
           "${session[@]}" make test-app-shard SHARD="$SHARD" SHARDS="$SHARDS" UI_CLASSES="$UI_CLASSES" || status=$?
           exit "$status"

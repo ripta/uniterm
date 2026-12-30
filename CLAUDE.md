@@ -80,7 +80,8 @@ test, measured over 485 tests on 2026-12-17. Run it only when the change calls f
   a range. `make test-app-select` and `make test-package-select` run named tests.
 - For a source change, `make test-changed` plans the full UI suite, stops, and runs nothing, until the map from source
   to UI classes lands. Pick the UI classes by what the diff touches and run them with
-  `make test-app-select UI_TESTS='...'`, and run `make test-package-changed` for the package tests.
+  `make test-app-select UI_TESTS='...'`, and run `make test-package-changed` for the package tests. It runs the test
+  targets that depend on the changed module, and those that declare a read of a changed file.
 - Do not rerun the full `make test-app` suite after every fix.
 - Before pushing a branch, run the UI classes its change reaches on the final tree. An owed class holds the push, not
   the commit.

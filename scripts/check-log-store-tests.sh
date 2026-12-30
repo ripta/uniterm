@@ -8,7 +8,8 @@
 # a file named `*LogStoreTests.swift`, or in LogTestSupport. `make test-package` skips those classes
 # in its main run and runs them in a second `swift test` of their own. `make test-package-shard`
 # skips them in each half's main run, and runs them in a `swift test` of their own in one half.
-# `make test-package-planned` does the same for the targets CI's subsets name.
+# `make test-package-planned` does the same for the targets CI's subsets name, and runs the classes
+# of those targets alone.
 #
 # Usage: scripts/check-log-store-tests.sh [root]
 # The optional root lets a test point the check at a scratch copy of the tree.
@@ -47,14 +48,27 @@ for target in test-package test-package-shard test-package-planned; do
     continue
   fi
 
-  if grep -v -- "--filter LogStoreTests" <<<"$runs" | grep -v -q -- "--skip LogStoreTests"; then
+  own="--filter LogStoreTests"
+  if [ "$target" = test-package-planned ]; then
+    own="--filter '\$(log_store_filter)'"
+  fi
+
+  if grep -v -F -- "$own" <<<"$runs" | grep -v -q -- "--skip LogStoreTests"; then
     fail "the $target recipe has a main run that does not skip LogStoreTests."
   fi
 
-  if [ "$(grep -c -- "--filter LogStoreTests" <<<"$runs")" != 1 ]; then
+  if [ "$(grep -c -F -- "$own" <<<"$runs")" != 1 ]; then
     fail "the $target recipe does not run LogStoreTests in exactly one run of their own."
   fi
 done
+
+# A selected run takes its log store targets from the files that hold the classes.
+if ! grep -q "^log_store_targets = .*-name '\*LogStoreTests\.swift'" "$ROOT/Makefile"; then
+  fail "the Makefile's log_store_targets does not look for *LogStoreTests.swift files."
+fi
+if ! grep -q '^log_store_filter = .*LogStoreTests$' "$ROOT/Makefile"; then
+  fail "the Makefile's log_store_filter does not take LogStoreTests classes."
+fi
 
 if [ "$status" = "0" ]; then
   echo "Log store tests run in a test process of their own."

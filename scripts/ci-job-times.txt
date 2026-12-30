@@ -1,16 +1,20 @@
 # The times scripts/ci-select.py plans macOS jobs by, in seconds. The class times are apart, in
 # ui-test-class-times.txt.
 #
+# A subset's package tests take a second job past this many seconds of recorded target time, about
+# what one half of a full run holds. The target times are in package-test-times.txt.
+package_job_seconds 1200
 # A UI job takes this many seconds of recorded class time before the plan starts another.
 ui_job_seconds 1800
 # The limit of the UI job's test step, which a shared job must fit.
 ui_test_step_seconds 3000
 # A package and UI selection shares one job when it holds at most this many package test targets, and
-# the overhead below plus the recorded seconds of its UI classes fit the step limit. The overhead is
-# the job's time beyond its classes: the builds and the package tests.
+# the overhead below plus the recorded seconds of its targets and UI classes fit the step limit. The
+# overhead is the job's time beyond those tests: the builds.
 #
 # The overhead is a stand-in measured in the local test VM on 2026-12-30: 291 seconds from start to end
 # for DataViewerAppletTests and DataViewerUITests with empty build folders, less the 84 seconds the UI
-# tests took. A CI runner builds more slowly. Replace it with a time from one.
+# tests took. It also holds that run's package tests, so the sum errs long. A CI runner builds more
+# slowly. Replace it with a time from one.
 shared_package_targets 3
 shared_overhead_seconds 207

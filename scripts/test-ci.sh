@@ -155,17 +155,45 @@ select_case "app source runs everything" 'swift_change App/AppDelegate.swift; ot
 expect_plan "a full selection starts two package jobs and three shards, with no subset mark" \
   '$plan.full and ([$package.include[].label] == ["0","1"]) and ([$app.include[].label] == ["0","1","2"])
     and $plan.ghostty_offline == false'
-select_case "package source runs everything" \
-  "swift_change \$(ls Packages/UnitermKit/Sources/WindowKit/*.swift | head -1)" "$all"
+
+# A package source change runs its own target's tests and those of every target that depends on it. It
+# still runs every UI class, and so does every other source folder.
+sources=Packages/UnitermKit/Sources
+select_case "a change inside one module runs its tests and its dependents' tests" \
+  "swift_change \$(ls $sources/TableData/*.swift | head -1)" \
+  '.package == ["AppletCatalogTests","DataViewerAppletTests","TableDataTests","WindowKitTests"] and .ui_all
+    and (.package_all | not)'
+expect_plan "a source change runs a subset of the package tests and every UI class" \
+  '($plan.full | not) and all($package.include[]; .tests == "planned" and (.label | endswith("subset")))
+    and ([$app.include[].classes] == ["","",""])'
+select_case "a module many targets depend on runs them all" \
+  "swift_change \$(ls $sources/WindowKit/*.swift | head -1)" \
+  '(.package | length) == 18 and (.package | index("WindowKitTests")) and (.package_all | not)'
+select_case "a change to the inspector runs its tests and never names the smoke tests" \
+  "swift_change $sources/BrowserInspector/AdapterRevision.swift" \
+  '(.package | index("BrowserInspectorTests")) and (.package | index("BrowserInspectorSmokeTests") | not)'
+select_case "a file a test reads by path runs that test, beyond the target graph" \
+  "other_change $sources/BrowserApplet/Resources/starter-list-meta.json" \
+  '.package == ["AppletCatalogTests","BrowserAppletTests","EasyListConversionTests","ScriptRuntimeTests",
+    "TextViewerAppletTests","WindowKitTests"]'
+select_case "a support target's read by path runs the tests that depend on it" \
+  'echo x >Support/ghostty-bin/added' '.package == ["ReplAppletTests","TerminalSurfaceTests"] and .ui_all'
+select_case "a file in no target with a declared reader runs only that reader" \
+  'other_change App/Info.plist' '.package == ["AppletCatalogTests"] and .ui_all'
+select_case "a file in no target with no declared reader runs every package test" \
+  "swift_change App/AppDelegate.swift" "$all"
+select_case "a new file beside the module folders runs every package test" \
+  "echo x >$sources/added.swift" "$all"
+select_case "a module that no test reaches runs every package test" \
+  "swift_change $sources/EasyListTool/main.swift" "$all"
 
 select_case "a wide package test change runs most test targets" \
   "for support in AppletTestSupport SourceTestSupport TableTestSupport FileWatchingTestSupport; do swift_change \$(ls $tests/\$support/*.swift | head -1); done" \
   '(.package | length) * 2 > 55 and .ui == []'
-expect_plan "a selection of more than half the test targets takes two package jobs" \
+expect_plan "a selection longer than one job's time takes two package jobs" \
   '($package.include | length) == 2 and ([$package.include[].label] == ["0, subset", "1, subset"])
-    and all($package.include[]; .tests == "planned" and .targets != "")'
-expect_plan "the log store tests run in one job of a split selection" \
-  '[$package.include[].log_store] == ["1", ""]'
+    and all($package.include[]; .tests == "planned" and .targets != "")
+    and ([$package.include[].targets | split(" ")[]] | (unique | length) == length)'
 select_case "a helper many classes use takes more than one UI job by their recorded times" \
   'swift_change UITests/BrowserFixtureServer.swift' '(.ui | length) > 3 and (.ui_all | not)'
 expect_plan "the UI jobs of a selection split its classes, and never outnumber three" \
@@ -212,6 +240,11 @@ sel_base="$true_base"
 rebase_sel 'printf "}\n" >>UITests/TabsUITests.swift'
 select_case "an unreadable UITests file that did not change still runs every class" \
   "other_change $tests/ExecTestSupport/Fixtures/driver.pl" '.ui_all'
+sel_base="$true_base"
+
+rebase_sel "printf '\\n__attribute__((constructor)) static void zz_at_load(void) {}\\n' >>Packages/UnitermKit/Sources/CLookupSandbox/sandbox.c"
+select_case "a source module whose code runs as the bundle loads runs every package test" \
+  "other_change Packages/UnitermKit/Sources/CLookupSandbox/include/CLookupSandbox.h" '.package_all'
 sel_base="$true_base"
 
 # A changed UITests file that declares what the plan cannot name runs every class. Each form is added
@@ -281,7 +314,8 @@ select_case "a path the selection does not recognize runs everything" 'echo x >m
 select_case "a change to the selection itself runs everything" 'other_change scripts/ci-select.py' "$all"
 select_case "a change to the class times runs everything" 'other_change scripts/ui-test-class-times.txt' "$all"
 select_case "a script that runs the tests runs everything" 'other_change scripts/run-swift-tests.sh' "$all"
-select_case "the package manifest runs everything" 'swift_change Packages/UnitermKit/Package.swift' "$all"
+select_case "the package manifest runs everything, and the check of the target graph" \
+  'swift_change Packages/UnitermKit/Package.swift' "$all and (.checks | index(\"test-ci\"))"
 select_case "a Ghostty patch runs everything" \
   'other_change $(ls ThirdParty/ghostty-patches/*.patch | head -1)' "$all"
 expect_plan "a changed proof input starts the offline Ghostty job" '$plan.ghostty_offline'
@@ -335,8 +369,10 @@ select_case "the rerun and nightly workflows run no test" \
 select_case "a recipe line that starts ignoring its failure counts as a difference" \
   'edit Makefile "@shard_classes=" "-@shard_classes="' '.ui_all and (.package_all | not)'
 select_case "a package recipe line that starts ignoring its failure counts too" \
-  'edit Makefile "	if [[ -n \"\$(PACKAGE_LOG_STORE)\" ]]" "	-if [[ -n \"\$(PACKAGE_LOG_STORE)\" ]]"' \
+  'edit Makefile "	if [[ -n \"\$(log_store_targets)\" ]]" "	-if [[ -n \"\$(log_store_targets)\" ]]"' \
   '.package_all and (.ui_all | not)'
+select_case "a change to how the recipe finds the log store classes counts as a package difference" \
+  'edit Makefile "LogStoreTests.swift'\'' 2>/dev/null" "LogTests.swift'\'' 2>/dev/null"' '.package_all and (.ui_all | not)'
 for special in .IGNORE: .SILENT: .POSIX: .ONESHELL:; do
   select_case "$special counts as a difference" "printf '$special\n' >>Makefile" "$all"
 done
@@ -475,6 +511,190 @@ if ! grep -qF 'name: package (${{ matrix.label }})' "$root/.github/workflows/ci.
 fi
 echo "PASS: ci.yml names each test job by its plan's label"
 
+# Package test times come from the logs of one full CI run. A run that skipped targets, or a half that
+# failed, would rewrite the file with only part of them.
+package_times_bin="$scratch/package-times-bin"
+mkdir -p "$package_times_bin"
+cat >"$package_times_bin/gh" <<'FAKE'
+#!/usr/bin/env bash
+if [[ "$1" == api ]]; then
+  printf '{"jobs":[{"id":1,"name":"%s","conclusion":"success"},{"id":2,"name":"%s","conclusion":"%s"}]}' \
+    "${FAKE_JOB0:-package (0)}" "${FAKE_JOB1:-package (1)}" "${FAKE_RESULT1:-success}"
+  exit
+fi
+prefix="package (${8})	Run the job	2026-12-01T00:00:00Z "
+if [[ "$8" == 1 ]]; then
+  printf "%sTest Case '-[ThemeTests.ThemeTests testA]' passed (1.250 seconds).\n" "$prefix"
+  printf "%sTest Case '-[ThemeTests.MoreTests testB]' skipped (0.250 seconds).\n" "$prefix"
+else
+  printf "%sTest Case '-[AtomicFileTests.AtomicFileTests testC]' passed (2.000 seconds).\n" "$prefix"
+fi
+FAKE
+chmod +x "$package_times_bin/gh"
+
+package_times() {
+  PATH="$package_times_bin:$PATH" env "$@" python3 "$root/scripts/package-test-times.py" 1 \
+    >"$scratch/package-times" 2>"$scratch/log"
+}
+
+if ! package_times || [[ "$(grep -v '^#' "$scratch/package-times")" != $'AtomicFileTests 2.0\nThemeTests 1.5' ]] ||
+  ! grep -qF "no time for WindowKitTests" "$scratch/log"; then
+  echo "FAIL: the package times do not sum a full run by target, or do not name a target without one" >&2
+  cat "$scratch/package-times" "$scratch/log" >&2
+  exit 1
+fi
+echo "PASS: the package times sum a full run by target, and name each target without one"
+if ! package_times FAKE_JOB0="full / package (0)" FAKE_JOB1="full / package (1)"; then
+  echo "FAIL: the package times do not read a nightly run" >&2
+  cat "$scratch/log" >&2
+  exit 1
+fi
+echo "PASS: the package times read a nightly run"
+for refusal in 'FAKE_JOB0=package (0, subset)|ran a subset' 'FAKE_RESULT1=failure|did not pass' \
+  'FAKE_JOB1=app (0)|lacks the job'; do
+  if package_times "${refusal%|*}" || ! grep -qF "${refusal#*|}" "$scratch/log"; then
+    echo "FAIL: the package times read a run they should refuse: $refusal" >&2
+    cat "$scratch/log" >&2
+    exit 1
+  fi
+done
+echo "PASS: the package times refuse a subset, a failed job, and a missing half"
+
+# The replay says what selection would skip over merged pull requests, by the selection's own rule. It
+# reads a manifest of its own, so the shares follow from these four test targets alone. The one without
+# a recorded time counts as the mean of the other three, 30. So the two that reach TableData are 60 of
+# 120 seconds.
+replay_root="$scratch/replay-root"
+mkdir -p "$replay_root/Packages/UnitermKit"
+cat >"$replay_root/Packages/UnitermKit/Package.swift" <<'MANIFEST'
+let package = Package(
+  targets: [
+    .target(name: "TableData"),
+    .testTarget(name: "TableDataTests", dependencies: ["TableData"]),
+    .testTarget(name: "FirstTests"),
+    .testTarget(name: "SecondTests"),
+    .testTarget(name: "UntimedTests", dependencies: ["TableData"]),
+  ])
+MANIFEST
+cat >"$scratch/replay-gh" <<'FAKE'
+#!/usr/bin/env bash
+case "$*" in
+"api repos/o/r/pulls?"*"&page=1 --jq "*)
+  printf '2026-12-02T00:00:00Z 11\n2026-12-03T00:00:00Z 12\n2026-12-01T00:00:00Z 10\n' ;;
+"api repos/o/r/pulls?"*) ;;
+"api --paginate repos/o/r/pulls/10/files?"*) echo README.md ;;
+"api --paginate repos/o/r/pulls/11/files?"*) echo Packages/UnitermKit/Sources/TableData/Anything.swift ;;
+"api --paginate repos/o/r/pulls/12/files?"*) printf 'Packages/UnitermKit/Package.swift\nApp/AppDelegate.swift\n' ;;
+*) exit 2 ;;
+esac
+FAKE
+chmod +x "$scratch/replay-gh"
+printf 'TableDataTests 30\nFirstTests 10\nSecondTests 50\n' >"$scratch/replay-times"
+if ! CI_SELECT_ROOT="$replay_root" CI_SELECT_GH="$scratch/replay-gh" python3 "$root/scripts/ci-select.py" replay \
+  --count 70 --repo o/r --times "$scratch/replay-times" >"$scratch/log" 2>&1; then
+  echo "FAIL: the replay failed" >&2
+  cat "$scratch/log" >&2
+  exit 1
+fi
+for line in 'Pull requests: 3, #10 to #12, merged 2026-12-01 to 2026-12-03' \
+  '2 need a build. Median share of package test seconds skipped: 25.0% of those, 50.0% of all 3.' \
+  'Of those that need a build, 1 run every package test and 0 run none.' \
+  'Source outside the package forces every package test in 1, and alone in 0.'; do
+  if ! grep -qF -- "$line" "$scratch/log"; then
+    echo "FAIL: the replay does not say: $line" >&2
+    cat "$scratch/log" >&2
+    exit 1
+  fi
+done
+echo "PASS: the replay gives the share of package test seconds skipped over merged pull requests"
+
+# The package jobs split by recorded time. A target with no time counts as the mean of the others, so
+# it is planned for like any other.
+if ! python3 -B - "$root/scripts/ci-select.py" >"$scratch/log" 2>&1 <<'PY'; then
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ci_select", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+times = {"A": 900.0, "B": 500.0, "C": 400.0, "D": 100.0}
+groups = module.package_groups
+# Short in time however many targets, and long in time however few.
+assert groups(["B", "C", "D"], times, 1200) == [["B", "C", "D"]], groups(["B", "C", "D"], times, 1200)
+assert groups(["A", "B"], times, 1200) == [["A"], ["B"]], groups(["A", "B"], times, 1200)
+# Largest first into the lighter job.
+assert groups(list(times), times, 1200) == [["A", "D"], ["B", "C"]], groups(list(times), times, 1200)
+# The mean of the recorded times is 475 seconds, so three new targets outgrow one job.
+split = groups(["New1", "New2", "New3"], times, 1200)
+assert sorted(sum(split, [])) == ["New1", "New2", "New3"] and len(split) == 2, split
+# With no time recorded at all, every target is still in a job.
+split = groups(["X", "Y"], {}, 1200)
+assert sorted(sum(split, [])) == ["X", "Y"], split
+# One target is never split.
+assert groups(["A"], times, 10) == [["A"]]
+PY
+  echo "FAIL: the package jobs do not split by recorded time" >&2
+  cat "$scratch/log" >&2
+  exit 1
+fi
+echo "PASS: the package jobs split by recorded time, and a target with no time is planned for"
+
+# A shared job's step holds the package tests too, so their recorded seconds count against its limit.
+rebase_sel 'edit scripts/ci-job-times.txt "ui_test_step_seconds 3000" "ui_test_step_seconds 700"'
+select_case "a long package test target and a UI class" \
+  "swift_change \$(ls $tests/WindowKitTests/*.swift | head -1); swift_change UITests/TabsUITests.swift" \
+  '.package == ["WindowKitTests"] and .ui == ["TabsUITests"]'
+expect_plan "a selection whose package tests outgrow the step takes a job of each kind" \
+  '$plan.package and ($package.include | length) == 1 and ($app.include | length) == 1 and $app.include[0].targets == ""'
+select_case "a short package test target and a UI class" \
+  "swift_change \$(ls $tests/ThemeTests/*.swift | head -1); swift_change UITests/TabsUITests.swift" \
+  '.package == ["ThemeTests"]'
+expect_plan "a short selection still shares one job under the same limit" \
+  '($plan.package | not) and $app.include[0].targets == "ThemeTests"'
+sel_base="$true_base"
+
+# The selection reads the target graph from the manifest's text. SwiftPM's own view must be the same.
+python3 -B - "$root" "$scratch/graph.json" "$scratch/graph-doctored.json" <<'PY'
+import importlib.util, json, os, sys
+root = sys.argv[1]
+sys.path.insert(0, os.path.join(root, "scripts"))
+spec = importlib.util.spec_from_file_location("ci_select", os.path.join(root, "scripts/ci-select.py"))
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+layout = module.Layout(root)
+kinds = {"target": "regular", "testTarget": "test", "executableTarget": "executable", "binaryTarget": "binary"}
+targets = [
+    {"name": name, "type": kinds[kind], "path": folder,
+     "dependencies": [{"byName": [other, None]} for other in names]}
+    for name, (kind, names, folder) in layout.targets.items()
+]
+products = [
+    {"name": name, "type": {"library": ["automatic"]}, "targets": names} for name, names in layout.products.items()
+]
+json.dump({"targets": targets, "products": products}, open(sys.argv[2], "w"))
+
+# A selected run looks for a target's log store classes under Tests/ by the target's name.
+for path in module.files_under(root, f"{module.PACKAGE}/Tests", "LogStoreTests.swift"):
+    assert layout.owner(path) == path.split("/")[3], f"{path} is not under Tests/{layout.owner(path)}"
+
+for target in targets:
+    if target["name"] == "TableDataTests":
+        target["dependencies"] = []
+    if target["name"] == "ThemeTests":
+        target["name"] = "ThemeTestsRenamed"
+json.dump({"targets": targets, "products": products}, open(sys.argv[3], "w"))
+PY
+if ! python3 "$root/scripts/ci-select.py" graph --check "$scratch/graph.json" >"$scratch/log" 2>&1; then
+  echo "FAIL: the graph check refuses a dump of the selection's own view" >&2
+  cat "$scratch/log" >&2
+  exit 1
+fi
+if python3 "$root/scripts/ci-select.py" graph --check "$scratch/graph-doctored.json" >"$scratch/log" 2>&1 ||
+  ! grep -qF "TableDataTests" "$scratch/log" || ! grep -qF "ThemeTestsRenamed" "$scratch/log"; then
+  echo "FAIL: the graph check does not name the targets that differ" >&2
+  cat "$scratch/log" >&2
+  exit 1
+fi
+echo "PASS: the graph check names each target that differs from the manifest's own view"
+
 # A local run prints its range, what it leaves out, and the rule behind each test, then runs them. The
 # runners are stand-ins committed to the copy, so their calls are all a run leaves.
 sel_reset
@@ -539,15 +759,15 @@ xcode_bin="$real_xcode_bin"
 
 swift_change "$sel/$(cd "$sel" && ls $tests/ThemeTests/*.swift | head -1)"
 local_run "without Xcode, package and UI tests share one VM run" 0 \
-  "vm test-planned-here PACKAGE_STEP=test-package-planned UI_STEP=test-app-shard-here PACKAGE_TARGETS=ThemeTests PACKAGE_LOG_STORE=1 SHARD=0 SHARDS=1 UI_CLASSES=TabsUITests"
+  "vm test-planned-here PACKAGE_STEP=test-package-planned UI_STEP=test-app-shard-here PACKAGE_TARGETS=ThemeTests SHARD=0 SHARDS=1 UI_CLASSES=TabsUITests"
 local_run "the package kind alone runs no UI test" 0 \
-  "vm test-package-planned PACKAGE_TARGETS=ThemeTests PACKAGE_LOG_STORE=1" --kind package
+  "vm test-package-planned PACKAGE_TARGETS=ThemeTests" --kind package
 
 git -C "$sel" add -A
 git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Change"
 local_run "uncommitted files alone leave commits out" 0 ""
 local_run "a named base widens the range to its merge base" 0 \
-  "vm test-package-planned PACKAGE_TARGETS=ThemeTests PACKAGE_LOG_STORE=1" --kind package --base "$sel_base"
+  "vm test-package-planned PACKAGE_TARGETS=ThemeTests" --kind package --base "$sel_base"
 expect_local_text "a widened range names its merge base" "the merge base of $sel_base and HEAD"
 
 swift_change "$sel/App/AppDelegate.swift"
@@ -610,6 +830,15 @@ fi
 echo "PASS: make check runs the repo read check"
 "$root/scripts/check-repo-reads.py" --self-test
 echo "PASS: the repo read check refuses every other way to a repo path"
+
+# The selection sees a program a test launches only through the test target's dependencies.
+if ! grep -qx 'scripts/check-helper-launches.py' <<<"$check_recipes"; then
+  echo "FAIL: make check does not run the launched program check" >&2
+  exit 1
+fi
+echo "PASS: make check runs the launched program check"
+"$root/scripts/check-helper-launches.py" --self-test
+echo "PASS: the launched program check refuses a launch without its dependency"
 
 # The Linux job looks up the macOS runners' caches, so its keys name their architecture.
 if ! grep -qF 'echo "key=swiftpm-v1-ARM64-${xcode_build}-${PINS_HASH}" >>"$GITHUB_OUTPUT"' "$root/.github/workflows/ci.yml" ||
@@ -2231,6 +2460,64 @@ expect_filters "a pipe" 'OpenWithTests|RoutedOpenerTests' 'OpenWithTests|RoutedO
 expect_filters "a dollar" 'Foo$ ^Foo\.bar$' $'Foo$\n^Foo\\.bar$'
 expect_filters "a quote and a backtick" "it's \`echo\`" $'it\'s\n`echo`'
 echo "PASS: test-package-select passes each name to swift as typed"
+
+# A selected run runs the log store classes of its own targets in a process of their own, and no other.
+planned_swift="$scratch/planned-swift"
+mkdir -p "$planned_swift"
+cat >"$planned_swift/swift" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s ' "$@" >>"$FAKE_SWIFT_ARGS"
+printf '\n' >>"$FAKE_SWIFT_ARGS"
+FAKE
+chmod +x "$planned_swift/swift"
+
+run_planned() {
+  : >"$scratch/swift-args"
+  PATH="$planned_swift:$PATH" FAKE_SWIFT_ARGS="$scratch/swift-args" \
+    make -C "$root" -o ghostty test-package-planned PACKAGE_TARGETS="$1" >"$scratch/log" 2>&1
+}
+
+planned_fail() {
+  echo "FAIL: test-package-planned: $1" >&2
+  cat "$scratch/swift-args" "$scratch/log" >&2
+  exit 1
+}
+
+run_planned "BrowserModelTests ThemeTests" || planned_fail "a run that reaches a log store class failed"
+[[ "$(wc -l <"$scratch/swift-args" | tr -d ' ')" == 2 ]] || planned_fail "expected two swift test runs"
+sed -n 1p "$scratch/swift-args" | grep -qF -- '--filter ^(BrowserModelTests|ThemeTests)\. --skip LogStoreTests ' ||
+  planned_fail "the main run does not leave the log store classes out"
+sed -n 2p "$scratch/swift-args" | grep -qF -- '--filter ^(BrowserModelTests)\..*LogStoreTests ' ||
+  planned_fail "the second run does not take the reached log store classes alone"
+echo "PASS: a selected run takes the log store classes it reaches in a process of their own"
+
+run_planned "ThemeTests" || planned_fail "a run that reaches no log store class failed"
+[[ "$(wc -l <"$scratch/swift-args" | tr -d ' ')" == 1 ]] || planned_fail "expected one swift test run"
+grep -q "^No log store tests" "$scratch/log" || planned_fail "it does not say that none was reached"
+echo "PASS: a selected run that reaches no log store class passes with one run"
+
+run_planned "BrowserInspectorTests" || planned_fail "an inspector run failed"
+sed -n 1p "$scratch/swift-args" | grep -qF -- '--skip BrowserInspectorSmokeTests' ||
+  planned_fail "the inspector run takes the smoke tests"
+echo "PASS: a selected run of the inspector's tests skips the smoke tests"
+
+# SwiftPM's own view of the manifest, which needs no build. The manifest only checks that the framework
+# folder exists, so an empty one stands in for it.
+dump="$scratch/dump"
+mkdir -p "$dump/Frameworks/GhosttyKit.xcframework"
+cp "$root/Packages/UnitermKit/Package.swift" "$dump/"
+if ! swift package --disable-sandbox --package-path "$dump" --scratch-path "$dump/.build" dump-package \
+  >"$scratch/dump.json" 2>"$scratch/log"; then
+  echo "FAIL: swift could not dump the package manifest" >&2
+  cat "$scratch/log" >&2
+  exit 1
+fi
+if ! python3 "$root/scripts/ci-select.py" graph --check "$scratch/dump.json" >"$scratch/log" 2>&1; then
+  echo "FAIL: the selection reads the target graph differently from SwiftPM" >&2
+  cat "$scratch/log" >&2
+  exit 1
+fi
+echo "PASS: the selection's target graph is SwiftPM's"
 
 for target in test-app-select test-app-select-here; do
   ui_selection="$(make -C "$root" -n -o ghostty "$target" UI_TESTS="A|B it's \"q\" \$x \`echo\`")"
