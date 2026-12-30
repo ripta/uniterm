@@ -142,10 +142,16 @@ whose applet reports a directory carries it under `:held-directory`, when the pr
 directory. A pane whose directory lies outside the scope is still listed, with empty titles and no `:held-directory`,
 since a title can name the folder. This holds for a terminal as for a viewer, and each tab is judged by its own
 directory. A program with no read scope is told no pane's directory. A pane that reports no directory keeps its
-titles. The path is as the applet holds it. It may be gone,
-unreachable, or from another machine whose shell reported `localhost`, and nothing checks it before the reply. A script
-that needs a folder that exists checks it itself. The reply has no `:directory` key. A script that still reads it gets
-nothing, and passing nothing to `open-pane` opens the pane in the caller's directory.
+titles. The path is as the applet holds it. It may be gone, unreachable, or from another machine whose shell reported
+`localhost`, and nothing checks it before the reply. A script that needs a folder that exists checks it itself. The
+reply has no `:directory` key. A script that still reads it gets nothing, and passing nothing to `open-pane` opens the
+pane in the caller's directory.
+
+Only two kinds of program hold a read scope: a controller whose run holds `path-read`, and a driver the user allowed
+to read. The REPL pane holds none, and has no full scope of its own. Code typed there is told no pane's folder, and
+no title of a pane that reports a folder or shows a user's file, which a terminal with a running shell does. Its
+`find-panes` and `find-tabs` never match such a pane by `:title`. It still lists every pane it may address, with each
+pane's applet, owner, control, and tabs.
 
 A directory a call names is checked once, by a lookup helper, before anything opens. This holds for the `:directory` of
 `open-pane`, `open-tab`, `open-window`, and each pane of a layout. A directory that is not a folder here is refused with
