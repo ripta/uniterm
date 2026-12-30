@@ -1,8 +1,39 @@
 # About a hundred viewer tabs can use up the open file limit
 
-**Status:** open
+**Status:** not-reproducible
 **Observed:** 2026-12-25
-**Validation:** not confirmed by a run. The image count was measured, and the failure at the limit was not run
+
+## Triage 2026-12-29
+
+The premise is wrong. uniterm does not run with a limit of 256 open files. libghostty raises the soft limit when it
+starts, and `UnitermMain.main` in `App/Main.swift` starts it before any window or tab exists. So "no code in uniterm
+raises it" holds for uniterm's own source, but not for the running app. The behavior never existed. No change fixed it.
+
+The code, at the pinned Ghostty commit:
+
+- `GlobalState.init` in `src/global.zig` calls `ResourceLimits.init`, which calls `fixMaxFiles` in `src/os/file.zig`.
+  It raises the soft limit as far as the system allows.
+- `src/Command.zig` puts the old limit back in each terminal child before the program starts.
+
+Measured with a temporary package test in the VM, since removed:
+
+- The test set its soft limit to 256, then started libghostty through `TerminalEngineStart`, as the app does.
+- The soft limit was then 524288, the test process's hard limit. It opened 600 files.
+- A program in a terminal session then printed 256 for `ulimit -n`.
+
+The test process had a finite hard limit. An app that launchd starts has an unlimited one, which takes a search in
+`fixMaxFiles`. A Python copy of that search, run on the Mac from an unlimited hard limit, ended at 1048575 and opened
+1000 files. The limit of the running app itself was not read. The most one process can open is also capped by
+`kern.maxfilesperproc`, which is 92160 on this Mac.
+
+The lookup helpers hold the text and map watches. uniterm starts them with `posix_spawn`, so by the code they inherit
+the raised limit, and `LookupFileLimit.raise` then has nothing to raise. That was traced, not run.
+
+Is it a bug? No. The strongest case for one is that only a dependency raises the limit, so a Ghostty bump could drop
+it without notice. That is a risk and not a present failure. About 200 to 250 image tabs are far below the raised
+limit.
+
+The sections below are the original report. Its claim about uniterm's own limit is refuted.
 
 ## Observed
 

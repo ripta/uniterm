@@ -1,7 +1,8 @@
 # A layout from a newer build is set aside whole, and the newer build never gets it back
 
 **Status:** open
-**Validation:** traced in the code, not run in the app
+**Estimate:** medium if built; open design decisions: whether this is a bug at all, the form and timing of the offer,
+what becomes of the current layout, which copy is offered, and what the version rule should change
 
 ## Observed
 
@@ -55,3 +56,46 @@ Chosen 2026-12-24:
   is the first call's option to offer it.
 - The layout version rises only for a change an older build cannot safely read around. A small addition is kept unread,
   as a new kind of node already is. This is the second call's first option.
+
+## Verification, 2026-12-29
+
+The behavior is as described. A contract says it is intended, so this may not be a bug.
+
+Run in a temporary package test in the VM, then removed: a file at version 7 was set aside as `layout.kept-1.json` with
+a notice, byte for byte. The next launch restored the saved default layout, posted no notice, and left the copy unread.
+The three existing tests of the move aside passed. Not run: two different builds, or the app's screen. The test stood
+in for the newer build's return with a second launch of the current build.
+
+### Is it a bug?
+
+Contracts that support today's behavior:
+
+- ADR-18 C3 relaxes P1 and P2 before version 1.
+- UTERM-001, "What layout persistence restores, and in what format": a downgrade then an upgrade loses the newer
+  layout. "This is accepted. The kept-aside file stays on disk for manual recovery."
+- UTERM-071, "The version moves only for a change an older reader cannot keep unread", decided by the user on
+  2026-12-08: a build that finds a newer version still moves the file aside. That review turned down an offer to
+  restore the copy as an addition.
+- `docs/saved-state.md`, "When the Whole File Is Set Aside", describes it.
+
+No data is destroyed, and the notice names the copy. No tag or GitHub release exists, and no build writes a version
+above 6. Today it is reachable by running a build from before the version 6 reader after a current one.
+
+The case for a bug: UTERM-071 records this as a departure from ADR-18 P1 with no carve-out, and C3 ends at version 1.
+The offer must also be in the newer build before anyone needs it. That is a reason to settle it before version 1, not
+a broken contract today.
+
+"Chosen fix" above asks for a change after all of these were written. It adds a feature. Closing this bug as by design
+would drop it, so that call is the user's.
+
+### On the two calls
+
+- One version number does not make every addition cost the layout. Since version 6 a new node kind, a new top-level
+  member, and a change inside a control or a controller record need no bump. So the second chosen call is in force for
+  those.
+- It is not in force for a member added to a window, pane, split, group, child entry, frame, or description wrapper.
+  Without a bump, a version 6 reader would keep that object unread as a stand-in. Whether "a small addition" means
+  these is open. Keeping only the new member unread and using the rest would break ADR-18 P4.
+- The offer needs a design. Open points: its form on screen, what a refusal does, when it is asked again, what happens
+  to the current layout, which of several numbered copies is offered, and how to tell a copy set aside for its version
+  from one set aside at the crash bound, since the name does not say.

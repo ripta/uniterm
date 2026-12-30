@@ -1,7 +1,8 @@
 # The function table in `docs/scripting.md` leaves out registered functions
 
 **Status:** open
-**Validation:** traced in the code, not run in the app
+**Estimate:** small; one open design decision, whether the browser and canvas helpers need rows too. See "Critique on
+2026-12-29".
 **Observed:** 2026-12-24
 
 ## Observed
@@ -53,3 +54,62 @@ Add a row for each of the twelve functions, with what it takes and what it answe
 
 The scripting and driver interfaces are external wires at version 0. Under ADR-13, carve-out C1, a rename may land
 in place, without a new version.
+
+## Triage, 2026-12-29
+
+Still a bug. A temporary package test compared `ScriptLint.moduleFunctions()` with the first column of the table, in
+the VM. The module has 45 functions and the table has 32 rows. No row names a function that does not exist.
+
+Thirteen functions have no row, not twelve. The list above misses `api-version`.
+
+Some line numbers above are stale. The table is now on lines 878-913 of `docs/scripting.md`. The `ask-*` mention is on
+line 821.
+
+### Is it a bug?
+
+Yes. `docs/interface-guidelines.md`, line 122, says "Every function uniterm offers has a row in the function table of
+`docs/scripting.md`." ADR-17 P3, cited above, is about names and handling. It does not ask for a row.
+
+An author who reads the docs cannot learn that `read-clipboard` or `write-clipboard` exists. The docstrings in
+`uniterm_janet.c` do describe all thirteen, and `(doc uniterm/ask)` should show them. That was traced, not run. So
+"only by reading the source" above overstates the harm. It does not make the table right.
+
+### Fix
+
+- Add thirteen rows to the table in `docs/scripting.md`, one per function.
+- Add a package test in `ScriptRuntimeTests` that fails when a function of the `uniterm` module has no row, or a row
+  names no function. It reads `ScriptLint.moduleFunctions()`, which is built from the arrays that register the module.
+  The probe took 0.9 seconds. It cannot check what a row says a function takes or answers.
+- The `ask` row takes a struct. `open-form` takes JSON text, so the two rows should not both say "A form".
+- Write a form's handle as "a form's handle", with no type.
+  [Its type is a bug of its own](20261228-a-question-forms-handle-is-a-number.md).
+
+The `uniterm/browser` and `uniterm/canvas` helpers are outside this fix. The table lists the `uniterm` module.
+
+## Critique on 2026-12-29
+
+A second reader compared the names in the source and the doc, and ran nothing. The thirteen rows are safe to add. Leaving
+the browser and canvas helpers out settles what a guideline means, so the user decides that part.
+
+`docs/interface-guidelines.md` says "Every function uniterm offers has a row in the function table". Read as written, it
+covers the 54 browser and 12 canvas helpers. Most have a row in a table of their own section:
+
+| Helpers | In a section's table | Only in prose | Nowhere in `docs/` |
+|---|---|---|---|
+| Canvas, 12 | 12 | 0 | 0 |
+| Browser, 54 | 44 | 9 | 1, `await-body` |
+
+### Options
+
+1. **Each module's functions have rows in that module's own table (recommended).** Add the thirteen rows and the ten
+   missing browser rows, and say so in the guideline.
+2. **Add only the thirteen rows now.** It is right under either reading. The ten browser helpers and the guideline's
+   wording stay open.
+3. **Put all 66 helpers in "The Functions".** It meets the sentence as written, and repeats 56 rows that can drift.
+
+### For the build
+
+- The test reads only the text between `## The Functions` and the next heading, and fails on a name with two rows. Its
+  check that each row names a real function covers only names with no module prefix. Otherwise it would forbid option 3.
+- The row for `open-form` changes from "A form", since it takes the form's JSON text and `ask` takes a struct.
+- The line on "the `ask-*` functions" that spend a question turn misses plain `ask`, which spends one too.

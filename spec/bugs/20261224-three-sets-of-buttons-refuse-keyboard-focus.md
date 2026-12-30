@@ -1,7 +1,8 @@
 # Three sets of buttons refuse keyboard focus, so Tab cannot reach them
 
 **Status:** open
-**Validation:** traced in the code, not run in the app
+**Estimate:** large; open design decisions: how Tab reaches a pane's buttons at all, whether the browser's toolbar
+buttons may keep refusing focus, the profile command's title and place, and what becomes of `PaneActionButton`
 **Observed:** 2026-12-24
 
 ## Observed
@@ -91,3 +92,46 @@ button take keyboard focus like ordinary buttons.
 
 A capture is not modal. It runs in the background with a time limit. A second capture of the same pane is refused until
 the first ends or is cancelled.
+
+## Verified 2026-12-29
+
+### Dropping the refusal is not enough
+
+Run in the app in the test VM, with a temporary UI test and keyboard navigation turned on for the app.
+
+- As shipped, Tab from the address bar reached no toolbar button.
+- With `makeButton` not refusing focus, a browser pane restored at launch let Tab reach the buttons.
+- With the same change, a browser pane opened from the launcher still did not. Tab stayed on the address bar.
+
+A temporary package test showed why. A view added after its window is shown is not in the window's key view loop.
+The window's `autorecalculatesKeyViewLoop` is false, and nothing in the repo calls `recalculateKeyViewLoop`. After
+that call, Tab reached the buttons. So the fix also needs a way to keep the loop current. The same likely holds for
+every button in a pane opened after its window. Only the browser toolbar was run.
+
+The chosen fix above does not cover this. It also predates a fourth button. The file explorer's "Try Again" is now a
+`PaneActionButton` too.
+
+### Is it a bug?
+
+Yes for "Cancel" and the profile button. `docs/interface-guidelines.md`, "Keyboard Focus", says a button that refuses
+focus and has no menu command locks out a keyboard user. Neither has a command. Neither was run in the app.
+
+- "Cancel": a capture ends by itself after 10 seconds (`ScreenshotService.defaultTimeBound`), and closing the pane
+  ends it. So the harm is small. A terminal or a web page takes Tab for itself, so from there only a command helps.
+- UTERM-054 says "Cancel never takes the keyboard focus", and `ScreenshotCommandTests` asserts
+  `refusesFirstResponder`. The guideline is newer. A fix changes both or keeps the refusal and adds only the command.
+
+Not clear for the browser's back, forward, reload, and content blocking buttons. Each has a menu command, and they sit
+beside an address bar and a page that hold the keyboard. That is the guideline's first case for refusing. Only the code
+comment that names the case is missing.
+
+Weak for the file explorer's buttons. Each has a command, so nobody is locked out. No content beside them holds the
+keyboard, so the first case does not fit, and a press does no harm, so the second does not either.
+
+### Decisions still open
+
+1. How Tab reaches a pane's buttons: the window recalculates its loop, or each pane wires its own. This also sets
+   whether Tab moves from one pane into another.
+2. Whether the browser's four buttons take focus, or keep refusing under the first case with a comment.
+3. The title and menu place of the profile command. "Cancel Screenshot" is recorded above.
+4. What becomes of `PaneActionButton`, and whether "Try Again" changes with the other three.

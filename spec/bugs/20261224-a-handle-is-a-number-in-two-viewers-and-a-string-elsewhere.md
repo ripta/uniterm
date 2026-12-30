@@ -1,7 +1,8 @@
 # A handle is a number in the text and image viewers and a string in the other applets
 
 **Status:** open
-**Validation:** traced in the code, not run in the app
+**Estimate:** large, since it changes the type of a script-facing value in two viewers. No choice between equal options
+is open. The user confirms the change of a published interface, as for the other script interface bugs.
 **Observed:** 2026-12-24
 
 ## Observed
@@ -48,3 +49,34 @@ in place, without a new version.
 ## Chosen fix
 
 Chosen 2026-12-24: a handle is a string in every applet. The text viewer and the image viewer change.
+
+## Triage 2026-12-29
+
+Still a bug. A temporary package test in the VM, since removed, showed that the text viewer's `show-markdown` and the
+image viewer's `show` answer `{"handle": 1}`, a number. Their `wait` refuses a string handle with `bad-argument`,
+"the arguments.handle must be a whole number". The string handles of the browser, canvas, and map viewer were traced
+in their schemas, not run. The line numbers under Cause have moved: the text viewer's schema is at line 250, the image
+viewer's at line 406, and the map viewer's `read-pins` at line 615.
+
+### Is it a bug?
+
+Yes. `docs/interface-guidelines.md` line 115 says "A handle is a string." Line 120 says that applets which wait on a
+handle take the same arguments and answer the same way. ADR-17 P3 asks the same of every script interface.
+
+The case for harmless is that a script which passes a handle back unchanged works with either type, and no script or
+test in the repo fails today. That limits the harm, and the report's helper that "keeps or passes on" a handle is
+overstated for passing on. It does not remove the break. An author of a controller or an exec driver who stores a
+handle, builds one, or writes typed code from the schemas meets two types, and the written standard names one.
+
+### Fix estimate
+
+Both viewers keep whole numbers inside and convert at the command boundary: the reply, the `wait` schema, and the
+`wait` decoding. The string is `h<serial>`, as `ResultStore` makes it in `AppletKit/ResultStore.swift` line 200. A
+string that names no handle is `not-found`, as an unknown number is now. A number is refused by the schema and never
+reinterpreted, as ADR-13 C1 asks. The command schema versions stay 0, and the change lands in place.
+
+Files:
+
+- `TextViewerApplet/TextViewerRemote.swift` and `TextViewerApplet/TextViewerApplet+Remote.swift`
+- `ImageViewerApplet/ImageViewerApplet+Remote.swift`
+- the tests that build or read a viewer's handle as a number, and the fake replies in `PresenterExampleTests`

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Report how often a pull request's CI run fails on its first attempt, and what failed.
 
-It reads GitHub's records of the `ci` workflow's pull request runs created inside a window. Finished
-runs never change, so each answer is kept under .build and read once. GitHub stops serving old job
-logs, so a window measured late names fewer failing tests than one measured at the time.
+It reads GitHub's records of the `ci` workflow's pull request runs created inside a window. Answers are
+kept under .build and read once. A finished run's jobs and logs never change. A pull request does, so
+the answers about pull requests are named by the window's end, and only a report with the same end
+reads them again. GitHub stops serving old job logs, so a window measured late names fewer failing
+tests than one measured at the time.
 
 The unit is a run, which is one push to a pull request. Its first try is attempt 1. A rerun of the
 same commit is a later attempt of the same run. A failure fixed by a new push is a new run.
@@ -130,6 +132,48 @@ def list_runs(github, since, until):
         runs += [run for run in found if run["name"] == "ci"]
         page += 1
     return sorted(runs, key=lambda run: run["created_at"])
+
+
+def list_pulls(github, until):
+    """Every pull request of the repository, merged or not.
+
+    The oldest come first, so one opened between two page reads cannot move another onto a page
+    already saved.
+    """
+    pulls = []
+    page = 1
+    while True:
+        found = github.json(
+            f"pulls?state=all&sort=created&direction=asc&per_page=100&page={page}", f"pulls-{until}-{page}.json"
+        )
+        pulls += found
+        if len(found) < 100:
+            return pulls
+        page += 1
+
+
+def pulls_of_run(run, pulls):
+    """The numbers of the pull requests a run was for.
+
+    A run's head commit may be an older head of its pull request, and GitHub names no pull request
+    for the commit of one that is open or closed unmerged, so the head repository and branch decide.
+    Branch names are reused, so the pull request must also have been open when the run was created.
+    """
+    # GitHub gives no head repository once a fork is deleted.
+    repository = run["head_repository"]
+    if not repository:
+        return []
+
+    created = moment(run["created_at"])
+    return [
+        pull["number"]
+        for pull in pulls
+        if pull["head"]["repo"]
+        and pull["head"]["repo"]["full_name"] == repository["full_name"]
+        and pull["head"]["ref"] == run["head_branch"]
+        and moment(pull["created_at"]) <= created
+        and (not pull["closed_at"] or created <= moment(pull["closed_at"]))
+    ]
 
 
 def fresh_jobs(github, run):
@@ -365,11 +409,11 @@ def main():
             for test in failing_tests(log):
                 failures_by_target[classes.get(test.split("/")[0], "unknown")] += 1
 
+    listed = list_pulls(github, args.until)
+    matches = [pulls_of_run(run, listed) for run in runs]
+    unmatched = sum(1 for numbers in matches if not numbers)
     pulls = {}
-    for sha in sorted({run["head_sha"] for run in runs}):
-        for pull in github.json(f"commits/{sha}/pulls", f"pulls-of-{sha}.json"):
-            pulls[pull["number"]] = None
-    for number in pulls:
+    for number in sorted({number for numbers in matches for number in numbers}):
         pulls[number] = []
         page = 1
         while True:
@@ -401,6 +445,7 @@ def main():
         selected[number] = set(test_targets) if everything else {name for name in test_targets if reach[name] & changed}
 
     print(f"\nPackage test selection by the target graph, over {len(pulls)} pull requests:")
+    print(f"  pull request runs that match no pull request: {unmatched}")
     print(f"  median package test seconds on CI, from {len(next(iter(seconds_by_log.values()), []))} logs: {all_seconds:.0f}")
     if all_seconds:
         skipped = [1 - sum(seconds_of.get(name, 0) for name in chosen) / all_seconds for chosen in selected.values()]

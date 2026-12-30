@@ -73,6 +73,20 @@ fixed ones.
 
 ## Potential
 
+### `TableDriveReadTests.testAClosedTableLeavesTheLine`, a looked-at file still held as the test ended
+
+- Seen: 2026-12-29, once, in CI run 52598425147, attempt 3, job `package (1)`, on PR #341, which did not change this
+  test or the code it covers.
+- Evidence: `TableDriveReadTests.swift:53`, in the teardown. One looked-at file was still counted as held. Every
+  assertion of the test itself held.
+- Cause, reproduced: the teardown waited until no read held a place or stood in a line, then read the count of looked-at
+  files once. A cancelled read leaves the line at once, but its task holds the file until the task ends. With that end
+  held back for 200 ms, the test failed with the same message.
+- Fix: "Wait for a cancelled read to let go of its file in the drive read tests". The teardown waits for the count to
+  reach zero. It passed with the same hold. `DataDriveReadTests` had the same teardown, and has the same fix.
+- N: not counted yet. The CI attempts that ran the test before the fix have not been listed.
+- Status: fixed. Stays under Potential until its N is counted and reached.
+
 ### `ExecDriverChannelTests`, a driver's log line that arrived after the event the test waited for
 
 - Seen: 2026-12-29, once, in CI run 52492660771, attempt 3, job `package (0)`, on PR #339, which did not change this
