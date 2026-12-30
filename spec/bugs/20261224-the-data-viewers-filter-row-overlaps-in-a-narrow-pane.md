@@ -1,8 +1,13 @@
 # The data viewer's filter row overlaps itself in a narrow pane
 
-**Status:** open
+**Status:** fixed 2026-12-30
+**Fixed:** 2026-12-30
 **Observed:** 2026-12-24
 **Estimate:** small; one open design decision, what gives way in the filter row when the pane is narrow
+**Purpose:** the filter field hides rows that do not match, per
+`spec/proposals/UTERM-009-data-viewer-applet.md:296`. The field is the control, so a field with no width defeats it.
+**Reach:** anyone who opens a data file in a split pane. A 41-character file name leaves the field no width in a pane of
+350 points or less, and a pane may be 200 points wide.
 
 ## Observed
 
@@ -47,3 +52,16 @@ reaches it. No doc states a narrow-pane rule for this row.
 Holding the field at a usable width, so that the name truncates first, is clear. It is not enough near 200 points, where
 "Open...", the caption, and the margins take about 135 points before the name. What goes next is a visible choice: hide
 the caption, shorten the button to an icon, drop the name, or put the field on a row of its own.
+
+Settled 2026-12-30 by the user: the filter moves to a line of its own.
+
+## Fixed 2026-12-30
+
+A long name shortens first. When the filter field would still have less than 190 points, the caption and the field move
+to a second line, and the name and "Open..." keep the first. The field is 145 points wide in a 200-point pane. The row
+is `FilterRow` in `Packages/UnitermKit/Sources/DataViewerApplet/FilterFindChrome.swift`, which `DataViewerView.swift`
+uses. `testTheFilterFieldKeepsItsRoomInANarrowPane` covers it.
+
+Two faults beside it have their own files:
+[the find bar](20261230-the-data-viewers-find-field-vanishes-in-a-narrow-pane.md) and
+[the row count](20261230-the-filters-row-count-hides-typed-text-in-a-narrow-pane.md).

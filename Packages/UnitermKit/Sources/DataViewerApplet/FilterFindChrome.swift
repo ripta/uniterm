@@ -214,6 +214,140 @@ func makeCaption(_ text: String, label: String, identifier: String) -> NSTextFie
   return caption
 }
 
+// MARK: Filter row
+
+/// The open file's name, the filter, and the Open button. They share one line while the filter field
+/// has room to type. In a narrower pane the filter moves to a line of its own, below the other two.
+///
+/// Only the constraints change between the two shapes. The field never leaves its superview, which
+/// would take the keyboard from it while a pane is resized.
+@MainActor
+final class FilterRow: NSView {
+  /// The least the field may be on a shared line. It fits the funnel, the clear button, a count
+  /// such as "5 of 250 rows", and a short word.
+  private static let sharedFieldWidth: CGFloat = 190
+
+  /// A long name shortens to this before the filter moves to its own line.
+  private static let shortenedNameWidth: CGFloat = 80
+
+  private static let nameGap: CGFloat = 12
+  private static let captionGap: CGFloat = 4
+  private static let gap: CGFloat = 8
+  private static let lineGap: CGFloat = 4
+
+  private let name: NSTextField?
+  private let caption: NSTextField
+  private let open: NSButton?
+  private var sharedLine: [NSLayoutConstraint] = []
+  private var ownLine: [NSLayoutConstraint] = []
+
+  /// True while the filter sits on a line of its own.
+  private(set) var isFilterOnOwnLine = false
+
+  /// A nested table passes no name and no button, so its filter always has the whole line.
+  init(name: NSTextField?, caption: NSTextField, field: NSSearchField, open: NSButton?) {
+    self.name = name
+    self.caption = caption
+    self.open = open
+
+    super.init(frame: .zero)
+
+    translatesAutoresizingMaskIntoConstraints = false
+
+    for view in [name, caption, field, open].compactMap({ $0 as NSView? }) {
+      view.translatesAutoresizingMaskIntoConstraints = false
+      addSubview(view)
+    }
+
+    // The trailing edges yield before the pane's first layout, when the row is zero wide.
+    let fieldToEdge = field.trailingAnchor.constraint(equalTo: trailingAnchor)
+    fieldToEdge.priority = .init(999)
+
+    NSLayoutConstraint.activate([
+      field.leadingAnchor.constraint(equalTo: caption.trailingAnchor, constant: Self.captionGap),
+      caption.centerYAnchor.constraint(equalTo: field.centerYAnchor),
+      field.bottomAnchor.constraint(equalTo: bottomAnchor),
+    ])
+
+    let captionToEdge = caption.leadingAnchor.constraint(equalTo: leadingAnchor)
+
+    guard let name, let open else {
+      NSLayoutConstraint.activate([
+        captionToEdge, fieldToEdge, field.topAnchor.constraint(equalTo: topAnchor),
+      ])
+      return
+    }
+
+    let openToEdge = open.trailingAnchor.constraint(equalTo: trailingAnchor)
+    openToEdge.priority = .init(999)
+
+    NSLayoutConstraint.activate([
+      name.leadingAnchor.constraint(equalTo: leadingAnchor),
+      name.centerYAnchor.constraint(equalTo: open.centerYAnchor),
+      openToEdge,
+    ])
+
+    // The field has no width of its own. This one outranks the name, so the name shortens first.
+    let fieldWidth = field.widthAnchor.constraint(
+      greaterThanOrEqualToConstant: Self.sharedFieldWidth)
+    fieldWidth.priority = .defaultHigh
+
+    sharedLine = [
+      caption.leadingAnchor.constraint(equalTo: name.trailingAnchor, constant: Self.nameGap),
+      field.trailingAnchor.constraint(equalTo: open.leadingAnchor, constant: -Self.gap),
+      field.topAnchor.constraint(equalTo: topAnchor),
+      open.centerYAnchor.constraint(equalTo: field.centerYAnchor),
+      fieldWidth,
+    ]
+    ownLine = [
+      name.trailingAnchor.constraint(lessThanOrEqualTo: open.leadingAnchor, constant: -Self.gap),
+      open.topAnchor.constraint(equalTo: topAnchor),
+      field.topAnchor.constraint(equalTo: open.bottomAnchor, constant: Self.lineGap),
+      captionToEdge,
+      fieldToEdge,
+    ]
+    NSLayoutConstraint.activate(sharedLine)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    fit()
+  }
+
+  /// Asks for the other shape when the width and the name call for it. A size usually arrives in the
+  /// middle of a layout pass, and a constraint changed there leaves the row out of place. So the
+  /// change waits for `updateConstraints`.
+  func fit() {
+    if wantsOwnLine != isFilterOnOwnLine { needsUpdateConstraints = true }
+  }
+
+  override func updateConstraints() {
+    if wantsOwnLine != isFilterOnOwnLine {
+      isFilterOnOwnLine.toggle()
+      NSLayoutConstraint.deactivate(isFilterOnOwnLine ? sharedLine : ownLine)
+      NSLayoutConstraint.activate(isFilterOnOwnLine ? ownLine : sharedLine)
+    }
+
+    super.updateConstraints()
+  }
+
+  private var wantsOwnLine: Bool {
+    guard let name, let open, bounds.width > 0 else { return isFilterOnOwnLine }
+
+    let nameWidth = min(name.intrinsicContentSize.width, Self.shortenedNameWidth)
+    let needed =
+      nameWidth + Self.nameGap + caption.intrinsicContentSize.width + Self.captionGap
+      + Self.sharedFieldWidth + Self.gap + open.intrinsicContentSize.width
+
+    return bounds.width < needed
+  }
+}
+
 // MARK: Find strip
 
 /// The find bar: its own tinted strip with an amber border, a caption, the query, the match count,

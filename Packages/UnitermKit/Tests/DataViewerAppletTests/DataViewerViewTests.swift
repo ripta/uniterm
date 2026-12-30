@@ -575,6 +575,62 @@ final class DataViewerViewTests: XCTestCase {
     XCTAssertEqual(applet.content.filterField.count, "")
   }
 
+  /// Catches a header whose filter field vanishes or draws over its neighbors in a narrow pane. The
+  /// field has no width of its own, so a long file name could take all of it. Down to the smallest
+  /// pane, the field keeps room to type, and no part covers another or leaves the pane.
+  ///
+  /// It reads frames, so it cannot prove how the parts look.
+  func testTheFilterFieldKeepsItsRoomInANarrowPane() async throws {
+    let scratch = try Scratch(self)
+    let names = ["sales.csv", "quarterly-sales-by-region-and-product.csv"]
+
+    for name in names {
+      let file = try scratch.write(name, "city\nOslo\nLisbon\nRome\n")
+      let applet = DataViewerApplet(
+        startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing(),
+        sources: .testing())
+      let window = hosted(applet.view)
+
+      try applet.replaceSource(with: file, startDirectory: scratch.url.path)
+      _ = await eventually { applet.session.phase == .loaded }
+
+      let content = applet.content
+      window.makeFirstResponder(content.filterField)
+
+      for width in [800, 400, 350, 260, 200, 400, 800] as [CGFloat] {
+        window.setContentSize(NSSize(width: width, height: 400))
+        window.layoutIfNeeded()
+
+        let views: [(String, NSView)] = [
+          ("name", content.fileNameLabel), ("caption", content.filterCaption),
+          ("field", content.filterField), ("open", content.headerOpenButton),
+        ]
+        let parts = views.filter { !$0.1.isHiddenOrHasHiddenAncestor }
+          .map { ($0.0, $0.1.convert($0.1.bounds, to: content)) }
+        let frames = parts.map { "\($0.0) \($0.1)" }.joined(separator: ", ")
+        let context = "\(name) at \(width): \(frames)"
+
+        XCTAssertEqual(content.bounds.width, width, context)
+        XCTAssertNotNil(
+          content.filterField.currentEditor(), "resizing took the keyboard, \(context)")
+        XCTAssertGreaterThanOrEqual(
+          content.filterField.isHiddenOrHasHiddenAncestor ? 0 : content.filterField.frame.width,
+          100, context)
+
+        for (index, part) in parts.enumerated() {
+          XCTAssertGreaterThanOrEqual(part.1.minX, 0, context)
+          XCTAssertLessThanOrEqual(part.1.maxX, width, context)
+
+          for other in parts[(index + 1)...] {
+            XCTAssertFalse(
+              part.1.insetBy(dx: 0.5, dy: 0.5).intersects(other.1.insetBy(dx: 0.5, dy: 0.5)),
+              "\(part.0) and \(other.0) overlap, \(context)")
+          }
+        }
+      }
+    }
+  }
+
   /// Catches a filter count that forgets the load stopped early. After a budget stop it reads "of
   /// the first N rows", as the status bar does.
   ///

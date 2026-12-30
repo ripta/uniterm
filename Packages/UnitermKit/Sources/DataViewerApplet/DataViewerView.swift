@@ -124,7 +124,7 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
   ) { [weak self] in self?.onTryAgain?() }
   let progress = NSProgressIndicator()
   let edgeJumps = EdgeJumps()
-  private let fileRow = NSStackView()
+  private let fileRow: FilterRow
   let fileNameLabel = NSTextField(labelWithString: "")
   let headerOpenButton = NSButton(title: "Open\u{2026}", target: nil, action: nil)
 
@@ -135,6 +135,7 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
       fileNameLabel.stringValue = fileName ?? ""
       fileNameLabel.toolTip = fileName
+      fileRow.fit()
     }
   }
   private var identities: [ColumnIdentity] = []
@@ -156,6 +157,12 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     let suffix = isNested ? "-nested" : ""
     findRow = FindStrip(field: findField, count: findCountLabel, suffix: suffix)
 
+    // A nested table belongs to its cell, not to a file, and a pane-local Open there would replace
+    // the file under the popover.
+    fileRow = FilterRow(
+      name: isNested ? nil : fileNameLabel, caption: filterCaption, field: filterField,
+      open: isNested ? nil : headerOpenButton)
+
     super.init(frame: .zero)
 
     wantsLayer = true
@@ -167,7 +174,6 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     filterField.sendsSearchStringImmediately = true
     filterField.target = self
     filterField.action = #selector(filterChanged)
-    filterField.translatesAutoresizingMaskIntoConstraints = false
     filterField.setAccessibilityIdentifier("data-viewer-filter\(suffix)")
 
     findField.placeholderString = "Find in rows"
@@ -280,18 +286,6 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     headerOpenButton.setAccessibilityIdentifier("data-viewer-open-file")
     headerOpenButton.setAccessibilityLabel("Open another file in this pane")
 
-    fileRow.orientation = .horizontal
-    fileRow.spacing = 8
-    fileRow.alignment = .centerY
-    fileRow.addArrangedSubview(fileNameLabel)
-    fileRow.addArrangedSubview(filterCaption)
-    fileRow.addArrangedSubview(filterField)
-    fileRow.addArrangedSubview(headerOpenButton)
-    fileRow.setCustomSpacing(12, after: fileNameLabel)
-    fileRow.setCustomSpacing(4, after: filterCaption)
-
-    // A nested table belongs to its cell, not to a file, and a pane-local Open there would replace
-    // the file under the popover.
     fileNameLabel.isHidden = isNested
     headerOpenButton.isHidden = isNested
 

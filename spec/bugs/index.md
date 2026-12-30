@@ -184,7 +184,7 @@
 | [20261223-two-waiters-queued-on-one-path-can-check-it-twice](20261223-two-waiters-queued-on-one-path-can-check-it-twice.md) | Two requests waiting on one path can each run their own call, one after the other | fixed |
 | [20261223-a-ui-build-outlives-its-ci-step-timeout](20261223-a-ui-build-outlives-its-ci-step-timeout.md) | A UI test build that reaches its CI step's timeout would keep running | fixed |
 | [20261224-a-name-that-starts-with-a-combining-mark-hides-a-slash-from-path-checks](20261224-a-name-that-starts-with-a-combining-mark-hides-a-slash-from-path-checks.md) | A name that starts with a combining mark hides the slash before it from path checks | proposed |
-| [20261224-the-data-viewers-filter-row-overlaps-in-a-narrow-pane](20261224-the-data-viewers-filter-row-overlaps-in-a-narrow-pane.md) | The data viewer's filter row overlaps itself in a narrow pane | open |
+| [20261224-the-data-viewers-filter-row-overlaps-in-a-narrow-pane](20261224-the-data-viewers-filter-row-overlaps-in-a-narrow-pane.md) | The data viewer's filter row overlaps itself in a narrow pane | fixed |
 | [20261224-a-repaired-file-name-shares-its-pick-with-a-real-one](20261224-a-repaired-file-name-shares-its-pick-with-a-real-one.md) | A repaired file name shares its pick with a real one | fixed |
 | [20261224-names-that-are-not-valid-utf-8-are-repaired-outside-the-read-scope](20261224-names-that-are-not-valid-utf-8-are-repaired-outside-the-read-scope.md) | Names that are not valid UTF-8 are repaired outside the read scope | fixed |
 | [20261224-paths-repaired-before-uniterm-sees-them-can-open-another-file](20261224-paths-repaired-before-uniterm-sees-them-can-open-another-file.md) | Paths repaired before uniterm sees them can open another file (not confirmed) | open |
