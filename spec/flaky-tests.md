@@ -105,24 +105,6 @@ fixed ones.
 - N: not counted yet. The CI attempts that ran the test before the fix have not been listed.
 - Status: fixed. Stays under Potential until its N is counted and reached.
 
-### `LiveReloadTests.testADeletedFileKeepsItsRenderShowsASegmentAndReloadsWhenBack`, a second warning as the file came back
-
-- Seen: 2026-12-29, once, in CI `package (1)` attempt 1 of #338, run 52453090189, job 162263950863. #338 does not touch
-  the code at fault.
-- Evidence: `LiveReloadTests.swift:190`. The status bar had been told twice that the file was moved or deleted. Every
-  assertion before it held, and the returned file showed.
-- Cause: a fault in the text viewer. A reload starts the tab's notices over, and the tab counts its file as gone until
-  the reload ends. The returned file has a new bookmark, which is renewed beside the read. When the renewal ended first,
-  it brought the tab up to date, and the warning was posted again.
-- Fix: "Warn once when a deleted file comes back". The warning is posted only while the watch sees no file. A new test
-  holds the read until the bookmark is renewed, and failed the same way before the fix.
-- N: 1 failure in the 4 CI attempts that ran the test from 2026-12-28 to 2026-12-29, counted from the jobs' logs. They
-  start with the first head that holds "Find a viewer's moved file without waiting for a stuck drive", which brought
-  the renewal.
-- Count: `LiveReloadTests.testADeletedFileKeepsItsRenderShowsASegmentAndReloadsWhenBack` since "Warn once when a deleted
-  file comes back", N 4.
-- Status: fixed, awaiting clean CI runs.
-
 ### One key press taken twice, in any test that types into a terminal
 
 - Tests: `BrowserPageUITests.testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing` and
@@ -172,28 +154,6 @@ fixed ones.
 - No other test in the class reads a signal after waiting for one that can come first. The typed and named key tests
   wait for the field's value, and each key is logged before it changes the field.
 - No N: one local sighting, so no Count line.
-
-### `CommandMarksUITests`, a stripe that scrolled away while the labels were read
-
-- Seen: 2026-12-26, in CI `app (0)` attempt 1 of a push to `main`, job 160557870005, in
-  `testTheJumpsMoveFromPromptToPrompt`.
-- Seen: 2026-12-26, in CI `app (0)` attempt 2 of #324, job 160787180560, in `testAStripeFollowsItsCommand` and
-  `testTheJumpsMoveFromPromptToPrompt`. #324 did not touch the terminal.
-- No failed test was first in its shard. Each shard's selection was `BrowserBlockingUITests BrowserFullscreenUITests BrowserPageUITests
-  BrowserRemoteUITests BrowserUITests CanvasUITests CommandMarksUITests CommandPaletteUITests`.
-- Evidence: every time, `CommandMarksUITests.swift:631` failed with "No matches found" for `terminal-command-stripe`, at
-  index 1. The test had typed `seq 100` or `seq 200` under 0.5 s before, and was waiting for that command's stripe. No numbered event is involved.
-- Cause: the test's `labels(in:)` counted the stripes, then found each one again by its index to read its label. The output
-  of `seq` scrolled a stripe out of view between the two. XCTest fails a test that reads an element that is gone.
-- Fix: "Read a window's command stripes from one snapshot in the UI tests". `LayoutUITests` and `TabsUITests` read the
-  stripes the same way, and now share the fix. A snapshot that cannot be taken counts as unread, never as no stripes.
-- The failure was not reproduced. The runs in the VM show that the fixed read works, not that the failure is gone.
-- N: 2 failed attempts in the 13 CI attempts that ran the tests from 2026-12-25 to 2026-12-26, counted from the jobs'
-  logs.
-- Count: `CommandMarksUITests.testAStripeFollowsItsCommand`,
-  `CommandMarksUITests.testTheJumpsMoveFromPromptToPrompt` since "Read a window's command stripes from one snapshot in
-  the UI tests", N 7.
-- Status: likely fixed, awaiting clean CI runs.
 
 ### `LookupHelperSandboxTests.testAFolderWatchSeesAChange`, a change the watch never tells of
 
@@ -248,35 +208,6 @@ fixed ones.
 - Fix: "Hold a map save's read only after its first question is answered".
 - N: none. The one sighting is local.
 - Status: fixed. With no CI failure it stays under Potential.
-
-### `BrowserFullscreenUITests.testAPageThatClosesInFullscreenWhileTheAppIsHiddenCrashesNothing`, the app's state read after it is shown again
-
-- Seen: 2026-12-25, once, in CI `app (0)` attempt 2 of #310, run 51704081272. #310 does not touch the browser. The
-  test was not first in its shard. The shard's selection was `BrowserBlockingUITests`, `BrowserFullscreenUITests`,
-  `BrowserPageUITests`, `BrowserRemoteUITests`, `BrowserUITests`, `CanvasUITests`, `CommandMarksUITests`,
-  `CommandPaletteUITests`.
-- Evidence: `BrowserFullscreenUITests.swift:1238`. The app's state read `runningBackground`, where the test expects
-  `runningForeground`. The message says the app is gone, but its process still answered the test, and every check
-  before that one passed.
-- Evidence: the kept log `ui-test-kept-log-shard-0.txt.gz`. uniterm logged `app_became_active` at 02:25:19.827 and no
-  loss of the front after it. `testmanagerd` logged uniterm as "running foreground" at 02:25:19.890 and 02:25:19.911.
-  The failure came at 02:25:20.918.
-- Cause: the test shows the hidden app again, activates it, and then reads XCTest's state for it once. That state can
-  trail the app. The entry for `WindowsUITests.testCommandWClosesOnlyTheKeyWindow` has the same cause. Why it trailed
-  by about a second here is not known, and the failure was not reproduced. In the VM the test passed once without the
-  fix and 3 times with it.
-- Fix: "Wait for XCTest to see the app in front after it is shown again". The test now waits for the app to say it is
-  active, and then for XCTest to agree, before the checks that end it. An app that crashed or stayed in the back still
-  fails.
-- Next sighting: "the app did not come back" means uniterm never became active. "XCTest never saw the app in front"
-  means uniterm was active and XCTest did not follow. The message then lists what the app says about itself. The kept
-  log's "running foreground" lines from `testmanagerd` say whether the daemon knew.
-- N: 1 failure in 14 CI attempts that ran the test from 2026-12-21 to 2026-12-25, counted from the jobs' logs. Three
-  failures on 2026-12-21 are left out. They failed at another line, "the page is not fullscreen", before the test
-  landed on main.
-- Count: `BrowserFullscreenUITests.testAPageThatClosesInFullscreenWhileTheAppIsHiddenCrashesNothing` since "Wait for
-  XCTest to see the app in front after it is shown again", N 14.
-- Status: likely fixed, awaiting clean CI runs.
 
 ### `BrowserRecoveryTests.testAStopWhileACloseQuestionIsUpStillClosesTheTabWithItsHistory`, a reopen that asked for the download again
 
@@ -578,28 +509,6 @@ fixed ones.
 - N: not counted yet. The CI attempts that ran the test before the fix have not been listed.
 - Status: fixed. Stays under Potential until its N is counted and reached.
 
-### `TerminalSessionIntegrationTests.testAClickOnAPromptWritesNothingWhileInputIsOff`, a prompt erased by the first resize
-
-- Seen: 2026-12-19, in CI `package (0)` attempt 1 of PR #268's run 50429287644, at 02:25. The wait for the prompt ran
-  out after 20 s, with only `login`'s "Last login" line on the screen. Seen again the same day, in `package (0)`
-  attempt 1 of PR #272's run 50432122449, at 03:03, in `testATimedOutWaitWouldNameTheSessionsProcesses`. That test
-  uses the same prompt fixture, `startClickablePrompt`.
-- Evidence: the second sighting ran with the new process report. `cat -v` had run for 20 s. So the shell had already
-  printed the prompt, and the terminal had lost it.
-- Cause, reproduced: libghostty erases a marked prompt when the terminal resizes, and expects the shell to draw it
-  again. The fixture's child draws its prompt once. The window sizes a new session as its child starts, so a fast
-  child could print its prompt before that resize.
-- Fix: "Keep the clickable prompt fixture's prompt through a resize". The fixture marks its prompt `redraw=0`, which
-  tells libghostty to leave it. `testAResizeLeavesTheClickablePromptOnScreen` resizes after the prompt. It failed
-  before the fix with the screen CI showed, and passes now.
-- Also added: "Name the session's processes when a terminal test's wait times out". Each timed-out wait in the class
-  prints the processes under the test from `ps`, with their state and the load averages.
-- N: 2 failures in the 27 CI attempts that ran the fixture's tests from 2026-12-12 to 2026-12-19.
-- Count: `TerminalSessionIntegrationTests.testAClickOnAPromptWritesNothingWhileInputIsOff`,
-  `TerminalSessionIntegrationTests.testATimedOutWaitWouldNameTheSessionsProcesses` since "Keep the clickable prompt
-  fixture's prompt through a resize", N 14.
-- Status: fixed. Stays under Potential until CI runs are clean.
-
 ### `DocumentHelperTests.testACrashingHelperLeavesThePaneRunningWithAMessage`, a fresh helper ended before its hello
 
 - Seen: 2026-12-19, once in CI, in `package (1)` attempt 1 of PR #268's run 50414563888, at 00:51. #268 changes only
@@ -619,26 +528,6 @@ fixed ones.
 - Count: `DocumentHelperTests.testACrashingHelperLeavesThePaneRunningWithAMessage` since "Hold test helper probes until
   the helper's first frame", N 403.
 - Status: fixed. Seen too rarely to reach its count soon, so it stays under Potential.
-
-### `CanvasWindowTests.testADriversCommandOverTheCanvasBoundIsRefusedAndTheDriverGoesOn`, the refusal's log read before it arrived
-
-- Seen: 2026-12-18, in CI `package (1)` attempt 1 of main's run 50237962343, at 06:21. Seen again the same day, in
-  `package (1)` attempt 2 of PR #268's run 50381614101, at 21:01. #268 changes only a browser tab's detach. Both times
-  `CanvasWindowTests.swift:301` and `302` failed, and the status history held only `["driver ready"]`.
-- Evidence: the wait for the commit passed, and so did the draw order check before the failed asserts. So the driver's
-  commit had landed, and its log of the refusal had not.
-- Cause: the test waited on the wrong signal. In script mode the driver sends every line before it reads an answer. It
-  logs the refusal on stderr only once it reads the error, and the app reads stderr apart from the commands on stdout.
-  So the commit can land before the log does.
-- Fix: "Wait for the canvas driver's log before reading it in two canvas tests". The test now also waits for the
-  refusal's `error message:` line. `testAClickOnAShapeReachesTheDriverAsAnEventAndItRedraws` had the same gap, never
-  seen to fail. The driver logs the click on stderr and redraws on stdout, so that test now waits for the click's
-  `event data:` line. The race cannot be forced without a seam in the product, so the change pins the fix, not the
-  sighting.
-- N: 2 failures in the 12 CI attempts that ran the test from 2026-12-13 to 2026-12-18.
-- Count: `CanvasWindowTests.testADriversCommandOverTheCanvasBoundIsRefusedAndTheDriverGoesOn` since "Wait for the canvas
-  driver's log before reading it in two canvas tests", N 6.
-- Status: fixed. Stays under Potential until CI runs are clean.
 
 ### The `changes` job, a full-history checkout fetch that stalled until the job limit
 
@@ -1415,42 +1304,6 @@ fixed ones.
 - Tracing: at the next sighting, CPU time near 1 s with a long wall time and high load averages means the change did
   not apply to that failure's cause. A CPU time over 3 s means the reader itself slowed down.
 - Status: fixed locally, awaiting a clean full run and clean CI runs.
-
-### `ListConverterJobTests.testAHelperPastTheFootprintCapIsEnded`, a footprint read after the kill
-
-- Seen: 2026-12-09, once, in a full local `make test-package` of 6552 tests. `ListConverterJobTests.swift:170` failed
-  with `XCTAssertGreaterThan failed: ("0") is not greater than ("157286400")` after 0.049 s. The line before it, which
-  checks that the end is `overFootprint`, passed. It passed in two earlier full runs the same day. It did not run in
-  CI, so it adds nothing to N.
-- Cause, reproduced by a test that forces the order: after the cap ended the helper, the next tick read the footprint
-  again. A killed helper that is not yet reaped can read as zero. That read replaced `lastFootprint`, so the test saw 0.
-  The test's poll ticks every 5 ms, and the kill's exit event takes longer to arrive on a loaded machine. The product
-  had the same gap. A tick after the end could overwrite the footprint that ended the helper.
-- Fix: `tick` does nothing once the job has ended the helper. The new test
-  `testATickAfterTheCapEndedTheHelperKeepsTheFootprintThatEndedIt` ticks twice back to back with injected reads of
-  200 MiB and 0. It read 0 before the fix.
-- Status: fixed locally, no CI sighting. Stays under Potential until the fix lands and CI runs are clean.
-- Seen again: 2026-12-10, once in CI, in the package job of PR #237's run 48618900646, attempt 3. That head held the
-  fix above. `ListConverterJobTests.swift:177` failed with `.helper(.overranTimeBound)` where `.helper(.overFootprint)`
-  was expected, and line 178 read a footprint of 149013760 against the 157286400 cap. The test took 0.18 s. This is a
-  second cause, not the first one returning.
-- Second cause, reproduced: the injected clock moved one second at each 5 ms tick, so the 5 s time bound passed after
-  a few dozen milliseconds of real time. The helper fills its 300 MB balloon in real time. On a loaded runner it had
-  reached 149 MB, just short of the cap, when the time bound ended it. A wrapper script that starts the real helper
-  0.5 s late made the new test `testAHelperSlowToPassTheFootprintCapIsStillEndedForItsFootprint` end as
-  `unresponsive` at 82 KB before the fix. That is the pong grace, another limit on the same clock.
-- Second fix: `runLimited` takes `clockStopped`, and both footprint tests use it. With the clock stopped, no limit on
-  the injected clock can fire, so only the real footprint can end the helper. A helper that never passes the cap is
-  cancelled once the loop's 4000 ticks run out, so the test fails instead of hanging. Both tests pass now.
-- Seen earlier, found by the count below: 2026-12-10, in the package job of PR #232's run 48430579845, attempt 2.
-  That head held the first fix and not the second. `ListConverterJobTests.swift:169` failed with
-  `.helper(.overranTimeBound)`, and line 170 read a footprint of 132187456 against the 157286400 cap. It is the second
-  cause, seen before run 48618900646.
-- N: 4. Between the two fixes, 8 CI attempts ran the test and 2 failed. Two more attempts in that span have logs
-  GitHub no longer serves. The clean-run target is about 12 runs. In the first count, on 2026-12-10, 6 attempts on
-  heads that hold the second fix ran the test, and each passed.
-- Count: `ListConverterJobTests.testAHelperPastTheFootprintCapIsEnded` since "Stop the list converter footprint
-  tests' clock so only the footprint decides", N 4.
 
 ### `ListConverterJobTests.testGarbageFromTheHelperIsRefusedAsMisbehavior` and `testAHelperOfAnotherVersionIsRefusedBeforeAnyListMoves`, a watchdog that outran a shell's start
 
@@ -4162,3 +4015,176 @@ Fixed by: "Scroll the short launcher either way the machine's wheel goes", "Sett
 - Fix: the wheels go through one settled call. 33 consecutive clean CI attempts since "Send every UI test wheel
   through one settled call" met the count, which the lowest window rate of 2 failures in 22 attempts sets. A wheel
   failure after this moves the entry back to Potential with the sighting.
+
+### `LiveReloadTests.testADeletedFileKeepsItsRenderShowsASegmentAndReloadsWhenBack`, a second warning as the file came back
+
+Fixed by: "Warn once when a deleted file comes back"
+
+- Seen: 2026-12-29, once, in CI `package (1)` attempt 1 of #338, run 52453090189, job 162263950863. #338 does not touch
+  the code at fault.
+- Evidence: `LiveReloadTests.swift:190`. The status bar had been told twice that the file was moved or deleted. Every
+  assertion before it held, and the returned file showed.
+- Cause: a fault in the text viewer. A reload starts the tab's notices over, and the tab counts its file as gone until
+  the reload ends. The returned file has a new bookmark, which is renewed beside the read. When the renewal ended first,
+  it brought the tab up to date, and the warning was posted again.
+- Fix: "Warn once when a deleted file comes back". The warning is posted only while the watch sees no file. A new test
+  holds the read until the bookmark is renewed, and failed the same way before the fix.
+- N: 1 failure in the 4 CI attempts that ran the test from 2026-12-28 to 2026-12-29, counted from the jobs' logs. They
+  start with the first head that holds "Find a viewer's moved file without waiting for a stuck drive", which brought
+  the renewal.
+- Count: `LiveReloadTests.testADeletedFileKeepsItsRenderShowsASegmentAndReloadsWhenBack` since "Warn once when a deleted
+  file comes back", N 4.
+- Clean runs: 14 consecutive clean CI runs since the fix, against a target of 12, counted by
+  `make ci-waiting-evidence` on 2026-12-30. No attempt broke the streak. The 8 jobs whose logs GitHub would not serve
+  were each cancelled with no runner and no step, so their tests never started.
+
+### `CommandMarksUITests`, a stripe that scrolled away while the labels were read
+
+Fixed by: "Read a window's command stripes from one snapshot in the UI tests"
+
+- Seen: 2026-12-26, in CI `app (0)` attempt 1 of a push to `main`, job 160557870005, in
+  `testTheJumpsMoveFromPromptToPrompt`.
+- Seen: 2026-12-26, in CI `app (0)` attempt 2 of #324, job 160787180560, in `testAStripeFollowsItsCommand` and
+  `testTheJumpsMoveFromPromptToPrompt`. #324 did not touch the terminal.
+- No failed test was first in its shard. Each shard's selection was `BrowserBlockingUITests BrowserFullscreenUITests BrowserPageUITests
+  BrowserRemoteUITests BrowserUITests CanvasUITests CommandMarksUITests CommandPaletteUITests`.
+- Evidence: every time, `CommandMarksUITests.swift:631` failed with "No matches found" for `terminal-command-stripe`, at
+  index 1. The test had typed `seq 100` or `seq 200` under 0.5 s before, and was waiting for that command's stripe. No numbered event is involved.
+- Cause: the test's `labels(in:)` counted the stripes, then found each one again by its index to read its label. The output
+  of `seq` scrolled a stripe out of view between the two. XCTest fails a test that reads an element that is gone.
+- Fix: "Read a window's command stripes from one snapshot in the UI tests". `LayoutUITests` and `TabsUITests` read the
+  stripes the same way, and now share the fix. A snapshot that cannot be taken counts as unread, never as no stripes.
+- The failure was not reproduced. The runs in the VM show that the fixed read works, not that the failure is gone.
+- N: 2 failed attempts in the 13 CI attempts that ran the tests from 2026-12-25 to 2026-12-26, counted from the jobs'
+  logs.
+- Count: `CommandMarksUITests.testAStripeFollowsItsCommand`,
+  `CommandMarksUITests.testTheJumpsMoveFromPromptToPrompt` since "Read a window's command stripes from one snapshot in
+  the UI tests", N 7.
+- Clean runs: 45 consecutive clean CI runs since the fix, against a target of 21, counted by
+  `make ci-waiting-evidence` on 2026-12-30. No attempt broke the streak. The 52 jobs whose logs GitHub would not serve
+  were each cancelled with no runner and no step, so their tests never started.
+
+### `BrowserFullscreenUITests.testAPageThatClosesInFullscreenWhileTheAppIsHiddenCrashesNothing`, the app's state read after it is shown again
+
+Fixed by: "Wait for XCTest to see the app in front after it is shown again"
+
+- Seen: 2026-12-25, once, in CI `app (0)` attempt 2 of #310, run 51704081272. #310 does not touch the browser. The
+  test was not first in its shard. The shard's selection was `BrowserBlockingUITests`, `BrowserFullscreenUITests`,
+  `BrowserPageUITests`, `BrowserRemoteUITests`, `BrowserUITests`, `CanvasUITests`, `CommandMarksUITests`,
+  `CommandPaletteUITests`.
+- Evidence: `BrowserFullscreenUITests.swift:1238`. The app's state read `runningBackground`, where the test expects
+  `runningForeground`. The message says the app is gone, but its process still answered the test, and every check
+  before that one passed.
+- Evidence: the kept log `ui-test-kept-log-shard-0.txt.gz`. uniterm logged `app_became_active` at 02:25:19.827 and no
+  loss of the front after it. `testmanagerd` logged uniterm as "running foreground" at 02:25:19.890 and 02:25:19.911.
+  The failure came at 02:25:20.918.
+- Cause: the test shows the hidden app again, activates it, and then reads XCTest's state for it once. That state can
+  trail the app. The entry for `WindowsUITests.testCommandWClosesOnlyTheKeyWindow` has the same cause. Why it trailed
+  by about a second here is not known, and the failure was not reproduced. In the VM the test passed once without the
+  fix and 3 times with it.
+- Fix: "Wait for XCTest to see the app in front after it is shown again". The test now waits for the app to say it is
+  active, and then for XCTest to agree, before the checks that end it. An app that crashed or stayed in the back still
+  fails.
+- Next sighting: "the app did not come back" means uniterm never became active. "XCTest never saw the app in front"
+  means uniterm was active and XCTest did not follow. The message then lists what the app says about itself. The kept
+  log's "running foreground" lines from `testmanagerd` say whether the daemon knew.
+- N: 1 failure in 14 CI attempts that ran the test from 2026-12-21 to 2026-12-25, counted from the jobs' logs. Three
+  failures on 2026-12-21 are left out. They failed at another line, "the page is not fullscreen", before the test
+  landed on main.
+- Count: `BrowserFullscreenUITests.testAPageThatClosesInFullscreenWhileTheAppIsHiddenCrashesNothing` since "Wait for
+  XCTest to see the app in front after it is shown again", N 14.
+- Clean runs: 69 consecutive clean CI runs since the fix, against a target of 42, counted by
+  `make ci-waiting-evidence` on 2026-12-30. No attempt broke the streak. The 79 jobs whose logs GitHub would not serve
+  were each cancelled with no runner and no step, so their tests never started.
+
+### `TerminalSessionIntegrationTests.testAClickOnAPromptWritesNothingWhileInputIsOff`, a prompt erased by the first resize
+
+Fixed by: "Keep the clickable prompt fixture's prompt through a resize"
+
+- Seen: 2026-12-19, in CI `package (0)` attempt 1 of PR #268's run 50429287644, at 02:25. The wait for the prompt ran
+  out after 20 s, with only `login`'s "Last login" line on the screen. Seen again the same day, in `package (0)`
+  attempt 1 of PR #272's run 50432122449, at 03:03, in `testATimedOutWaitWouldNameTheSessionsProcesses`. That test
+  uses the same prompt fixture, `startClickablePrompt`.
+- Evidence: the second sighting ran with the new process report. `cat -v` had run for 20 s. So the shell had already
+  printed the prompt, and the terminal had lost it.
+- Cause, reproduced: libghostty erases a marked prompt when the terminal resizes, and expects the shell to draw it
+  again. The fixture's child draws its prompt once. The window sizes a new session as its child starts, so a fast
+  child could print its prompt before that resize.
+- Fix: "Keep the clickable prompt fixture's prompt through a resize". The fixture marks its prompt `redraw=0`, which
+  tells libghostty to leave it. `testAResizeLeavesTheClickablePromptOnScreen` resizes after the prompt. It failed
+  before the fix with the screen CI showed, and passes now.
+- Also added: "Name the session's processes when a terminal test's wait times out". Each timed-out wait in the class
+  prints the processes under the test from `ps`, with their state and the load averages.
+- N: 2 failures in the 27 CI attempts that ran the fixture's tests from 2026-12-12 to 2026-12-19.
+- Count: `TerminalSessionIntegrationTests.testAClickOnAPromptWritesNothingWhileInputIsOff`,
+  `TerminalSessionIntegrationTests.testATimedOutWaitWouldNameTheSessionsProcesses` since "Keep the clickable prompt
+  fixture's prompt through a resize", N 14.
+- Clean runs: 150 consecutive clean CI runs since the fix, against a target of 42, counted by
+  `make ci-waiting-evidence` on 2026-12-30. No attempt broke the streak. The 70 jobs whose logs GitHub would not serve
+  were each cancelled with no runner and no step, so their tests never started.
+
+### `CanvasWindowTests.testADriversCommandOverTheCanvasBoundIsRefusedAndTheDriverGoesOn`, the refusal's log read before it arrived
+
+Fixed by: "Wait for the canvas driver's log before reading it in two canvas tests"
+
+- Seen: 2026-12-18, in CI `package (1)` attempt 1 of main's run 50237962343, at 06:21. Seen again the same day, in
+  `package (1)` attempt 2 of PR #268's run 50381614101, at 21:01. #268 changes only a browser tab's detach. Both times
+  `CanvasWindowTests.swift:301` and `302` failed, and the status history held only `["driver ready"]`.
+- Evidence: the wait for the commit passed, and so did the draw order check before the failed asserts. So the driver's
+  commit had landed, and its log of the refusal had not.
+- Cause: the test waited on the wrong signal. In script mode the driver sends every line before it reads an answer. It
+  logs the refusal on stderr only once it reads the error, and the app reads stderr apart from the commands on stdout.
+  So the commit can land before the log does.
+- Fix: "Wait for the canvas driver's log before reading it in two canvas tests". The test now also waits for the
+  refusal's `error message:` line. `testAClickOnAShapeReachesTheDriverAsAnEventAndItRedraws` had the same gap, never
+  seen to fail. The driver logs the click on stderr and redraws on stdout, so that test now waits for the click's
+  `event data:` line. The race cannot be forced without a seam in the product, so the change pins the fix, not the
+  sighting.
+- N: 2 failures in the 12 CI attempts that ran the test from 2026-12-13 to 2026-12-18.
+- Count: `CanvasWindowTests.testADriversCommandOverTheCanvasBoundIsRefusedAndTheDriverGoesOn` since "Wait for the canvas
+  driver's log before reading it in two canvas tests", N 6.
+- Clean runs: 154 consecutive clean CI runs since the fix, against a target of 18, counted by
+  `make ci-waiting-evidence` on 2026-12-30. No attempt broke the streak. The 70 jobs whose logs GitHub would not serve
+  were each cancelled with no runner and no step, so their tests never started.
+
+### `ListConverterJobTests.testAHelperPastTheFootprintCapIsEnded`, a footprint read after the kill
+
+Fixed by: "Keep a failed conversion's note, and an ended helper's footprint" and
+"Stop the list converter footprint tests' clock so only the footprint decides"
+
+- Seen: 2026-12-09, once, in a full local `make test-package` of 6552 tests. `ListConverterJobTests.swift:170` failed
+  with `XCTAssertGreaterThan failed: ("0") is not greater than ("157286400")` after 0.049 s. The line before it, which
+  checks that the end is `overFootprint`, passed. It passed in two earlier full runs the same day. It did not run in
+  CI, so it adds nothing to N.
+- Cause, reproduced by a test that forces the order: after the cap ended the helper, the next tick read the footprint
+  again. A killed helper that is not yet reaped can read as zero. That read replaced `lastFootprint`, so the test saw 0.
+  The test's poll ticks every 5 ms, and the kill's exit event takes longer to arrive on a loaded machine. The product
+  had the same gap. A tick after the end could overwrite the footprint that ended the helper.
+- Fix: `tick` does nothing once the job has ended the helper. The new test
+  `testATickAfterTheCapEndedTheHelperKeepsTheFootprintThatEndedIt` ticks twice back to back with injected reads of
+  200 MiB and 0. It read 0 before the fix.
+- Status: fixed locally, no CI sighting. Stays under Potential until the fix lands and CI runs are clean.
+- Seen again: 2026-12-10, once in CI, in the package job of PR #237's run 48618900646, attempt 3. That head held the
+  fix above. `ListConverterJobTests.swift:177` failed with `.helper(.overranTimeBound)` where `.helper(.overFootprint)`
+  was expected, and line 178 read a footprint of 149013760 against the 157286400 cap. The test took 0.18 s. This is a
+  second cause, not the first one returning.
+- Second cause, reproduced: the injected clock moved one second at each 5 ms tick, so the 5 s time bound passed after
+  a few dozen milliseconds of real time. The helper fills its 300 MB balloon in real time. On a loaded runner it had
+  reached 149 MB, just short of the cap, when the time bound ended it. A wrapper script that starts the real helper
+  0.5 s late made the new test `testAHelperSlowToPassTheFootprintCapIsStillEndedForItsFootprint` end as
+  `unresponsive` at 82 KB before the fix. That is the pong grace, another limit on the same clock.
+- Second fix: `runLimited` takes `clockStopped`, and both footprint tests use it. With the clock stopped, no limit on
+  the injected clock can fire, so only the real footprint can end the helper. A helper that never passes the cap is
+  cancelled once the loop's 4000 ticks run out, so the test fails instead of hanging. Both tests pass now.
+- Seen earlier, found by the count below: 2026-12-10, in the package job of PR #232's run 48430579845, attempt 2.
+  That head held the first fix and not the second. `ListConverterJobTests.swift:169` failed with
+  `.helper(.overranTimeBound)`, and line 170 read a footprint of 132187456 against the 157286400 cap. It is the second
+  cause, seen before run 48618900646.
+- N: 4. Between the two fixes, 8 CI attempts ran the test and 2 failed. Two more attempts in that span have logs
+  GitHub no longer serves. The clean-run target is about 12 runs. In the first count, on 2026-12-10, 6 attempts on
+  heads that hold the second fix ran the test, and each passed.
+- Count: `ListConverterJobTests.testAHelperPastTheFootprintCapIsEnded` since "Stop the list converter footprint
+  tests' clock so only the footprint decides", N 4.
+- Clean runs: 205 consecutive clean CI runs since the fix, against a target of 12, counted by
+  `make ci-waiting-evidence` on 2026-12-30. No attempt broke the streak. The 84 jobs whose logs GitHub would not serve
+  were each cancelled with no runner and no step, so their tests never started.
