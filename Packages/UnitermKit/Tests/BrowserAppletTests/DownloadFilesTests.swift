@@ -81,6 +81,26 @@ final class DownloadFilesTests: XCTestCase {
     XCTAssertEqual(try String(contentsOf: second, encoding: .utf8), "two")
   }
 
+  /// Catches a download that fails where the volume has no rename that refuses a taken name, on a
+  /// host that cannot attach such a volume. The rename here answers as ExFAT does. The file takes
+  /// its name with six hex digits before the extension, and a file of the plain name stays.
+  func testARefusedExclusiveRenameGivesTheNameARandomPart() throws {
+    let plain = directory.appending(path: "a.tar.gz", directoryHint: .notDirectory)
+
+    try Data("old".utf8).write(to: plain)
+
+    let final = try DownloadFiles.finish(
+      temporary: try temporary("new"), name: "a.tar.gz", in: directory, origin: nil, source: nil,
+      renaming: { _, _ in ENOTSUP })
+
+    XCTAssertNotNil(
+      final.lastPathComponent.range(of: "^a\\.tar [0-9A-F]{6}\\.gz$", options: .regularExpression),
+      final.lastPathComponent)
+    XCTAssertEqual(try names().count, 2)
+    XCTAssertEqual(try String(contentsOf: final, encoding: .utf8), "new")
+    XCTAssertEqual(try String(contentsOf: plain, encoding: .utf8), "old")
+  }
+
   /// Catches a check followed by a rename, where two downloads both see a name free and one
   /// overwrites the other. Many threads finish into one name together, as panes in several
   /// windows would, and each gets a name of its own with its own bytes.

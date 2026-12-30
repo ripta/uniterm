@@ -86,6 +86,13 @@ final class DownloadNameTests: XCTestCase {
     XCTAssertEqual(DownloadName.numbered("name.", attempt: 2), "name. 2")
   }
 
+  /// Catches a tag that lands after the extension, which would change what opens the file.
+  func testATagGoesBeforeTheExtension() {
+    XCTAssertEqual(DownloadName.tagged("a.pdf", tag: "4F9A2C"), "a 4F9A2C.pdf")
+    XCTAssertEqual(DownloadName.tagged("a.tar.gz", tag: "4F9A2C"), "a.tar 4F9A2C.gz")
+    XCTAssertEqual(DownloadName.tagged("README", tag: "4F9A2C"), "README 4F9A2C")
+  }
+
   func testRunningLabelCleansAPageChosenTitle() {
     XCTAssertEqual(
       RunningLabel.clean("  A \u{202E}title\n\twith  gaps ", fallback: "Tab"), "A title with gaps")

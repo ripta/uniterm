@@ -1,9 +1,12 @@
 # A download to an ExFAT drive cannot finish
 
-**Status:** open
+**Status:** fixed 2026-12-30
+**Fixed:** 2026-12-30
 **Observed:** 2026-12-24
-**Estimate:** small to medium; open design decision: how a finished download takes its name on a volume with no
-exclusive rename
+**Estimate:** small; one open design decision: how a finished download takes its name on a volume with no exclusive
+rename. A name with a random part needs no claim and leaves nothing after a crash, and the name differs from the usual
+one. A claim keeps the usual name, and a crash can leave an empty file under it, against the comment in
+`DownloadFiles.swift` that a crash never leaves a file that looks finished.
 
 ## Observed
 
@@ -59,3 +62,27 @@ It needs a design call.
    Nothing can realistically hold that name, so there is no claim and no leftover. The name differs from the usual one.
 
 A separate point for any option: whether a failed final step should keep the finished bytes instead of removing them.
+
+## Fix on 2026-12-30
+
+Option 3, as the user chose: on a volume that refuses the exclusive rename, the file takes its name with a random
+part.
+
+Two tests on a real ExFAT disk image in the VM failed first, each with "The file could not be moved into place.
+Operation not supported."
+
+- `BrowserApplet/DownloadFiles.swift`: `finish` takes the rename as a parameter. When it answers `ENOTSUP`,
+  `EOPNOTSUPP`, `EINVAL`, or `ENOSYS`, `finishUnclaimed` gives the file the name with six random hex digits before
+  the extension, with a plain rename. A name seen to exist is passed over, for up to 8 tries.
+- `BrowserModel/DownloadName.swift`: `tagged` puts the tag before the extension.
+- `BrowserAppletTests/DownloadFilesVolumeTests.swift`, new: on an ExFAT image, a finished file is kept with its bytes
+  and its mark, and two downloads of one name both stay. A host that cannot attach an image skips them, as the other
+  volume tests do.
+- `BrowserAppletTests/DownloadFilesTests.swift`: a rename that answers as ExFAT does gives the random part, on any
+  host, and leaves a file of the plain name alone.
+- `BrowserModelTests/DownloadNameTests.swift`: the tag's place in a name.
+
+A download to such a volume now lands as, for example, `report 4F9A2C.txt`. Everywhere else, names are as before.
+
+Not changed: a last step that fails for another reason still removes the finished bytes. A download through a real
+web view to such a volume was not run again today. `BrowserDownloadTests` passes on the usual volume.

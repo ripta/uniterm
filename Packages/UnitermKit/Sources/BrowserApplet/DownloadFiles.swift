@@ -129,11 +129,28 @@ enum DownloadFiles {
     return properties
   }
 
+  /// Renames a file and fails with `EEXIST` when the new name is taken. It returns 0 or the error.
+  typealias ExclusiveRename = @Sendable (_ from: URL, _ to: URL) -> Int32
+
+  static let exclusiveRename: ExclusiveRename = { from, to in
+    from.withUnsafeFileSystemRepresentation { from in
+      to.withUnsafeFileSystemRepresentation { to in
+        guard let from, let to else { return EINVAL }
+
+        return renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
+      }
+    }
+  }
+
   /// Marks `temporary`, then gives it the first free numbered form of `name` in `directory`. The
   /// rename fails when the name exists, so two downloads, in any pane or window, never take the
   /// same name. A check followed by a rename would let both pass the check.
+  ///
+  /// A volume with no such rename, as ExFAT has none, gets `name` with a random part instead. See
+  /// `finishUnclaimed`.
   static func finish(
-    temporary: URL, name: String, in directory: URL, origin: URL?, source: URL?
+    temporary: URL, name: String, in directory: URL, origin: URL?, source: URL?,
+    renaming rename: ExclusiveRename = exclusiveRename
   ) throws -> URL {
     do {
       var values = URLResourceValues()
@@ -149,11 +166,52 @@ enum DownloadFiles {
       let candidate = directory.appending(
         path: DownloadName.numbered(name, attempt: attempt), directoryHint: .notDirectory)
 
-      let status = temporary.withUnsafeFileSystemRepresentation { from in
-        candidate.withUnsafeFileSystemRepresentation { to in
+      let status = rename(temporary, candidate)
+
+      switch status {
+      case 0:
+        return candidate
+
+      case EEXIST:
+        continue
+
+      case ENOTSUP, EOPNOTSUPP, EINVAL, ENOSYS:
+        return try finishUnclaimed(temporary: temporary, name: name, in: directory)
+
+      default:
+        throw Failure.rename(String(cString: strerror(status)))
+      }
+    }
+
+    throw Failure.noFreeName
+  }
+
+  /// How many random names one download tries where no name can be taken exclusively.
+  static let unclaimedAttemptLimit = 8
+
+  /// Gives `temporary` the form of `name` with a random part, such as `report 4F9A2C.txt`, with a
+  /// plain rename. It is for a volume that cannot refuse a taken name.
+  ///
+  /// A plain rename replaces whatever holds the new name, so the name is one nothing is likely to
+  /// hold, and a name that is seen to exist is passed over. Nothing claims the name first, so a
+  /// crash leaves no empty file under it, and the file is whole and marked when it gets there.
+  private static func finishUnclaimed(temporary: URL, name: String, in directory: URL) throws
+    -> URL
+  {
+    for _ in 1...unclaimedAttemptLimit {
+      let tag = String(format: "%06X", UInt32.random(in: 0..<(1 << 24)))
+      let candidate = directory.appending(
+        path: DownloadName.tagged(name, tag: tag), directoryHint: .notDirectory)
+
+      let status = temporary.withUnsafeFileSystemRepresentation { from -> Int32 in
+        candidate.withUnsafeFileSystemRepresentation { to -> Int32 in
           guard let from, let to else { return EINVAL }
 
-          return renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
+          var found = stat()
+
+          if lstat(to, &found) == 0 { return EEXIST }
+
+          return Darwin.rename(from, to) == 0 ? 0 : errno
         }
       }
 

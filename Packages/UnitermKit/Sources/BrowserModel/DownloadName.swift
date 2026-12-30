@@ -70,6 +70,14 @@ public enum DownloadName {
     return "\(stem) \(attempt)\(ext)"
   }
 
+  /// `stem tag.ext`, with the tag before the extension as a number is. A name with a random tag is
+  /// one that nothing else is likely to hold.
+  public static func tagged(_ name: String, tag: String) -> String {
+    let (stem, ext) = split(name)
+
+    return "\(stem) \(tag)\(ext)"
+  }
+
   private static func cut(_ name: String) -> String {
     guard name.utf8.count > maximumBytes else { return name }
 
