@@ -584,13 +584,9 @@ class FakeApplet: Applet {
   var replacedSources: [(file: URL, start: String)] = []
   var replaceFailure: Error?
 
-  /// The name of the file the fake pane shows, as a viewer reports it to a failed load's banner.
-  var shownName: String?
-
   /// The requests the pane-local Open asked its panel with, and what the panel answers.
   var pickerRequests: [OpenPanelRequest] = []
   var pickerAnswer: [URL] = []
-  let sourceSwap = SourceSwap()
   var directoryResolver = DirectoryResolver.testing()
 
   /// When set, the applet loads a source aside, and this makes the load. The applet never calls

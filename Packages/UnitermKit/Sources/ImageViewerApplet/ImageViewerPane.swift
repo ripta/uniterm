@@ -50,14 +50,8 @@ public final class ImageViewerApplet: Applet, SourceReplacing, TabAdding, Viewer
   /// Finds a tab's file again, through the lookup helpers in the app.
   let sources: SourceResolver
 
-  /// Required by the source-replacing contract. The pane never starts a swap, since every open
-  /// adds a tab.
-  public let sourceSwap = SourceSwap()
-
   /// The ordered adds of the user's opens.
   public let sourceAdds = SourceAdds()
-
-  public var shownSourceName: String? { selected.shownFileName }
 
   /// The tabs, in order, and the store that publishes them. Both change together in `splice`.
   let list: ViewerTabs<ImageTab>
@@ -394,7 +388,6 @@ public final class ImageViewerApplet: Applet, SourceReplacing, TabAdding, Viewer
 
   public func close() {
     closed = true
-    sourceSwap.cancel()
     sourceAdds.cancel()
     events.close()
 

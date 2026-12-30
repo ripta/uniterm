@@ -233,9 +233,9 @@ public protocol AppletHost: AnyObject {
   /// opens the menu, so the call never waits on an applet or a script.
   func applet(_ applet: any Applet, menuForTab tab: AppletTabID) -> NSMenu?
 
-  /// The user chose a file for the pane and it did not load, or the pane has since loaded a file
-  /// and the failure is over. A notice replaces the one the pane showed. Nil clears it. The status
-  /// bar's warning is posted apart from this call and stays as the record.
+  /// The pane has a notice for its banner, or the notice is over. A notice replaces the one the
+  /// pane showed. Nil clears it. The status bar's warning is posted apart from this call and stays
+  /// as the record.
   func applet(_ applet: any Applet, loadFailure notice: LoadFailureNotice?)
 
   /// Takes over the files the user dropped or picked for this pane, which adds a tab for each. The

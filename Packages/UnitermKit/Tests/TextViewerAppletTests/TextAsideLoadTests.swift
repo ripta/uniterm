@@ -124,10 +124,10 @@ final class TextAsideLoadTests: XCTestCase {
 
   // MARK: Failures keep the old document
 
-  /// Catches a PDF the chosen file replaces the shown PDF with when it cannot be read, and a sent
+  /// Catches a PDF a sent file replaces the shown PDF with when it cannot be read, and a second sent
   /// one, which replaced the pane at once before. The shown page, the description, and the first
   /// sent file stay, and the warning names the failed file once.
-  func testAPDFThatFailsToLoadKeepsTheOldPDFWhetherChosenOrSent() async throws {
+  func testAPDFThatFailsToLoadKeepsTheOldPDF() async throws {
     let scratch = try Scratch(self)
     let good = try scratch.write("one.pdf", DocumentFixtures.pdf(pages: ["one"]))
     let bad = try scratch.write("broken.pdf", Data("not a pdf".utf8))
@@ -139,7 +139,9 @@ final class TextAsideLoadTests: XCTestCase {
     let opened = await Harness.settled(applet)
     XCTAssertTrue(opened)
 
-    await applet.replaceSource(withDropped: bad).value
+    _ = await
+      (try applet.replaceSource(withSent: bad, startDirectory: bad.deletingLastPathComponent().path))
+      .result
 
     XCTAssertEqual(applet.content.body, .pdf)
     XCTAssertEqual(applet.record.path, good.path)
@@ -181,7 +183,9 @@ final class TextAsideLoadTests: XCTestCase {
     ] {
       let bad = try scratch.write(name, data)
 
-      await applet.replaceSource(withDropped: bad).value
+      _ = await
+        (try applet.replaceSource(
+          withSent: bad, startDirectory: bad.deletingLastPathComponent().path)).result
 
       XCTAssertEqual(applet.content.body, .text, name)
       XCTAssertTrue(applet.content.textView.string.contains("kept text"), name)
@@ -198,7 +202,7 @@ final class TextAsideLoadTests: XCTestCase {
 
   /// Catches a Markdown render that fails after the file was read. The old page must stay in the
   /// pane and keep its place, the description must name the old file, and the warning must name
-  /// the chosen one. The standby page goes with its process.
+  /// the new one. The standby page goes with its process.
   func testAMarkdownRenderThatFailsKeepsTheOldPageAndWarns() async throws {
     let scratch = try Scratch(self)
     let first = try scratch.write("first.md", Data("# First page\n".utf8))
@@ -207,7 +211,8 @@ final class TextAsideLoadTests: XCTestCase {
     let applet = pane(scratch, host: host)
     let view = try await showMarkdown(applet, first, in: scratch)
 
-    let drop = applet.replaceSource(withDropped: second)
+    let drop = try applet.replaceSource(
+      withSent: second, startDirectory: second.deletingLastPathComponent().path)
 
     var opening: [String] = []
     var shownDuring: MarkdownView?
@@ -227,7 +232,7 @@ final class TextAsideLoadTests: XCTestCase {
     XCTAssertNotNil(standby.window, "a hidden page would render at a throttled pace")
 
     failRender(standby)
-    await drop.value
+    _ = await drop.result
 
     XCTAssertTrue(applet.content.markdownView === view)
     XCTAssertEqual(applet.record.path, first.path)
@@ -253,14 +258,15 @@ final class TextAsideLoadTests: XCTestCase {
     let applet = pane(scratch, host: host)
     let view = try await showMarkdown(applet, first, in: scratch)
 
-    let drop = applet.replaceSource(withDropped: second)
+    let drop = try applet.replaceSource(
+      withSent: second, startDirectory: second.deletingLastPathComponent().path)
     let standby = try await standbyRendering(applet)
 
     let killed = await Harness.eventually { MarkdownRig.killContentProcess(of: standby) }
 
     XCTAssertTrue(killed, "the standby page's web content process was not found to end")
 
-    await drop.value
+    _ = await drop.result
 
     XCTAssertTrue(applet.content.markdownView === view)
     XCTAssertEqual(applet.record.path, first.path)
@@ -281,7 +287,9 @@ final class TextAsideLoadTests: XCTestCase {
     let applet = pane(scratch)
     let old = try await showMarkdown(applet, first, in: scratch)
 
-    await applet.replaceSource(withDropped: second).value
+    _ = await
+      (try applet.replaceSource(
+        withSent: second, startDirectory: second.deletingLastPathComponent().path)).result
 
     let now = try XCTUnwrap(applet.content.markdownView)
 
@@ -316,20 +324,26 @@ final class TextAsideLoadTests: XCTestCase {
     let opened = await Harness.settled(applet)
     XCTAssertTrue(opened)
 
-    await applet.replaceSource(withDropped: rtf).value
+    _ = await
+      (try applet.replaceSource(withSent: rtf, startDirectory: rtf.deletingLastPathComponent().path))
+      .result
 
     XCTAssertEqual(applet.content.body, .text)
     XCTAssertTrue(applet.content.textView.string.contains("rtf text"))
     XCTAssertNil(applet.content.pdfView.document)
     XCTAssertEqual(applet.title, "b.rtf")
 
-    await applet.replaceSource(withDropped: markdown).value
+    _ = await
+      (try applet.replaceSource(
+        withSent: markdown, startDirectory: markdown.deletingLastPathComponent().path)).result
 
     XCTAssertEqual(applet.content.body, .markdown)
     XCTAssertEqual(applet.title, "c.md")
     XCTAssertEqual(applet.textLength, nil)
 
-    await applet.replaceSource(withDropped: pdf).value
+    _ = await
+      (try applet.replaceSource(withSent: pdf, startDirectory: pdf.deletingLastPathComponent().path))
+      .result
 
     XCTAssertEqual(applet.content.body, .pdf)
     XCTAssertEqual(applet.content.pdfView.document?.pageCount, 2)
@@ -350,7 +364,9 @@ final class TextAsideLoadTests: XCTestCase {
     let applet = pane(scratch, watching: .fast)
 
     _ = try await showMarkdown(applet, first, in: scratch)
-    await applet.replaceSource(withDropped: second).value
+    _ = await
+      (try applet.replaceSource(
+        withSent: second, startDirectory: second.deletingLastPathComponent().path)).result
 
     try Data("# Second page rewritten\n".utf8).write(to: second)
 
@@ -386,7 +402,8 @@ final class TextAsideLoadTests: XCTestCase {
     let applet = pane(scratch, host: host)
     let view = try await showMarkdown(applet, first, in: scratch)
 
-    let drop = applet.replaceSource(withDropped: second)
+    let drop = try applet.replaceSource(
+      withSent: second, startDirectory: second.deletingLastPathComponent().path)
     let standby = try await standbyRendering(applet)
 
     // CI once saw the old page never report itself rendered after the reload. What the shown page
@@ -418,7 +435,7 @@ final class TextAsideLoadTests: XCTestCase {
     XCTAssertEqual(applet.record.path, first.path, "a reload committed the other file")
 
     failRender(standby)
-    await drop.value
+    _ = await drop.result
 
     XCTAssertEqual(applet.record.path, first.path)
     XCTAssertEqual(warnings(host, mentioning: "second.md").count, 1, "\(host.sent)")
@@ -452,11 +469,12 @@ final class TextAsideLoadTests: XCTestCase {
 
     _ = try await showMarkdown(applet, first, in: scratch)
 
-    let drop = applet.replaceSource(withDropped: second)
+    let drop = try applet.replaceSource(
+      withSent: second, startDirectory: second.deletingLastPathComponent().path)
     let standby = try await standbyRendering(applet)
 
     applet.close()
-    await drop.value
+    _ = await drop.result
 
     XCTAssertNil(applet.standby)
     XCTAssertNil(applet.aside)
@@ -546,7 +564,7 @@ final class TextAsideLoadTests: XCTestCase {
 
   /// Catches a file the pane's Reload would lose. Inline content that a failed open left on screen
   /// keeps its text, so Reload shows it again.
-  func testAFailedChosenOpenOverInlineContentKeepsTheTextForReload() async throws {
+  func testAFailedSendOverInlineContentKeepsTheTextForReload() async throws {
     let scratch = try Scratch(self)
     let bad = try scratch.write("bad.rtf", Data("not rtf".utf8))
     let host = RecordingHost()
@@ -554,7 +572,9 @@ final class TextAsideLoadTests: XCTestCase {
 
     await rig.show("# Kept notes\n")
 
-    await rig.applet.replaceSource(withDropped: bad).value
+    _ = await
+      (try rig.applet.replaceSource(
+        withSent: bad, startDirectory: bad.deletingLastPathComponent().path)).result
 
     XCTAssertTrue(rig.applet.record.inlineContent)
     XCTAssertNil(rig.applet.record.path)
@@ -573,9 +593,9 @@ final class TextAsideLoadTests: XCTestCase {
     rig.applet.close()
   }
 
-  /// Catches a failed chosen open that ends a program's pending reload as superseded while the
+  /// Catches a failed send that ends a program's pending reload as superseded while the
   /// file it reloads stays on screen. The reload runs to its own end.
-  func testAFailedChosenOpenNeverSupersedesAPendingReload() async throws {
+  func testAFailedSendNeverSupersedesAPendingReload() async throws {
     let scratch = try Scratch(self)
     let kept = try scratch.write("kept.md", Data("# Kept page\n".utf8))
     let bad = try scratch.write("bad.rtf", Data("not rtf".utf8))
@@ -585,7 +605,9 @@ final class TextAsideLoadTests: XCTestCase {
 
     let reload = try await rig.requireHandle(rig.send("reload"))
 
-    await rig.applet.replaceSource(withDropped: bad).value
+    _ = await
+      (try rig.applet.replaceSource(
+        withSent: bad, startDirectory: bad.deletingLastPathComponent().path)).result
 
     let state = await rig.state(reload)
 
@@ -620,7 +642,9 @@ final class TextAsideLoadTests: XCTestCase {
         XCTAssertTrue((window.firstResponder as? NSView)?.isDescendant(of: old) ?? false)
       }
 
-      await applet.replaceSource(withDropped: second).value
+      _ = await
+        (try applet.replaceSource(
+          withSent: second, startDirectory: second.deletingLastPathComponent().path)).result
 
       let now = try XCTUnwrap(applet.content.markdownView)
       let holder = window.firstResponder as? NSView
@@ -650,7 +674,8 @@ final class TextAsideLoadTests: XCTestCase {
     _ = try await showMarkdown(applet, first, in: scratch)
 
     let window = try XCTUnwrap(applet.content.window)
-    let drop = applet.replaceSource(withDropped: second)
+    let drop = try applet.replaceSource(
+      withSent: second, startDirectory: second.deletingLastPathComponent().path)
 
     var accepts = true
     var keyView = true
@@ -685,7 +710,7 @@ final class TextAsideLoadTests: XCTestCase {
     }
 
     failRender(standby)
-    await drop.value
+    _ = await drop.result
 
     XCTAssertFalse(accepts)
     XCTAssertFalse(keyView)
@@ -758,7 +783,8 @@ final class TextAsideLoadTests: XCTestCase {
 
     applet.asideRenderBound = .milliseconds(300)
 
-    let drop = applet.replaceSource(withDropped: second)
+    let drop = try applet.replaceSource(
+      withSent: second, startDirectory: second.deletingLastPathComponent().path)
 
     _ = try await standbyRendering(applet) { standby in
       standby.onRendered = nil
@@ -770,7 +796,7 @@ final class TextAsideLoadTests: XCTestCase {
 
     XCTAssertTrue(ended, "a page that never reports kept the load up")
 
-    await drop.value
+    _ = await drop.result
 
     XCTAssertTrue(applet.content.markdownView === view)
     XCTAssertEqual(applet.record.path, first.path)
@@ -861,15 +887,17 @@ final class TextAsideLoadTests: XCTestCase {
       let applet = pane(scratch, host: host)
       let view = try await showMarkdown(applet, first, in: scratch)
 
-      let early = applet.replaceSource(withDropped: second)
+      let early = try applet.replaceSource(
+        withSent: second, startDirectory: second.deletingLastPathComponent().path)
       let standby = try await standbyRendering(applet)
 
       XCTAssertNotNil(standby.superview)
 
-      let late = applet.replaceSource(withDropped: bad)
+      let late = try applet.replaceSource(
+        withSent: bad, startDirectory: bad.deletingLastPathComponent().path)
 
-      await early.value
-      await late.value
+      _ = await early.result
+      _ = await late.result
 
       XCTAssertNil(applet.standby, name)
       XCTAssertNil(standby.superview, name)

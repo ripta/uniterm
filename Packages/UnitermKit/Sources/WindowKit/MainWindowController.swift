@@ -1051,9 +1051,6 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       }
     }
     paneArea.paneView(for: pane)?.loadFailure = nil
-    paneArea.paneView(for: pane)?.onChooseAnother = { [weak self] in
-      self?.chooseAnotherFile(in: pane)
-    }
     paneArea.paneView(for: pane)?.tabMenu = { [weak self] in
       guard let self, let tab = paneStandInTab(of: pane) else { return nil }
 
@@ -2604,9 +2601,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     onSessionEnded?(scriptWindowID, pane, tab, pid, started)
   }
 
-  /// Shows or clears the pane's banner: a file the user chose that did not load, a refused drop, or
-  /// a page dialog uniterm dismissed. A notice from an applet that no longer holds the pane is
-  /// ignored, so a closed applet cannot draw on its successor.
+  /// Shows or clears the pane's banner: a page dialog uniterm dismissed, or a tab it rebuilt. A
+  /// notice from an applet that no longer holds the pane is ignored, so a closed applet cannot draw
+  /// on its successor.
   func applet(_ applet: any Applet, in pane: NodeID, loadFailure notice: LoadFailureNotice?) {
     guard paneArea.applet(for: pane) === applet else { return }
 
@@ -2616,14 +2613,5 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The banner a pane shows, or nil when none shows. Tests read it.
   func loadFailure(of pane: NodeID) -> LoadFailureNotice? {
     paneArea.paneView(for: pane)?.loadFailure
-  }
-
-  /// Runs the pane's own Open in This Pane for the banner's Choose Another button.
-  func chooseAnotherFile(in pane: NodeID) {
-    guard let applet = paneArea.applet(for: pane) as? any SourceReplacing else { return }
-
-    Task { @MainActor in
-      await SourceOpening.open(applet, picker: applet.openPicker)
-    }
   }
 }

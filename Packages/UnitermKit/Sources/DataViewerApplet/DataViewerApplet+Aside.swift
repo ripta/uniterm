@@ -192,16 +192,22 @@ extension DataViewerApplet {
       if session.snapshot.rowCount > 0 {
         commit(job, in: tab)
       } else {
-        leave(job, in: tab)
-        job.end(.failure(StoppedBeforeAnyRow()))
-        resumeDeferredStart(of: tab)
+        end(job, in: tab, failing: StoppedBeforeAnyRow())
       }
 
     case .failed(let error):
-      leave(job, in: tab)
-      job.end(.failure(error))
-      resumeDeferredStart(of: tab)
+      end(job, in: tab, failing: error)
     }
+  }
+
+  /// Ends a load that failed by itself, then runs a restore that waited for it. The tab lets go of
+  /// the load's task first. The restore cancels a load the tab still holds, and a cancelled load
+  /// posts no warning for its file.
+  private func end(_ job: DataAside, in tab: DataTab, failing error: any Error) {
+    leave(job, in: tab)
+    job.end(.failure(error))
+    tab.asideTask = nil
+    resumeDeferredStart(of: tab)
   }
 
   // MARK: Taking the screen

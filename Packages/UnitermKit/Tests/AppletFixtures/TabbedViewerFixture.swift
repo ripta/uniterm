@@ -51,7 +51,6 @@ import SourceAccess
     public private(set) var capturedTitles: [AppletTabID: String] = [:]
 
     public let sourceAdds = SourceAdds()
-    public let sourceSwap = SourceSwap()
     public let directoryResolver = DirectoryResolver(
       look: { _ in .folder }, home: "/synthetic/home")
     public let openPicker: OpenPicker = { _, _ in [] }
@@ -74,8 +73,6 @@ import SourceAccess
     }
 
     public var commandSchema: AppletCommandSchema { Self.schema }
-
-    public var shownSourceName: String? { files[publishedTabs.selected] }
 
     public var userFileSource: String? { files[publishedTabs.selected] }
 

@@ -47,10 +47,7 @@ extension FakeApplet: SourceReplacing {
     return try replaceSource(withSent: file, startDirectory: startDirectory)
   }
 
-  var shownSourceName: String? { shownName }
-
-  // The tests hand `SourceOpening.open` a scripted picker of their own, and a window test reads the
-  // requests the pane's own Open made.
+  // The tests hand `SourceOpening.open` a scripted picker of their own.
   var openPicker: OpenPicker {
     { [weak self] request, _ in
       self?.pickerRequests.append(request)
@@ -64,6 +61,7 @@ extension FakeApplet: SourceReplacing {
 final class AddingFakeApplet: FakeApplet, TabAdding {
   let sourceAdds = SourceAdds()
   private(set) var added: [URL] = []
+  private(set) var addedStarts: [String] = []
 
   @discardableResult
   func addTab(opening source: SourceFile, startDirectory: String, for caller: AppletCaller?)
@@ -71,6 +69,7 @@ final class AddingFakeApplet: FakeApplet, TabAdding {
   {
     let file = source.url
     added.append(file)
+    addedStarts.append(startDirectory)
 
     return publishedTabs.selected
   }
@@ -78,10 +77,6 @@ final class AddingFakeApplet: FakeApplet, TabAdding {
   func addTab(behind source: SourceFile, startDirectory: String) -> AppletTabID {
     addTab(opening: source, startDirectory: startDirectory, for: nil)
   }
-}
-
-private struct Unreadable: LocalizedError {
-  var errorDescription: String? { "it is not readable" }
 }
 
 /// The pane-local Open that a viewer's command set declares, proven on a fixture applet. The fixture
@@ -107,7 +102,8 @@ final class SourceOpeningTests: XCTestCase {
     XCTAssertEqual(command.title, "Open in This Pane\u{2026}")
     XCTAssertTrue(command.listedInPalette)
 
-    XCTAssertTrue(command.isAvailable(FakeApplet()))
+    XCTAssertTrue(command.isAvailable(AddingFakeApplet()))
+    XCTAssertFalse(command.isAvailable(FakeApplet()), "an applet with no tab for each file")
     XCTAssertFalse(command.isAvailable(LauncherApplet(directory: nil)))
   }
 
@@ -138,9 +134,9 @@ final class SourceOpeningTests: XCTestCase {
     XCTAssertEqual(titles.count, Set(titles).count, "\(titles)")
   }
 
-  /// Catches a source replaced from the wrong place: the file's own folder is the start directory,
-  /// and a folder starts in itself. The panel starts in the applet's directory and takes one file.
-  func testTheChosenFileReplacesTheSourceAndStartsInItsFolder() async throws {
+  /// Catches a tab opened from the wrong place: the file's own folder is the start directory, and a
+  /// folder starts in itself. The panel starts in the applet's directory and takes one file.
+  func testTheChosenFileOpensATabThatStartsInItsFolder() async throws {
     let folder = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("uniterm-source-\(UUID().uuidString)", isDirectory: true)
       .resolvingSymlinksInPath()
@@ -150,25 +146,26 @@ final class SourceOpeningTests: XCTestCase {
     let file = folder.appendingPathComponent("a.txt")
     try Data("x".utf8).write(to: file)
 
-    let applet = FakeApplet()
+    let applet = AddingFakeApplet()
     applet.currentDirectory = folder.path
     applet.directoryResolver = .onThisDisk()
 
     var requests: [OpenPanelRequest] = []
 
-    await SourceOpening.open(applet, picker: scripted([file], saw: { requests.append($0) }))
-    await SourceOpening.open(applet, picker: scripted([folder]))
+    await SourceOpening.open(applet, picker: scripted([file], saw: { requests.append($0) }))?.value
+    await SourceOpening.open(applet, picker: scripted([folder]))?.value
 
     XCTAssertEqual(
       requests, [OpenPanelRequest(directory: folder, allowsMultipleSelection: false)])
-    XCTAssertEqual(applet.replacedSources.map(\.file), [file, folder])
-    XCTAssertEqual(applet.replacedSources.map(\.start), [folder.path, folder.path])
+    XCTAssertEqual(applet.added, [file, folder])
+    XCTAssertEqual(applet.addedStarts, [folder.path, folder.path])
+    XCTAssertTrue(applet.replacedSources.isEmpty, "the open replaced the source")
   }
 
   /// Catches a pane-local Open that replaces the shown file in a viewer that holds tabs. The data,
   /// text, image, and map viewers add a tab beside the file they show. An applet that adopts the
-  /// tab add gets it, and a fixture applet that does not gets the replace.
-  func testTheChosenFileAddsATabInTheTabbedViewersAndReplacesInOtherApplets() async throws {
+  /// tab add gets it, and a fixture applet that does not is asked nothing.
+  func testTheChosenFileAddsATabInTheTabbedViewersAndAsksNoOtherApplet() async throws {
     let folder = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("uniterm-open-\(UUID().uuidString)", isDirectory: true)
       .resolvingSymlinksInPath()
@@ -235,10 +232,12 @@ final class SourceOpeningTests: XCTestCase {
     XCTAssertEqual(map.publishedTabs.all.count, 2, "the map did not add a tab for each open")
 
     let fixture = FakeApplet()
+    var asked = 0
 
-    await SourceOpening.open(fixture, picker: scripted([second]))
+    await SourceOpening.open(fixture, picker: scripted([second], saw: { _ in asked += 1 }))
 
-    XCTAssertEqual(fixture.replacedSources.map(\.file), [second])
+    XCTAssertEqual(asked, 0, "an applet with no tab for each file got a panel")
+    XCTAssertTrue(fixture.replacedSources.isEmpty)
 
     let adding = AddingFakeApplet()
 
@@ -250,36 +249,14 @@ final class SourceOpeningTests: XCTestCase {
     XCTAssertTrue(adding.replacedSources.isEmpty, "the add also replaced the source")
   }
 
-  /// Catches a cancelled panel that replaces the source.
-  func testCancellingReplacesNothing() async {
-    let applet = FakeApplet()
+  /// Catches a cancelled panel that opens a tab.
+  func testCancellingAddsNothing() async {
+    let applet = AddingFakeApplet()
 
-    await SourceOpening.open(applet, picker: scripted([]))
+    let add = await SourceOpening.open(applet, picker: scripted([]))
 
-    XCTAssertTrue(applet.replacedSources.isEmpty)
-  }
-
-  /// Catches a failed replace that is silent, or one that loses the source the pane had. The
-  /// applet's check throws, the pane says why, and nothing was replaced.
-  func testAFailedReplaceIsReportedOnThePaneAndKeepsTheOldSource() async throws {
-    let fixture = try WindowFixture()
-    defer { fixture.cleanUp() }
-
-    let applet = try XCTUnwrap(fixture.log.made.first)
-    applet.replaceFailure = Unreadable()
-
-    let file = URL(fileURLWithPath: "/tmp/notes.txt")
-
-    await SourceOpening.open(applet, picker: scripted([file]))
-
-    XCTAssertTrue(applet.replacedSources.isEmpty)
-
-    let last = try XCTUnwrap(fixture.controller.statusCenter.history.last)
-    XCTAssertEqual(last.level, .warning, "a file that did not open is content not shown")
-
-    let text = last.text
-    XCTAssertTrue(text.contains("notes.txt"))
-    XCTAssertTrue(text.contains("it is not readable"))
+    XCTAssertNil(add)
+    XCTAssertEqual(applet.added, [])
   }
 
   /// Catches a pane-local Open that starts a linked folder in its target, or classifies a link by
@@ -301,13 +278,13 @@ final class SourceOpeningTests: XCTestCase {
     try FileManager.default.createSymbolicLink(at: folderLink, withDestinationURL: folder)
     try FileManager.default.createSymbolicLink(at: fileLink, withDestinationURL: file)
 
-    let applet = FakeApplet()
+    let applet = AddingFakeApplet()
     applet.directoryResolver = .onThisDisk()
 
-    await SourceOpening.open(applet, picker: scripted([folderLink]))
-    await SourceOpening.open(applet, picker: scripted([fileLink]))
+    await SourceOpening.open(applet, picker: scripted([folderLink]))?.value
+    await SourceOpening.open(applet, picker: scripted([fileLink]))?.value
 
-    XCTAssertEqual(applet.replacedSources.map(\.start), [folderLink.path, root.path])
+    XCTAssertEqual(applet.addedStarts, [folderLink.path, root.path])
     let start = await SourceStartDirectory.lookup(in: .onThisDisk())(folderLink)
     XCTAssertEqual(start, .directory(folderLink.path))
   }
@@ -335,25 +312,6 @@ final class SourceOpeningTests: XCTestCase {
     XCTAssertTrue(message.contains("The drive is not answering."), message)
   }
 
-  /// Catches a drop that replaces what a pane shows on a guess of its start folder.
-  func testAnUncheckedDropKeepsWhatThePaneShows() async throws {
-    let looks = HeldLooks()
-    let host = RecordingHost()
-    let applet = FakeApplet()
-    applet.host = host
-    applet.directoryResolver = looks.resolver()
-
-    let drop = applet.replaceSource(withDropped: URL(fileURLWithPath: "/synthetic/drop/a.txt"))
-    await looks.waitForAsked(1)
-    looks.answer("/synthetic/drop/a.txt", .unchecked("The drive is not answering."))
-    await drop.value
-
-    XCTAssertTrue(applet.replacedSources.isEmpty)
-
-    let message = try XCTUnwrap(host.posts.last?.text)
-    XCTAssertTrue(message.contains("The drive is not answering."), message)
-  }
-
   /// Catches adds that are dropped while their lookups go on.
   func testAPaneThatClosesWithdrawsTheLookupOfADroppedFile() async {
     let looks = HeldLooks()
@@ -370,176 +328,6 @@ final class SourceOpeningTests: XCTestCase {
     XCTAssertEqual(applet.added, [])
   }
 
-  // MARK: Aside loads
-
-  /// Catches a chosen swap that replaces the pane's source before the new file has loaded, or one
-  /// that swallows the load's failure. The applet's aside load throws, the pane says why, and the
-  /// applet is never asked to replace its source.
-  func testAChosenSwapAwaitsTheAsideLoadAndWarnsWhenItThrows() async throws {
-    let fixture = try WindowFixture()
-    defer { fixture.cleanUp() }
-
-    let applet = try XCTUnwrap(fixture.log.made.first)
-    let held = HeldAside(URL(fileURLWithPath: "/tmp/notes.txt"))
-    let baseline = fixture.controller.statusCenter.history.count
-    applet.beginsAside = { _, _ in held.task }
-
-    let swap = applet.replaceSource(withDropped: held.file)
-
-    for _ in 0..<20 { await Task.yield() }
-
-    XCTAssertEqual(
-      fixture.controller.statusCenter.history.count, baseline, "nothing is said before it ends")
-
-    held.fail(Unreadable())
-    await swap.value
-
-    XCTAssertTrue(applet.replacedSources.isEmpty)
-
-    let last = try XCTUnwrap(fixture.controller.statusCenter.history.last)
-    XCTAssertEqual(last.level, .warning)
-    XCTAssertTrue(last.text.contains("notes.txt"))
-    XCTAssertTrue(last.text.contains("it is not readable"))
-  }
-
-  /// Catches a later choice that leaves the earlier aside load running, or one that reports the
-  /// earlier file as failed. The earlier load is cancelled and says nothing.
-  func testALaterChoiceSupersedesAnAsideLoadInSilence() async throws {
-    let fixture = try WindowFixture()
-    defer { fixture.cleanUp() }
-
-    let applet = try XCTUnwrap(fixture.log.made.first)
-    let first = HeldAside(URL(fileURLWithPath: "/tmp/first.txt"))
-    let second = HeldAside(URL(fileURLWithPath: "/tmp/second.txt"))
-    let baseline = fixture.controller.statusCenter.history.count
-    var begun: [URL] = []
-
-    applet.beginsAside = { file, _ in
-      begun.append(file)
-      return file == first.file ? first.task : second.task
-    }
-
-    let earlier = applet.replaceSource(withDropped: first.file)
-
-    for _ in 0..<50 where begun.isEmpty { await Task.yield() }
-
-    let later = applet.replaceSource(withDropped: second.file)
-
-    await earlier.value
-
-    XCTAssertEqual(first.task?.isCancelled, true, "the superseded load still runs")
-    XCTAssertEqual(
-      fixture.controller.statusCenter.history.count, baseline, "a superseded choice spoke")
-
-    for _ in 0..<50 where begun.count < 2 { await Task.yield() }
-
-    second.commit()
-    await later.value
-
-    XCTAssertEqual(fixture.controller.statusCenter.history.count, baseline)
-    XCTAssertTrue(applet.replacedSources.isEmpty)
-  }
-
-  /// Catches a chosen swap that swallows the load's failure, or one that posts the warning itself
-  /// and so posts it twice for the pane's Open. The swap throws the load's own error and says
-  /// nothing. A swap that a later choice supersedes throws a cancellation.
-  func testAChosenSwapThrowsTheLoadsFailureAndASupersededOneThrowsACancellation() async throws {
-    let fixture = try WindowFixture()
-    defer { fixture.cleanUp() }
-
-    let applet = try XCTUnwrap(fixture.log.made.first)
-    let first = HeldAside(URL(fileURLWithPath: "/tmp/first.txt"))
-    let second = HeldAside(URL(fileURLWithPath: "/tmp/second.txt"))
-    let baseline = fixture.controller.statusCenter.history.count
-
-    applet.beginsAside = { file, _ in file == first.file ? first.task : second.task }
-
-    let earlier = Task { @MainActor in try await applet.replaceSource(withChosen: first.file) }
-
-    for _ in 0..<50 { await Task.yield() }
-
-    let later = Task { @MainActor in try await applet.replaceSource(withChosen: second.file) }
-
-    do {
-      try await earlier.value
-      XCTFail("a superseded choice returned")
-    } catch is CancellationError {
-    } catch {
-      XCTFail("a superseded choice threw \(error)")
-    }
-
-    for _ in 0..<50 { await Task.yield() }
-
-    second.fail(Unreadable())
-
-    do {
-      try await later.value
-      XCTFail("a failed load returned")
-    } catch let error as Unreadable {
-      XCTAssertEqual(error.errorDescription, "it is not readable")
-    }
-
-    XCTAssertEqual(fixture.controller.statusCenter.history.count, baseline, "the swap warned")
-  }
-
-  /// Catches a failed load that speaks after a later choice took its place. The load fails, and a
-  /// later choice starts before the earlier swap resumes. The earlier choice throws a
-  /// cancellation, and says nothing.
-  func testAFailureThatLandsAfterALaterChoiceStaysSilent() async throws {
-    let fixture = try WindowFixture()
-    defer { fixture.cleanUp() }
-
-    let applet = try XCTUnwrap(fixture.log.made.first)
-    let first = HeldAside(URL(fileURLWithPath: "/tmp/first.txt"))
-    let second = URL(fileURLWithPath: "/tmp/second.txt")
-
-    applet.beginsAside = { file, _ in file == first.file ? first.task : nil }
-
-    let earlier = Task { @MainActor in try await applet.replaceSource(withChosen: first.file) }
-
-    for _ in 0..<50 { await Task.yield() }
-
-    first.fail(Unreadable())
-
-    let later = Task { @MainActor in try await applet.replaceSource(withChosen: second) }
-
-    do {
-      try await earlier.value
-      XCTFail("a superseded choice returned")
-    } catch is CancellationError {
-    } catch {
-      XCTFail("a superseded choice threw \(error)")
-    }
-
-    try await later.value
-  }
-
-  /// Catches a cancelled choice that says its file could not be checked, since the withdrawn lookup
-  /// answers that way. The caller learns of the cancellation alone, and the pane changes nothing.
-  func testACancelledChoiceDuringItsLookupThrowsACancellation() async throws {
-    let looks = HeldLooks()
-    let applet = FakeApplet()
-    applet.directoryResolver = looks.resolver()
-
-    let call = Task { @MainActor in
-      try await applet.replaceSource(withChosen: URL(fileURLWithPath: "/synthetic/a.txt"))
-    }
-
-    await looks.waitForAsked(1)
-    call.cancel()
-
-    do {
-      try await call.value
-      XCTFail("a cancelled choice returned")
-    } catch is CancellationError {
-    } catch {
-      XCTFail("a cancelled choice threw \(error)")
-    }
-
-    XCTAssertTrue(applet.replacedSources.isEmpty)
-    XCTAssertNil(applet.sourceSwap.pending)
-  }
-
   // MARK: Start folder
 
   /// Catches a panel whose start folder is checked on the main thread, or that waits without bound.
@@ -548,7 +336,7 @@ final class SourceOpeningTests: XCTestCase {
   func testAFolderThatDoesNotAnswerOpensThePanelInHomeAndSaysSo() async throws {
     let gate = DirectoryGate()
     let host = RecordingHost()
-    let applet = FakeApplet()
+    let applet = AddingFakeApplet()
     applet.host = host
     applet.currentDirectory = "/synthetic/dead\u{1B}[31m"
     applet.directoryResolver = gate.resolver(home: "/synthetic/home")
@@ -570,12 +358,12 @@ final class SourceOpeningTests: XCTestCase {
     XCTAssertFalse(gate.checkedOnMainThread)
   }
 
-  /// Catches a pane that closed during the check and still gets a panel, or loses its source to a
-  /// file chosen for a pane that is gone. No panel opens, and no source is replaced.
-  func testAPaneThatClosedDuringTheCheckGetsNoPanelAndLosesNoSource() async throws {
+  /// Catches a pane that closed during the check and still gets a panel, or a tab for a file chosen
+  /// for a pane that is gone. No panel opens, and no tab is added.
+  func testAPaneThatClosedDuringTheCheckGetsNoPanelAndNoTab() async throws {
     let gate = DirectoryGate()
     let host = RecordingHost()
-    let applet = FakeApplet()
+    let applet = AddingFakeApplet()
     applet.host = host
     applet.currentDirectory = "/synthetic/slow"
     applet.directoryResolver = gate.resolver()
@@ -600,14 +388,14 @@ final class SourceOpeningTests: XCTestCase {
     _ = await call.value
 
     XCTAssertEqual(asked, 0, "a panel opened for a pane that closed")
-    XCTAssertTrue(applet.replacedSources.isEmpty)
+    XCTAssertEqual(applet.added, [])
   }
 
   /// Catches a second Open during the wait that starts a second wait and a second panel. One wait
   /// runs per pane, and the second request starts nothing.
   func testASecondOpenDuringTheWaitStartsNothing() async throws {
     let gate = DirectoryGate()
-    let applet = FakeApplet()
+    let applet = AddingFakeApplet()
     applet.currentDirectory = "/synthetic/slow"
     applet.directoryResolver = gate.resolver()
 

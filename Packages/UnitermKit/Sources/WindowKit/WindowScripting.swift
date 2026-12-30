@@ -1399,10 +1399,6 @@ public final class WindowScripting: ScriptWindowAPI {
     let sent = try sendTarget(target, caller: caller)
     let load: AsideLoad
 
-    // A program's content wins over a choice the user made that is still waiting. A viewer that adds
-    // a tab for each open never uses the swap, so a send must not touch its waiting opens.
-    if !(sent.applet is any TabAdding) { sent.source.sourceSwap.cancel() }
-
     do {
       load = try sent.source.replaceSource(
         withSent: file, startDirectory: sent.applet.currentDirectory ?? NSHomeDirectory(),

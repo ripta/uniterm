@@ -48,14 +48,8 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   /// Finds a tab's file again, through the lookup helpers in the app.
   let sources: SourceResolver
 
-  /// Required by the source-replacing contract. The pane never starts a swap, since every open
-  /// adds a tab.
-  public let sourceSwap = SourceSwap()
-
   /// The ordered adds of the user's opens.
   public let sourceAdds = SourceAdds()
-
-  public var shownSourceName: String? { selected.fileName }
 
   static let untitled = DataTab.untitled
 
@@ -669,7 +663,6 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
 
   public func close() {
     closed = true
-    sourceSwap.cancel()
     sourceAdds.cancel()
 
     container.tabBar.onSelect = nil

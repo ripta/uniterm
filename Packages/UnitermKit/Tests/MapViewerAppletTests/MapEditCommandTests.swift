@@ -985,9 +985,9 @@ final class MapEditCommandTests: XCTestCase {
     XCTAssertNil(add("trucks/2", to: applet).code, "the program stayed refused after the answer")
   }
 
-  /// Catches a program that brings back the discard question of opening another file by editing
-  /// while it is up. The edit is refused, and one Discard opens the file.
-  func testAProgramsEditWhileOpeningAnotherFileAsksIsRefused() async throws {
+  /// Catches a program that brings back the discard question of a sent file by editing while it is
+  /// up. The edit is refused, and one Discard opens the file.
+  func testAProgramsEditWhileASentFileAsksIsRefused() async throws {
     let scratch = try GeoScratch(self)
     let (applet, host) = try await unsavedPane(scratch)
     let next = try scratch.write("next.geojson", GeoFixtures.collection([stored("b/1", "B", 1, 1)]))
@@ -996,7 +996,7 @@ final class MapEditCommandTests: XCTestCase {
 
     var asked = host.questions.stream.makeAsyncIterator()
 
-    let swap = applet.replaceSource(withDropped: next)
+    let swap = try applet.replaceSource(withSent: next, startDirectory: scratch.url.path)
 
     await asked.next()
 
@@ -1007,7 +1007,7 @@ final class MapEditCommandTests: XCTestCase {
 
     host.pendingAnswer?.resume(returning: true)
     host.pendingAnswer = nil
-    await swap.value
+    _ = await swap.result
 
     XCTAssertEqual(host.confirmations.count, 1, "the question came back")
     XCTAssertEqual(try storedIDs(applet), ["b/1"])

@@ -49,12 +49,6 @@ final class MapTab: ViewerTab {
   private(set) var title = MapTab.untitled
   private(set) var segments: [AppletSegment] = []
 
-  var shownSourceName: String? {
-    guard fileFailure == nil else { return nil }
-
-    return record.path.map { ($0 as NSString).lastPathComponent }
-  }
-
   static let untitled = "Map"
 
   /// The bounds on a file the map reads and on a document the user edits. Tests replace it to reach

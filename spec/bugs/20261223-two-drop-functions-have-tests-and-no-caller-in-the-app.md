@@ -1,8 +1,9 @@
 # Two drop functions have tests and no caller in the app
 
-**Status:** open
+**Status:** fixed 2026-12-29
+**Fixed:** 2026-12-29
 **Observed:** 2026-12-23, by reading the code while writing hand checks
-**Estimate:** large; two open design decisions: how far the removal goes, and what each test goes through
+**Estimate:** large; no open design decisions. The user chose to remove everything the app cannot reach.
 
 ## Observed
 
@@ -76,3 +77,30 @@ the app cannot show.
    (UTERM-017 Decision Log). No viewer refuses a drop of several files since UTERM-062.
 2. For each test, retire it or move it to `addTabs(dropped:)` or `replaceSource(withSent:)`, by what it proves. Which
    tests already have a twin there was not checked.
+
+## Fix, 2026-12-29
+
+Removed what the app cannot reach, and moved or retired the tests that used it.
+
+- `SourceReplacing.swift`: `replaceSource(withDropped:)`, `replaceSource(withChosen:)`, `raiseRefusedDropBanner`,
+  `reportChosenLoadFailure`, `clearLoadFailure`, and the chosen swap under them are gone. So are the `sourceSwap` and
+  `shownSourceName` requirements, `SourceSwap.swift`, and `UncheckedSourceStart`. The pane-local Open is offered only
+  to an applet that adds a tab for each file, and the doc comments say a chosen or dropped file opens a tab.
+- The pane's banner stays, since the browser raises it for a dismissed dialog and a rebuilt tab. Its "file did not
+  open" and "drop refused" notices, the "Still showing" line, and the Choose Another button are gone, in
+  `LoadFailureNotice.swift`, `PaneFrameView.swift`, and `MainWindowController.swift`. The earlier note that the wider
+  removal "takes out the viewers' use of the failed-load banner" was right. The banner itself was never unreachable.
+- Tests: 22 are retired, each with a twin on the send path or proving only the removed code. The rest of the about 85
+  calls now go through `replaceSource(withSent:)`, the entry a program's send uses, which runs the same aside load.
+  The Open tests go through an applet that adds tabs.
+
+One bug turned up and is fixed in the same change. In the data viewer, a restore that waited behind a failed send
+cancelled the load that had already failed, so the pane posted no warning for the sent file.
+`testAFailedSendStillLetsAPendingStartRestoreTheOldFile` failed for that reason once it went through the send, and
+passes with the fix in `DataViewerApplet+Aside.swift`.
+
+Not touched: the pane-level `beginAsideLoad` and the two-argument `replaceSource(withSent:)`. The app calls the
+form that names a tab. Whether those two still have a caller in the app was not traced.
+
+Checked in the test VM: the full package suite, 9,327 tests with 50 skipped and no failure. The data, image, map, and
+text viewer UI classes, `FileOpenUITests`, and the browser's dismissed-dialog banner test passed.

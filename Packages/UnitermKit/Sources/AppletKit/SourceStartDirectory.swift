@@ -34,10 +34,3 @@ public enum SourceStartDirectory {
     }
   }
 }
-
-/// A chosen file whose start directory could not be learned.
-struct UncheckedSourceStart: LocalizedError {
-  let reason: String
-
-  var errorDescription: String? { "The file could not be checked. \(reason)" }
-}

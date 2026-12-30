@@ -47,26 +47,21 @@ final class PaneStripWrapTests: XCTestCase {
       strip.bounds.contains(label.frame), "the strip clips its label", file: file, line: line)
   }
 
-  /// Catches a refused drop's banner that cuts its sentence and its kept line in a narrow pane.
-  func testANarrowPanesBannerShowsItsWholeSentenceAndKeptLine() throws {
+  /// Catches a dismissed dialog's banner that cuts its sentence in a narrow pane.
+  func testANarrowPanesBannerShowsItsWholeSentence() throws {
     let (fixture, view) = try narrowPane()
     defer { fixture.cleanUp() }
 
-    view.loadFailure = LoadFailureNotice(
-      refusing: "Drop one file at a time. The text viewer shows one file in a pane.",
-      keptName: "first-note-with-a-longer-name.rtf")
+    view.loadFailure = LoadFailureNotice(dismissingDialogIn: "A tab with a longer name")
 
     assertShowsWhole(view.loadFailureLabel, in: view.loadFailureStrip)
-    assertShowsWhole(view.loadFailureKept, in: view.loadFailureStrip)
 
-    for button in [view.loadFailureChoose, view.loadFailureDismiss] {
-      XCTAssertTrue(view.loadFailureStrip.bounds.contains(button.frame), "the strip clips a button")
-
-      for label in [view.loadFailureLabel, view.loadFailureKept] {
-        XCTAssertFalse(
-          button.frame.intersects(label.frame), "\(button.title) covers \"\(label.stringValue)\"")
-      }
-    }
+    XCTAssertTrue(
+      view.loadFailureStrip.bounds.contains(view.loadFailureDismiss.frame),
+      "the strip clips its button")
+    XCTAssertFalse(
+      view.loadFailureDismiss.frame.intersects(view.loadFailureLabel.frame),
+      "the dismiss button covers the text")
     XCTAssertGreaterThanOrEqual(
       view.applet.view.frame.minY, view.loadFailureStrip.frame.maxY,
       "the taller banner covers the applet")

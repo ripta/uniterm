@@ -428,19 +428,15 @@ final class PaneFrameView: NSView {
   /// The exec strip's height for one line. It grows when its text wraps in a narrow pane.
   static let execStripHeight: CGFloat = 28
 
-  /// The host's banner across the pane's top, for a file the user chose that did not load, a drop
-  /// the pane refused, or a page dialog uniterm dismissed. It sits above the applet, which it pushes
-  /// down. It is never saved with the pane.
+  /// The host's banner across the pane's top, for a page dialog uniterm dismissed or a tab it
+  /// rebuilt. It sits above the applet, which it pushes down. It is never saved with the pane.
   let loadFailureStrip = NSView()
   private let loadFailureIcon = NSImageView()
   let loadFailureLabel = NSTextField(labelWithString: "")
-  let loadFailureKept = NSTextField(labelWithString: "")
-  let loadFailureChoose = NSButton(title: "Choose Another\u{2026}", target: nil, action: nil)
   let loadFailureDismiss = NSButton(title: "", target: nil, action: nil)
 
-  /// The banner's heights for one line of each. It grows when its text wraps in a narrow pane.
-  static let loadFailureHeight: CGFloat = 52
-  static let loadFailureHeightWithoutKept: CGFloat = 34
+  /// The banner's height for one line. It grows when its text wraps in a narrow pane.
+  static let loadFailureHeight: CGFloat = 34
 
   /// The height a wrapping label needs to show all of its text at `width`.
   private static func wrappedHeight(_ label: NSTextField, width: CGFloat) -> CGFloat {
@@ -459,15 +455,12 @@ final class PaneFrameView: NSView {
     label.maximumNumberOfLines = 0
   }
 
-  /// The failure the banner shows, or nil while it is hidden. Setting a new one replaces the old.
+  /// The notice the banner shows, or nil while it is hidden. Setting a new one replaces the old.
   var loadFailure: LoadFailureNotice? {
     didSet {
       if loadFailure != oldValue { refreshLoadFailure(announce: loadFailure != nil) }
     }
   }
-
-  /// Runs when the user presses Choose Another.
-  var onChooseAnother: (() -> Void)?
 
   /// Asks VoiceOver to read a banner as it appears, ahead of what it was reading. A test reads what
   /// would be said, and by which element.
@@ -699,48 +692,23 @@ final class PaneFrameView: NSView {
     return loadFailureMetrics(width: Self.appletFrame(in: bounds).width).height
   }
 
-  /// How the banner lays out at a strip `width`. A wide banner keeps Choose Another at its trailing
-  /// end beside the text. A narrow one gives the text the width and puts the button on a row
-  /// under it, since a column beside the text would leave a few words to a line. A banner that
-  /// offers no other file gives the text the button's room too.
+  /// How the banner lays out at a strip `width`: the text takes the room beside the icon and the
+  /// dismiss button, and the banner grows with the lines the text needs.
   private struct LoadFailureMetrics {
-    var stacked: Bool
     var textWidth: CGFloat
-    var chooseWidth: CGFloat
     var label: CGFloat
-    var kept: CGFloat
     var height: CGFloat
   }
 
   private static let loadFailureTextX: CGFloat = 32
   private static let loadFailureDismissSize: CGFloat = 22
-  private static let loadFailureChooseWidth: CGFloat = 130
-
-  /// The narrowest text column the banner keeps beside its button before it stacks them.
-  private static let loadFailureSideTextMinimum: CGFloat = 200
 
   private func loadFailureMetrics(width: CGFloat) -> LoadFailureMetrics {
-    let dismiss = Self.loadFailureDismissSize
-    let offersAnotherFile = loadFailure?.offersAnotherFile ?? true
-    let button = offersAnotherFile ? Self.loadFailureChooseWidth + 10 : 0
-    let sideText = width - Self.loadFailureTextX - dismiss - button - 14
-    let stacked = offersAnotherFile && sideText < Self.loadFailureSideTextMinimum
-    let textWidth = max(0, stacked ? width - Self.loadFailureTextX - dismiss - 14 : sideText)
-    let chooseWidth =
-      stacked
-      ? min(max(0, width - Self.loadFailureTextX - 8), loadFailureChoose.fittingSize.width)
-      : Self.loadFailureChooseWidth
-
+    let textWidth = max(0, width - Self.loadFailureTextX - Self.loadFailureDismissSize - 14)
     let label = max(16, Self.wrappedHeight(loadFailureLabel, width: textWidth))
-    let hasKept = loadFailure?.keptName != nil
-    let kept = hasKept ? max(15, Self.wrappedHeight(loadFailureKept, width: textWidth)) : 0
-    let text = hasKept ? label + 4 + kept : label
-    let minimum = hasKept ? Self.loadFailureHeight : Self.loadFailureHeightWithoutKept
-    let needed = stacked ? 8 + text + 8 + 22 + 8 : (hasKept ? 8 + text + 9 : 9 + text + 9)
 
     return LoadFailureMetrics(
-      stacked: stacked, textWidth: textWidth, chooseWidth: chooseWidth, label: label, kept: kept,
-      height: max(minimum, needed))
+      textWidth: textWidth, label: label, height: max(Self.loadFailureHeight, 9 + label + 9))
   }
 
   /// The exec strip's height at the pane's current width: one line, or as many as its text needs.
@@ -806,7 +774,6 @@ final class PaneFrameView: NSView {
     loadFailureStrip.isHidden = true
     loadFailureStrip.setAccessibilityElement(true)
     loadFailureStrip.setAccessibilityRole(.group)
-    loadFailureStrip.setAccessibilityLabel("File did not open")
     loadFailureStrip.setAccessibilityIdentifier("pane-load-failure-\(paneID)")
 
     loadFailureIcon.image = NSImage(
@@ -817,16 +784,6 @@ final class PaneFrameView: NSView {
     Self.wrap(loadFailureLabel)
     loadFailureLabel.setAccessibilityIdentifier("pane-load-failure-text-\(paneID)")
 
-    loadFailureKept.font = .systemFont(ofSize: 11)
-    Self.wrap(loadFailureKept)
-    loadFailureKept.setAccessibilityIdentifier("pane-load-failure-kept-\(paneID)")
-
-    loadFailureChoose.controlSize = .small
-    loadFailureChoose.bezelStyle = .push
-    loadFailureChoose.target = self
-    loadFailureChoose.action = #selector(chooseAnotherAfterFailure)
-    loadFailureChoose.setAccessibilityIdentifier("pane-load-failure-choose-\(paneID)")
-
     loadFailureDismiss.isBordered = false
     loadFailureDismiss.image = NSImage(
       systemSymbolName: "xmark", accessibilityDescription: "Dismiss")
@@ -836,9 +793,7 @@ final class PaneFrameView: NSView {
     loadFailureDismiss.setAccessibilityLabel("Dismiss")
     loadFailureDismiss.setAccessibilityIdentifier("pane-load-failure-dismiss-\(paneID)")
 
-    for view in [
-      loadFailureIcon, loadFailureLabel, loadFailureKept, loadFailureChoose, loadFailureDismiss,
-    ] {
+    for view in [loadFailureIcon, loadFailureLabel, loadFailureDismiss] {
       loadFailureStrip.addSubview(view)
     }
 
@@ -856,36 +811,14 @@ final class PaneFrameView: NSView {
     let dismiss = Self.loadFailureDismissSize
     let textX = Self.loadFailureTextX
     let metrics = loadFailureMetrics(width: width)
-    let hasKept = loadFailure?.keptName != nil
 
-    // The strip is not flipped, so its y axis runs up. Offsets below are measured from its top.
-    // A wide banner centers its icon and buttons. A stacked one lines the icon and the dismiss up
-    // with the first line, and puts Choose Another under the text.
-    if metrics.stacked {
-      let firstLine = height - 8 - 8
-
-      loadFailureIcon.frame = NSRect(x: 8, y: firstLine - 8, width: 18, height: 16)
-      loadFailureDismiss.frame = NSRect(
-        x: width - dismiss - 6, y: firstLine - dismiss / 2, width: dismiss, height: dismiss)
-      loadFailureChoose.frame = NSRect(
-        x: textX - 6, y: 8, width: metrics.chooseWidth, height: 22)
-    } else {
-      loadFailureIcon.frame = NSRect(x: 8, y: (height - 16) / 2, width: 18, height: 16)
-      loadFailureDismiss.frame = NSRect(
-        x: width - dismiss - 6, y: (height - dismiss) / 2, width: dismiss, height: dismiss)
-      loadFailureChoose.frame = NSRect(
-        x: width - dismiss - metrics.chooseWidth - 14, y: (height - 22) / 2,
-        width: metrics.chooseWidth, height: 22)
-    }
-
-    // Without a kept line a wide banner's one line sits in the middle.
-    let labelTop = hasKept || metrics.stacked ? height - 8 : (height + metrics.label) / 2
-
+    // The strip is not flipped, so its y axis runs up. The icon, the text, and the dismiss button
+    // sit in its middle.
+    loadFailureIcon.frame = NSRect(x: 8, y: (height - 16) / 2, width: 18, height: 16)
+    loadFailureDismiss.frame = NSRect(
+      x: width - dismiss - 6, y: (height - dismiss) / 2, width: dismiss, height: dismiss)
     loadFailureLabel.frame = NSRect(
-      x: textX, y: labelTop - metrics.label, width: metrics.textWidth, height: metrics.label)
-    loadFailureKept.frame = NSRect(
-      x: textX, y: loadFailureLabel.frame.minY - 4 - metrics.kept, width: metrics.textWidth,
-      height: metrics.kept)
+      x: textX, y: (height - metrics.label) / 2, width: metrics.textWidth, height: metrics.label)
   }
 
   private func refreshLoadFailure(announce: Bool) {
@@ -900,42 +833,26 @@ final class PaneFrameView: NSView {
     loadFailureStrip.isHidden = false
 
     switch notice.cause {
-    case .failed: loadFailureStrip.setAccessibilityLabel("File did not open")
-    case .refused: loadFailureStrip.setAccessibilityLabel("Drop refused")
     case .dialogDismissed: loadFailureStrip.setAccessibilityLabel("Dialog dismissed")
     case .tabRebuilt: loadFailureStrip.setAccessibilityLabel("Tab rebuilt")
     }
 
-    loadFailureChoose.isHidden = !notice.offersAnotherFile
-
     loadFailureLabel.stringValue = notice.text
     loadFailureLabel.toolTip = notice.text
-    loadFailureKept.stringValue = notice.keptLine ?? ""
-    loadFailureKept.isHidden = notice.keptLine == nil
-    loadFailureStrip.setAccessibilityValue(
-      [notice.text, notice.keptLine].compactMap { $0 }.joined(separator: " "))
+    loadFailureStrip.setAccessibilityValue(notice.text)
     paintLoadFailure()
     applet.view.frame = innerFrame
     layoutLoadFailureStrip()
     layoutCapturePill()
 
-    if announce {
-      postAnnouncement(
-        Self.announcementElement,
-        [notice.text, notice.keptLine].compactMap { $0 }.joined(separator: " "))
-    }
+    if announce { postAnnouncement(Self.announcementElement, notice.text) }
   }
 
   private func paintLoadFailure() {
     loadFailureStrip.layer?.backgroundColor = palette[.surface0].cgColor
     loadFailureIcon.contentTintColor = palette[.yellow].nsColor
     loadFailureLabel.textColor = palette[.text].nsColor
-    loadFailureKept.textColor = palette[.subtext1].nsColor
     loadFailureDismiss.contentTintColor = palette[.subtext1].nsColor
-  }
-
-  @objc private func chooseAnotherAfterFailure() {
-    onChooseAnother?()
   }
 
   @objc private func dismissLoadFailure() {

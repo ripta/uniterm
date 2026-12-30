@@ -312,14 +312,6 @@ extension ImageTab {
     try pane!.replaceSource(with: file, startDirectory: startDirectory)
   }
 
-  func replaceSource(withDropped file: URL) -> Task<Void, Never> {
-    pane!.replaceSource(withDropped: file)
-  }
-
-  func replaceSource(withChosen file: URL) async throws {
-    try await pane!.replaceSource(withChosen: file)
-  }
-
   @discardableResult
   func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad {
     try pane!.replaceSource(withSent: file, startDirectory: startDirectory)
@@ -328,8 +320,6 @@ extension ImageTab {
   var runningLabels: [String] { pane!.runningLabels }
 
   var programTabOpenRefusal: String { pane!.programTabOpenRefusal }
-
-  var sourceSwap: SourceSwap { pane!.sourceSwap }
 
   var commandSchema: AppletCommandSchema { pane!.commandSchema }
 

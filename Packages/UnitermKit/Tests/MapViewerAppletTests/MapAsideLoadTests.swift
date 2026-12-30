@@ -91,7 +91,7 @@ actor ReadHold {
   }
 }
 
-/// A chosen or sent map file loads beside the file the pane shows, and the pane swaps only once
+/// A sent map file loads beside the file the pane shows, and the pane swaps only once
 /// the new file has parsed.
 @MainActor
 final class MapAsideLoadTests: XCTestCase {
@@ -135,13 +135,14 @@ final class MapAsideLoadTests: XCTestCase {
 
   // MARK: Reads
 
-  /// Catches a chosen map file that is read twice, once by a check and once by the load. The file
+  /// Catches a sent map file that is read twice, once by a check and once by the load. The file
   /// is read once, and the pane shows its pins.
-  func testAChosenFileIsReadOnce() async throws {
+  func testASentFileIsReadOnce() async throws {
     let pane = try await pane()
     let next = try write(pane, "b.geojson", label: "B")
 
-    await pane.applet.replaceSource(withDropped: next).value
+    _ = await (try pane.applet.replaceSource(withSent: next, startDirectory: pane.scratch.url.path))
+      .result
 
     XCTAssertEqual(pane.script.reads(of: "b.geojson"), 1)
     XCTAssertEqual(pane.applet.filePinsShown.map(\.label), ["B"])
@@ -157,7 +158,8 @@ final class MapAsideLoadTests: XCTestCase {
 
     pane.script.failAfterTheFirstRead(of: "late.geojson")
 
-    await pane.applet.replaceSource(withDropped: late).value
+    _ = await (try pane.applet.replaceSource(withSent: late, startDirectory: pane.scratch.url.path))
+      .result
     await pane.applet.opening?.value
 
     let path = try MapViewerDescription.decode(pane.applet.describe()).path
@@ -191,7 +193,8 @@ final class MapAsideLoadTests: XCTestCase {
 
     let bad = try pane.scratch.write("broken.geojson", #"{ "type": "FeatureCollection", "#)
 
-    await applet.replaceSource(withDropped: bad).value
+    _ = await (try applet.replaceSource(withSent: bad, startDirectory: pane.scratch.url.path))
+      .result
 
     XCTAssertEqual(applet.document, edited)
     XCTAssertTrue(applet.isDirty)
@@ -225,7 +228,7 @@ final class MapAsideLoadTests: XCTestCase {
 
     pane.host.answer = true
 
-    let swap = pane.applet.replaceSource(withDropped: next)
+    let swap = try pane.applet.replaceSource(withSent: next, startDirectory: pane.scratch.url.path)
     await settle()
 
     pane.applet.addPin(at: GeoCoordinate(latitude: 2, longitude: 2))
@@ -234,7 +237,7 @@ final class MapAsideLoadTests: XCTestCase {
     XCTAssertTrue(pane.host.confirmations.isEmpty, "the question came before the parse ended")
 
     await hold.open()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertEqual(pane.host.confirmations.count, 1)
     XCTAssertEqual(pane.applet.filePinsShown.map(\.label), ["B"])
@@ -243,7 +246,7 @@ final class MapAsideLoadTests: XCTestCase {
   /// Catches an answer to an earlier choice's question that still opens the earlier file. A second
   /// choice made while the first one's question is up makes that answer do nothing. The pane shows
   /// the second file once its own question is answered.
-  func testASecondChoiceMakesTheEarlierAnswerDoNothing() async throws {
+  func testASecondSendMakesTheEarlierAnswerDoNothing() async throws {
     let pane = try await pane()
     let first = try write(pane, "b.geojson", label: "B")
     let second = try write(pane, "c.geojson", label: "C")
@@ -257,11 +260,13 @@ final class MapAsideLoadTests: XCTestCase {
     // machine. The host signals each question as it is asked.
     var questions = pane.host.questions.stream.makeAsyncIterator()
 
-    let earlier = pane.applet.replaceSource(withDropped: first)
+    let earlier = try pane.applet.replaceSource(
+      withSent: first, startDirectory: pane.scratch.url.path)
     await questions.next()
     XCTAssertEqual(pane.host.confirmations.count, 1, "the first choice never asked")
 
-    let later = pane.applet.replaceSource(withDropped: second)
+    let later = try pane.applet.replaceSource(
+      withSent: second, startDirectory: pane.scratch.url.path)
     await settle()
 
     pane.host.pendingAnswer?.resume(returning: true)
@@ -276,8 +281,8 @@ final class MapAsideLoadTests: XCTestCase {
 
     pane.host.pendingAnswer?.resume(returning: true)
     pane.host.pendingAnswer = nil
-    await later.value
-    await earlier.value
+    _ = await later.result
+    _ = await earlier.result
 
     XCTAssertEqual(pane.applet.filePinsShown.map(\.label), ["C"])
     XCTAssertEqual(pane.host.confirmations.count, 2)
@@ -286,7 +291,7 @@ final class MapAsideLoadTests: XCTestCase {
   /// Catches a superseded discard question that stays on the window. The earlier choice's question
   /// carries a lifetime, and a later choice ends it, so the host takes the sheet down. Without the
   /// lifetime the user answers a question that no longer means anything.
-  func testASecondChoiceEndsTheEarlierQuestionAndTheNewOneStaysLive() async throws {
+  func testASecondSendEndsTheEarlierQuestionAndTheNewOneStaysLive() async throws {
     let pane = try await pane()
     let first = try write(pane, "b.geojson", label: "B")
     let second = try write(pane, "c.geojson", label: "C")
@@ -297,7 +302,8 @@ final class MapAsideLoadTests: XCTestCase {
 
     var questions = pane.host.questions.stream.makeAsyncIterator()
 
-    let earlier = pane.applet.replaceSource(withDropped: first)
+    let earlier = try pane.applet.replaceSource(
+      withSent: first, startDirectory: pane.scratch.url.path)
     await questions.next()
 
     let earlierLifetime = try XCTUnwrap(
@@ -305,7 +311,8 @@ final class MapAsideLoadTests: XCTestCase {
 
     XCTAssertFalse(earlierLifetime.hasEnded)
 
-    let later = pane.applet.replaceSource(withDropped: second)
+    let later = try pane.applet.replaceSource(
+      withSent: second, startDirectory: pane.scratch.url.path)
     await questions.next()
 
     XCTAssertTrue(earlierLifetime.hasEnded, "the later choice left the earlier question up")
@@ -316,14 +323,14 @@ final class MapAsideLoadTests: XCTestCase {
 
     pane.host.pendingAnswer?.resume(returning: false)
     pane.host.pendingAnswer = nil
-    await later.value
-    await earlier.value
+    _ = await later.result
+    _ = await earlier.result
   }
 
   /// Catches a discard question for Clear File Pins that outlives the pane or a later choice. The
   /// question carries a lifetime that closing the pane ends. A file chosen meanwhile ends it too,
   /// so a late Discard cannot clear the file that replaced it.
-  func testTheClearFileQuestionEndsWhenThePaneClosesOrAFileIsChosen() async throws {
+  func testTheClearFileQuestionEndsWhenThePaneClosesOrAFileIsSent() async throws {
     let pane = try await pane()
     let next = try write(pane, "b.geojson", label: "B")
 
@@ -341,7 +348,7 @@ final class MapAsideLoadTests: XCTestCase {
 
     XCTAssertFalse(clearing.hasEnded)
 
-    let swap = pane.applet.replaceSource(withDropped: next)
+    let swap = try pane.applet.replaceSource(withSent: next, startDirectory: pane.scratch.url.path)
 
     await questions.next()
 
@@ -349,7 +356,7 @@ final class MapAsideLoadTests: XCTestCase {
 
     pane.host.pendingAnswer?.resume(returning: false)
     pane.host.pendingAnswer = nil
-    await swap.value
+    _ = await swap.result
     await pane.applet.asking?.value
 
     pane.applet.clearFile()
@@ -378,7 +385,7 @@ final class MapAsideLoadTests: XCTestCase {
     let hold = pane.script.hold("b.geojson")
     let opening = "Opening b.geojson"
 
-    let swap = pane.applet.replaceSource(withDropped: next)
+    let swap = try pane.applet.replaceSource(withSent: next, startDirectory: pane.scratch.url.path)
     await settle()
 
     XCTAssertEqual(pane.applet.filePinsShown.map(\.label), ["A"])
@@ -386,7 +393,7 @@ final class MapAsideLoadTests: XCTestCase {
     XCTAssertEqual(try MapViewerDescription.decode(pane.applet.describe()).path, pane.good.path)
 
     await hold.open()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertEqual(pane.applet.filePinsShown.map(\.label), ["B"])
     XCTAssertFalse(pane.applet.segments.contains { $0.text == opening })
@@ -398,13 +405,13 @@ final class MapAsideLoadTests: XCTestCase {
     let bad = try pane.scratch.write("broken.geojson", "{")
     let hold = pane.script.hold("broken.geojson")
 
-    let swap = pane.applet.replaceSource(withDropped: bad)
+    let swap = try pane.applet.replaceSource(withSent: bad, startDirectory: pane.scratch.url.path)
     await settle()
 
     XCTAssertTrue(pane.applet.segments.contains { $0.text == "Opening broken.geojson" })
 
     await hold.open()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertFalse(pane.applet.segments.contains { $0.text?.hasPrefix("Opening") == true })
     XCTAssertEqual(warnings(pane, mentioning: "broken.geojson").count, 1)
@@ -417,7 +424,7 @@ final class MapAsideLoadTests: XCTestCase {
     let next = try write(pane, "b.geojson", label: "B")
     let hold = pane.script.hold("b.geojson")
 
-    let swap = pane.applet.replaceSource(withDropped: next)
+    let swap = try pane.applet.replaceSource(withSent: next, startDirectory: pane.scratch.url.path)
     await settle()
 
     try Data(GeoFixtures.collection([GeoFixtures.point("A2", 1, 1)]).utf8).write(to: pane.good)
@@ -426,7 +433,7 @@ final class MapAsideLoadTests: XCTestCase {
     await pane.applet.opening?.value
 
     await hold.open()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertEqual(pane.applet.filePinsShown.map(\.label), ["B"])
     XCTAssertEqual(try MapViewerDescription.decode(pane.applet.describe()).path, next.path)
@@ -440,13 +447,13 @@ final class MapAsideLoadTests: XCTestCase {
     let hold = pane.script.hold("b.geojson")
     let posts = pane.host.sent.count
 
-    let swap = pane.applet.replaceSource(withDropped: next)
+    let swap = try pane.applet.replaceSource(withSent: next, startDirectory: pane.scratch.url.path)
     await settle()
 
     pane.applet.close()
 
     await hold.open()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertEqual(pane.applet.filePinsShown.map(\.label), ["A"])
     XCTAssertEqual(pane.host.sent.count, posts)

@@ -86,7 +86,7 @@ final class ImageAsideRecoveryTests: XCTestCase {
 
     let bad = try ImageFixtures.write(ImageFixtures.fault("crash"), named: "crash.png", in: folder)
 
-    await applet.replaceSource(withDropped: bad).value
+    _ = await (try applet.replaceSource(withSent: bad, startDirectory: folder.path)).result
 
     XCTAssertEqual(applet.shot?.name, "big.png")
 

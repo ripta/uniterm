@@ -8,7 +8,7 @@ import XCTest
 
 @testable import ImageViewerApplet
 
-/// A file the user chooses or a program sends loads beside the image on screen. The pane swaps at
+/// A file a program sends loads beside the image on screen. The pane swaps at
 /// the file's first decoded frame, or at a folder's first image. A file that fails keeps the old
 /// image, the saved description, and everything waiting on them, and says why on the status bar.
 @MainActor
@@ -67,49 +67,7 @@ final class ImageAsideLoadTests: XCTestCase {
     XCTAssertFalse(applet.segments.contains { ($0.text ?? "").hasPrefix("Opening") }, line: line)
   }
 
-  // MARK: A chosen file
-
-  /// Catches a chosen file that passes the open check and fails its decode taking the old image
-  /// and its saved path. The pane keeps the image, the description, and the title, and the status
-  /// bar names the file that did not open.
-  func testAChosenFileThatFailsItsDecodeKeepsTheOldImageAndWarns() async throws {
-    let (applet, host, good) = try await paneShowing()
-    let bad = try ImageFixtures.write(damagedPNG, named: "bad.png", in: folder)
-
-    await applet.replaceSource(withDropped: bad).value
-
-    try assertStillShows(applet, good)
-    XCTAssertEqual(warnings(host, mentioning: "bad.png").count, 1, "\(host.sent)")
-  }
-
-  /// Catches a chosen swap that answers as if the file opened. The swap the pane's Open awaits
-  /// throws why the file did not load, and the pane still shows the old image.
-  func testTheChosenSwapThrowsWhyTheFileDidNotLoad() async throws {
-    let (applet, _, good) = try await paneShowing()
-    let bad = try ImageFixtures.write(damagedPNG, named: "bad.png", in: folder)
-
-    do {
-      try await applet.replaceSource(withChosen: bad)
-      XCTFail("a file that does not decode was reported as shown")
-    } catch is CancellationError {
-      XCTFail("a failure was reported as a cancel")
-    } catch {}
-
-    try assertStillShows(applet, good)
-  }
-
-  /// Catches a file that opens and decodes losing to the old image, or a swap that never lands.
-  /// The new image shows, the description names it, and the status bar carries no opening segment.
-  func testAChosenFileThatDecodesReplacesTheOldImage() async throws {
-    let (applet, host, _) = try await paneShowing()
-    let next = try ImageFixtures.write(
-      ImageFixtures.png(width: 120, height: 60), named: "next.png", in: folder)
-
-    try await applet.replaceSource(withChosen: next)
-
-    try assertStillShows(applet, next, size: "120 \u{00D7} 60")
-    XCTAssertTrue(warnings(host, mentioning: "next.png").isEmpty)
-  }
+  // MARK: A file that fails or takes long
 
   /// Catches a decoder that crashes on the new file taking the old image with it. The helper dies
   /// during the aside decode. The image on screen stays, and the warning says the decoder stopped.
@@ -117,7 +75,7 @@ final class ImageAsideLoadTests: XCTestCase {
     let (applet, host, good) = try await paneShowing()
     let bad = try ImageFixtures.write(ImageFixtures.fault("crash"), named: "crash.png", in: folder)
 
-    await applet.replaceSource(withDropped: bad).value
+    _ = await (try applet.replaceSource(withSent: bad, startDirectory: folder.path)).result
 
     try assertStillShows(applet, good)
 
@@ -136,7 +94,7 @@ final class ImageAsideLoadTests: XCTestCase {
       settings: Harness.settings(timeBound: .milliseconds(400)))
     let slow = try ImageFixtures.write(ImageFixtures.fault("spin"), named: "slow.png", in: folder)
 
-    await applet.replaceSource(withDropped: slow).value
+    _ = await (try applet.replaceSource(withSent: slow, startDirectory: folder.path)).result
 
     try assertStillShows(applet, good)
 
@@ -154,7 +112,7 @@ final class ImageAsideLoadTests: XCTestCase {
     let (applet, _, good) = try await paneShowing(
       settings: Harness.settings(timeBound: .milliseconds(1500)))
     let slow = try ImageFixtures.write(ImageFixtures.fault("spin"), named: "slow.png", in: folder)
-    let swap = applet.replaceSource(withDropped: slow)
+    let swap = try applet.replaceSource(withSent: slow, startDirectory: folder.path)
 
     let named = await Harness.eventually {
       applet.segments.contains { $0.text == "Opening slow.png" }
@@ -165,34 +123,9 @@ final class ImageAsideLoadTests: XCTestCase {
     XCTAssertEqual(applet.title, good.lastPathComponent)
     XCTAssertEqual(try ImageViewerDescription.decode(applet.describe()).path, good.path)
 
-    await swap.value
+    _ = await swap.result
 
     XCTAssertFalse(applet.segments.contains { ($0.text ?? "").hasPrefix("Opening") })
-  }
-
-  /// Catches an earlier choice that still speaks, or still wins, after a later one. The first file
-  /// is still decoding when the second is chosen. The first says nothing, and the second shows.
-  ///
-  /// Cost: the first decode must really be running when the second arrives, so it waits 800 ms.
-  func testALaterChoiceSupersedesAnEarlierOneWithoutAWarning() async throws {
-    let (applet, host, _) = try await paneShowing()
-    let slow = try ImageFixtures.write(
-      ImageFixtures.fault("slow:800"), named: "slow.png", in: folder)
-    let next = try ImageFixtures.write(
-      ImageFixtures.png(width: 90, height: 30), named: "next.png", in: folder)
-    let first = applet.replaceSource(withDropped: slow)
-
-    let started = await Harness.eventually {
-      applet.segments.contains { $0.text == "Opening slow.png" }
-    }
-
-    XCTAssertTrue(started)
-
-    try await applet.replaceSource(withChosen: next)
-    await first.value
-
-    try assertStillShows(applet, next, size: "90 \u{00D7} 30")
-    XCTAssertTrue(warnings(host, mentioning: "slow.png").isEmpty, "\(host.sent)")
   }
 
   /// Catches a pane that closes while a file decodes and then posts about it, or keeps the aside
@@ -203,7 +136,7 @@ final class ImageAsideLoadTests: XCTestCase {
     let (applet, host, _) = try await paneShowing(
       settings: Harness.settings(timeBound: .seconds(30)))
     let slow = try ImageFixtures.write(ImageFixtures.fault("spin"), named: "slow.png", in: folder)
-    let swap = applet.replaceSource(withDropped: slow)
+    let swap = try applet.replaceSource(withSent: slow, startDirectory: folder.path)
 
     let started = await Harness.eventually {
       applet.segments.contains { $0.text == "Opening slow.png" }
@@ -214,7 +147,7 @@ final class ImageAsideLoadTests: XCTestCase {
     let before = host.sent.count
 
     applet.close()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertEqual(host.sent.count, before, "\(host.sent)")
     XCTAssertNil(applet.aside)
@@ -230,7 +163,7 @@ final class ImageAsideLoadTests: XCTestCase {
 
     try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
 
-    await applet.replaceSource(withDropped: empty).value
+    _ = await (try applet.replaceSource(withSent: empty, startDirectory: folder.path)).result
 
     try assertStillShows(applet, good)
     XCTAssertEqual(warnings(host, mentioning: "empty").count, 1, "\(host.sent)")
@@ -256,7 +189,7 @@ final class ImageAsideLoadTests: XCTestCase {
       try ImageFixtures.write(ImageFixtures.png(width: 64, height: 32), named: name, in: pictures)
     }
 
-    let swap = applet.replaceSource(withDropped: pictures)
+    let swap = try applet.replaceSource(withSent: pictures, startDirectory: folder.path)
 
     let shown = await Harness.eventually { applet.phase == .showing }
 
@@ -265,7 +198,7 @@ final class ImageAsideLoadTests: XCTestCase {
     XCTAssertEqual(try ImageViewerDescription.decode(applet.describe()).path, pictures.path)
 
     gate.release()
-    await swap.value
+    _ = await swap.result
   }
 
   // MARK: A sent file

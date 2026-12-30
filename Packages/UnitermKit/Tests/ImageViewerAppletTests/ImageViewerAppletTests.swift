@@ -98,9 +98,9 @@ final class ImageViewerAppletTests: XCTestCase {
     XCTAssertFalse(applet.isRunningSomething)
   }
 
-  /// Catches an Open in This Pane that drops the pane's image when the chosen file is not an
-  /// image. The pane keeps showing its image and its saved path, and the status bar names the file.
-  func testAFailedOpenInThisPaneKeepsTheOldImageAndWarns() async throws {
+  /// Catches a send that drops the pane's image when the sent file is not an image. The pane keeps
+  /// showing its image and its saved path, and the status bar names the file.
+  func testASentFileThatIsNotAnImageKeepsTheOldImageAndWarns() async throws {
     let good = try ImageFixtures.write(
       ImageFixtures.png(width: 400, height: 200), named: "shot.png", in: folder)
     let bad = folder.appendingPathComponent("notes.txt")
@@ -112,7 +112,7 @@ final class ImageViewerAppletTests: XCTestCase {
     let opened = await showing(applet)
     XCTAssertTrue(opened)
 
-    await applet.replaceSource(withDropped: bad).value
+    _ = await (try applet.replaceSource(withSent: bad, startDirectory: folder.path)).result
 
     XCTAssertEqual(applet.phase, .showing)
     XCTAssertEqual(applet.title, "shot.png")
@@ -139,7 +139,7 @@ final class ImageViewerAppletTests: XCTestCase {
     let opened = await showing(applet)
     XCTAssertTrue(opened)
 
-    await applet.replaceSource(withDropped: damaged).value
+    _ = await (try applet.replaceSource(withSent: damaged, startDirectory: folder.path)).result
 
     await expectEventually("no warning arrived: \(host.sent)") {
       host.sent.contains {

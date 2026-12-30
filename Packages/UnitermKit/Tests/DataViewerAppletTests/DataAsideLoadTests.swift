@@ -130,7 +130,7 @@ final class LoadScript: @unchecked Sendable {
   }
 }
 
-/// A file the user chooses or a program sends loads beside the table on screen. The new table shows
+/// A file a program sends loads beside the table on screen. The new table shows
 /// at its first rows and streams the rest, and a failure puts the old table back. The loads are
 /// scripted through the session's reader, so each test holds one at a chosen point. The waits poll
 /// the applet's own state, as the applet tests do.
@@ -207,7 +207,8 @@ final class DataAsideLoadTests: XCTestCase {
     let applet = rig.applet
     let oldSession = applet.session
 
-    let swap = applet.replaceSource(withDropped: new)
+    let swap = try applet.replaceSource(
+      withSent: new, startDirectory: new.deletingLastPathComponent().path)
 
     let shown = await eventually { applet.title == "b.csv" }
     XCTAssertTrue(shown)
@@ -224,7 +225,7 @@ final class DataAsideLoadTests: XCTestCase {
     XCTAssertFalse(applet.segments.contains { ($0.text ?? "").hasPrefix("Opening") })
 
     await gate.release()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertTrue(applet.session.phase == .loaded)
     XCTAssertEqual(try savedPath(applet), new.path)
@@ -242,7 +243,8 @@ final class DataAsideLoadTests: XCTestCase {
     let gate = rig.script.holds("b.csv")
     let applet = rig.applet
 
-    let swap = applet.replaceSource(withDropped: new)
+    let swap = try applet.replaceSource(
+      withSent: new, startDirectory: new.deletingLastPathComponent().path)
 
     let opening = await eventually {
       applet.segments.contains { $0.text == "Opening b.csv" }
@@ -252,7 +254,7 @@ final class DataAsideLoadTests: XCTestCase {
     XCTAssertEqual(applet.session.snapshot.rowCount, 3)
 
     await gate.release()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertFalse(applet.segments.contains { ($0.text ?? "").hasPrefix("Opening") })
     XCTAssertEqual(applet.title, "b.csv")
@@ -265,13 +267,14 @@ final class DataAsideLoadTests: XCTestCase {
     let new = try choose("b.csv", "x\n1\n2\n", in: rig)
     let gate = rig.script.streams("b.csv", ending: .stopsWithRows)
 
-    let swap = rig.applet.replaceSource(withDropped: new)
+    let swap = try rig.applet.replaceSource(
+      withSent: new, startDirectory: new.deletingLastPathComponent().path)
 
     let shown = await eventually { rig.applet.title == "b.csv" }
     XCTAssertTrue(shown)
 
     await gate.release()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertEqual(rig.applet.session.phase, .stoppedAtBudget)
     XCTAssertEqual(try savedPath(rig.applet), new.path)
@@ -310,14 +313,15 @@ final class DataAsideLoadTests: XCTestCase {
     let gate = rig.script.streams(
       "b.json", ending: .fails(.invalidJSON(path: new.path, reason: "it ends early", line: 0)))
 
-    let swap = applet.replaceSource(withDropped: new)
+    let swap = try applet.replaceSource(
+      withSent: new, startDirectory: new.deletingLastPathComponent().path)
 
     let shown = await eventually { applet.title == "b.json" }
     XCTAssertTrue(shown)
     XCTAssertEqual(clip.bounds.origin.y, restingOrigin)
 
     await gate.release()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertTrue(applet.session === oldSession)
     XCTAssertEqual(applet.title, "a.csv")
@@ -352,7 +356,8 @@ final class DataAsideLoadTests: XCTestCase {
     let new = try choose("b.csv", "id,note\n1,hello\n", in: rig)
     let gate = rig.script.streams("b.csv", ending: .fails(.unreadable(path: new.path, reason: "x")))
 
-    let swap = applet.replaceSource(withDropped: new)
+    let swap = try applet.replaceSource(
+      withSent: new, startDirectory: new.deletingLastPathComponent().path)
 
     let shown = await eventually { applet.title == "b.csv" }
     XCTAssertTrue(shown)
@@ -364,7 +369,7 @@ final class DataAsideLoadTests: XCTestCase {
     XCTAssertNotNil(applet.valuePopover)
 
     await gate.release()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertNil(applet.valuePopover, "the new table's popover stayed over the old table")
   }
@@ -382,7 +387,8 @@ final class DataAsideLoadTests: XCTestCase {
     let applet = rig.applet
     let oldSession = applet.session
 
-    _ = applet.replaceSource(withDropped: new)
+    _ = try applet.replaceSource(
+      withSent: new, startDirectory: new.deletingLastPathComponent().path)
 
     let waiting = await eventually { applet.aside != nil }
     XCTAssertTrue(waiting)
@@ -422,7 +428,8 @@ final class DataAsideLoadTests: XCTestCase {
     let oldSession = applet.session
     let titleChanges = rig.host.tabChanges
 
-    let swap = applet.replaceSource(withDropped: new)
+    let swap = try applet.replaceSource(
+      withSent: new, startDirectory: new.deletingLastPathComponent().path)
 
     // The aside shows before the new table's lease exists, since the lease is made only once the
     // source resolves off the main actor. A warning before the lease ends no load, so the warning
@@ -432,7 +439,7 @@ final class DataAsideLoadTests: XCTestCase {
 
     rig.budget.setPressureLevel(.warning)
     await gate.release()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertTrue(applet.session === oldSession)
     XCTAssertEqual(applet.title, "a.csv")
@@ -450,14 +457,15 @@ final class DataAsideLoadTests: XCTestCase {
     let new = try choose("b.csv", "x\n1\n2\n", in: rig)
     let gate = rig.script.streams("b.csv", ending: .fails(.unreadable(path: new.path, reason: "x")))
 
-    let swap = rig.applet.replaceSource(withDropped: new)
+    let swap = try rig.applet.replaceSource(
+      withSent: new, startDirectory: new.deletingLastPathComponent().path)
 
     let shown = await eventually { rig.applet.title == "b.csv" }
     XCTAssertTrue(shown)
     XCTAssertGreaterThan(rig.budget.used, held)
 
     await gate.release()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertEqual(rig.budget.used, held)
   }
@@ -469,24 +477,25 @@ final class DataAsideLoadTests: XCTestCase {
     let new = try choose("b.csv", "x\n1\n2\n", in: rig)
     _ = rig.script.streams("b.csv", ending: .completes)
 
-    let swap = rig.applet.replaceSource(withDropped: new)
+    let swap = try rig.applet.replaceSource(
+      withSent: new, startDirectory: new.deletingLastPathComponent().path)
 
     let shown = await eventually { rig.applet.title == "b.csv" }
     XCTAssertTrue(shown)
 
     rig.applet.close()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertEqual(rig.budget.used, 0)
     XCTAssertTrue(rig.host.sent.filter { $0.level == .warning }.isEmpty, "\(rig.host.sent)")
   }
 
-  // MARK: A second choice
+  // MARK: A second send
 
-  /// Catches a second choice that leaves the streaming table on screen, or one that swaps back to
+  /// Catches a second send that leaves the streaming table on screen, or one that swaps back to
   /// a table that never ended. The streaming table leaves at once, the last table whose load ended
-  /// shows until the next one has rows, and the earlier choice says nothing.
-  func testASecondChoiceSwapsBackToTheLastTableThatEnded() async throws {
+  /// shows until the next one has rows, and the earlier send says nothing.
+  func testASecondSendSwapsBackToTheLastTableThatEnded() async throws {
     let rig = try await rig()
     let first = try choose("b.csv", "x\n1\n2\n", in: rig)
     let second = try choose("c.csv", "y\n9\n", in: rig)
@@ -495,20 +504,22 @@ final class DataAsideLoadTests: XCTestCase {
     let applet = rig.applet
     let oldSession = applet.session
 
-    let earlier = applet.replaceSource(withDropped: first)
+    let earlier = try applet.replaceSource(
+      withSent: first, startDirectory: first.deletingLastPathComponent().path)
 
     let shown = await eventually { applet.title == "b.csv" }
     XCTAssertTrue(shown)
 
-    let later = applet.replaceSource(withDropped: second)
-    await earlier.value
+    let later = try applet.replaceSource(
+      withSent: second, startDirectory: second.deletingLastPathComponent().path)
+    _ = await earlier.result
 
     XCTAssertTrue(applet.session === oldSession)
     XCTAssertEqual(applet.title, "a.csv")
     XCTAssertTrue(rig.host.sent.filter { $0.level == .warning }.isEmpty, "\(rig.host.sent)")
 
     await gate.release()
-    await later.value
+    _ = await later.result
 
     XCTAssertEqual(applet.title, "c.csv")
     XCTAssertEqual(try savedPath(applet), second.path)
@@ -523,14 +534,15 @@ final class DataAsideLoadTests: XCTestCase {
     let gate = rig.script.streams("b.csv", ending: .fails(.unreadable(path: new.path, reason: "x")))
     let applet = rig.applet
 
-    let swap = applet.replaceSource(withDropped: new)
+    let swap = try applet.replaceSource(
+      withSent: new, startDirectory: new.deletingLastPathComponent().path)
 
     let shown = await eventually { applet.title == "b.csv" }
     XCTAssertTrue(shown)
 
     applet.session.setFilter("2")
     await gate.release()
-    await swap.value
+    _ = await swap.result
 
     let dropped = warnings(rig.host, mentioning: "were dropped")
     XCTAssertEqual(dropped.count, 1, "\(rig.host.sent)")
@@ -544,13 +556,14 @@ final class DataAsideLoadTests: XCTestCase {
     let new = try choose("b.csv", "id,key\n1,5\n", in: rig)
     let gate = rig.script.streams("b.csv", ending: .fails(.unreadable(path: new.path, reason: "x")))
 
-    let swap = rig.applet.replaceSource(withDropped: new)
+    let swap = try rig.applet.replaceSource(
+      withSent: new, startDirectory: new.deletingLastPathComponent().path)
 
     let shown = await eventually { rig.applet.title == "b.csv" }
     XCTAssertTrue(shown)
 
     await gate.release()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertTrue(warnings(rig.host, mentioning: "were dropped").isEmpty)
   }
@@ -574,17 +587,18 @@ final class DataAsideLoadTests: XCTestCase {
     return (applet, old, host)
   }
 
-  /// Catches a start that cancels the choice the user made first, and loads the restored file
-  /// over it. A pane that has not started yet takes a choice. When the start arrives while the
-  /// choice loads, the choice wins, and the restored file is never read.
-  func testAStartThatArrivesDuringAChoiceLeavesTheChoiceInPlace() async throws {
+  /// Catches a start that cancels a send that came first, and loads the restored file
+  /// over it. A pane that has not started yet takes a send. When the start arrives while the
+  /// send loads, the send wins, and the restored file is never read.
+  func testAStartThatArrivesDuringASendLeavesTheSendInPlace() async throws {
     let scratch = try Scratch(self)
     let script = LoadScript()
     let (applet, _, host) = try restoredPane(script, in: scratch)
     let new = try scratch.write("b.csv", "x\n1\n")
     let gate = script.holds("b.csv")
 
-    let swap = applet.replaceSource(withDropped: new)
+    let swap = try applet.replaceSource(
+      withSent: new, startDirectory: new.deletingLastPathComponent().path)
 
     let waiting = await eventually { applet.aside != nil }
     XCTAssertTrue(waiting)
@@ -592,7 +606,7 @@ final class DataAsideLoadTests: XCTestCase {
     applet.start(origin: .restore)
 
     await gate.release()
-    await swap.value
+    _ = await swap.result
 
     XCTAssertEqual(applet.title, "b.csv")
     XCTAssertEqual(try savedPath(applet), new.path)
@@ -600,16 +614,17 @@ final class DataAsideLoadTests: XCTestCase {
     XCTAssertTrue(warnings(host, mentioning: "").isEmpty, "\(host.sent)")
   }
 
-  /// Catches a start that is lost because a choice was in flight. When the choice fails, the pane
-  /// still restores its old file, as a start with no choice would have.
-  func testAFailedChoiceStillLetsAPendingStartRestoreTheOldFile() async throws {
+  /// Catches a start that is lost because a send was in flight. When the send fails, the pane
+  /// still restores its old file, as a start with no send would have.
+  func testAFailedSendStillLetsAPendingStartRestoreTheOldFile() async throws {
     let scratch = try Scratch(self)
     let script = LoadScript()
     let (applet, old, host) = try restoredPane(script, in: scratch)
     let new = try scratch.write("b.csv", "x\n1\n")
     let gate = script.streams("b.csv", ending: .fails(.unreadable(path: new.path, reason: "x")))
 
-    let swap = applet.replaceSource(withDropped: new)
+    let swap = try applet.replaceSource(
+      withSent: new, startDirectory: new.deletingLastPathComponent().path)
 
     let waiting = await eventually { applet.aside != nil }
     XCTAssertTrue(waiting)
@@ -617,7 +632,7 @@ final class DataAsideLoadTests: XCTestCase {
     applet.start(origin: .restore)
 
     await gate.release()
-    await swap.value
+    _ = await swap.result
 
     let restored = await eventually { applet.session.phase == .loaded }
     XCTAssertTrue(restored)
@@ -677,7 +692,8 @@ final class DataAsideLoadTests: XCTestCase {
     let applet = rig.applet
     let oldSession = applet.session
 
-    let swap = applet.replaceSource(withDropped: first)
+    let swap = try applet.replaceSource(
+      withSent: first, startDirectory: first.deletingLastPathComponent().path)
 
     let shown = await eventually { applet.title == "b.csv" }
     XCTAssertTrue(shown)
@@ -693,7 +709,7 @@ final class DataAsideLoadTests: XCTestCase {
       XCTFail("a failure was reported as a cancel")
     } catch {}
 
-    await swap.value
+    _ = await swap.result
 
     XCTAssertTrue(applet.session === oldSession)
     XCTAssertEqual(applet.title, "a.csv")
@@ -749,13 +765,15 @@ final class DataAsideLoadTests: XCTestCase {
 
   // MARK: One read
 
-  /// Catches a chosen file that is read before its load, since the check read it once already.
-  /// Each chosen file is read once, by the session that shows it.
-  func testAChosenFileIsReadOnce() async throws {
+  /// Catches a sent file that is read before its load, since the check read it once already.
+  /// Each sent file is read once, by the session that shows it.
+  func testASentFileIsReadOnce() async throws {
     let rig = try await rig()
     let new = try choose("b.csv", "x\n1\n", in: rig)
 
-    await rig.applet.replaceSource(withDropped: new).value
+    _ = await
+      (try rig.applet.replaceSource(
+        withSent: new, startDirectory: new.deletingLastPathComponent().path)).result
 
     XCTAssertEqual(rig.script.reads(of: "b.csv"), 1)
     XCTAssertEqual(rig.script.reads(of: "a.csv"), 1)

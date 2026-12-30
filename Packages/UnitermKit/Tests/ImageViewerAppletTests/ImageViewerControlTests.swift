@@ -1760,9 +1760,9 @@ final class ImageViewerControlTests: XCTestCase {
     return call.fields
   }
 
-  /// Catches a chosen file that fails and still ends a program's wait as superseded. The program's
+  /// Catches a sent file that fails and still ends a program's wait as superseded. The program's
   /// image stays on screen, so its pending wait stays pending.
-  func testAFailedChosenOpenNeverSupersedesAProgramsPendingWait() async throws {
+  func testAFailedSendNeverSupersedesAProgramsPendingWait() async throws {
     let bad = try ImageFixtures.write(damagedPNG, named: "bad.png", in: folder)
     let (applet, _) = pane()
 
@@ -1772,9 +1772,9 @@ final class ImageViewerControlTests: XCTestCase {
 
     applet.loadingName = "zzz.png"
 
-    await applet.replaceSource(withDropped: bad).value
+    _ = await (try applet.replaceSource(withSent: bad, startDirectory: folder.path)).result
 
-    XCTAssertNil(applet.remote.table.entry(step)?.outcome, "the chosen open ended a program's wait")
+    XCTAssertNil(applet.remote.table.entry(step)?.outcome, "the failed send ended a program's wait")
     XCTAssertEqual(applet.shot?.name, "a.png")
   }
 

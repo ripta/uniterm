@@ -155,7 +155,9 @@ final class TextViewerKeyTests: XCTestCase {
     XCTAssertTrue(
       (window.firstResponder as? NSView)?.isDescendant(of: applet.content.pdfView) == true)
 
-    await applet.replaceSource(withDropped: markdown).value
+    _ = await
+      (try applet.replaceSource(
+        withSent: markdown, startDirectory: markdown.deletingLastPathComponent().path)).result
 
     let page = try XCTUnwrap(applet.content.markdownView)
 
@@ -337,7 +339,9 @@ final class TextViewerKeyTests: XCTestCase {
     XCTAssertTrue(shown)
 
     applet.focus()
-    await applet.replaceSource(withDropped: second).value
+    _ = await
+      (try applet.replaceSource(
+        withSent: second, startDirectory: second.deletingLastPathComponent().path)).result
 
     let page = try XCTUnwrap(applet.content.markdownView)
 
