@@ -48,7 +48,7 @@ final class PresenterExampleTests: XCTestCase {
       ]))
 
     /// The answer to each `show-markdown`. The last one repeats.
-    var sends: [Reply] = [.value(.record(["handle": .integer(1)]))]
+    var sends: [Reply] = [.value(.record(["handle": .string("h1")]))]
     var sendCalls = 0
 
     /// The answer to each read of command events after the first. A read past the end fails as
@@ -1282,7 +1282,7 @@ final class PresenterExampleTests: XCTestCase {
   /// to the status bar, the next step tries the same slide, and the presenter goes on.
   func testASendThatFailsMidTalkKeepsTheSlideAndPostsTheError() throws {
     let rig = Rig()
-    let ok: Reply = .value(.record(["handle": .integer(1)]))
+    let ok: Reply = .value(.record(["handle": .string("h1")]))
 
     rig.sends = [ok, .failure(.refused, "the viewer is busy"), ok]
     rig.reads = [Self.events(["next-slide", "next-slide", "next-slide", "stop-presentation"])]
@@ -1304,7 +1304,7 @@ final class PresenterExampleTests: XCTestCase {
   /// presenter reads no more commands. It never posts an error for each step that follows.
   func testASlidePaneThatLeftEndsThePresentationWithOneMessage() throws {
     let rig = Rig()
-    let ok: Reply = .value(.record(["handle": .integer(1)]))
+    let ok: Reply = .value(.record(["handle": .string("h1")]))
 
     rig.sends = [ok, .failure(.notFound, "the pane is not open in this launch")]
     rig.reads = [Self.events(["next-slide", "next-slide", "next-slide"])]
@@ -1332,7 +1332,7 @@ final class PresenterExampleTests: XCTestCase {
   /// notes are no longer shown, stops sending to it, and keeps stepping the slides.
   func testANotesPaneThatLeftPostsOneNoticeAndTheSlidesKeepStepping() throws {
     let rig = Rig()
-    let ok: Reply = .value(.record(["handle": .integer(1)]))
+    let ok: Reply = .value(.record(["handle": .string("h1")]))
 
     rig.placement = .value(.record(["outcome": .string("full-screen")]))
     rig.sends = [ok, ok, ok, .failure(.notFound, "the pane is not open in this launch"), ok]
@@ -1935,7 +1935,7 @@ final class PresenterExampleTests: XCTestCase {
   /// window and shows the index in the slide pane.
   func testLosingTheNotesWindowWhileTheIndexShowsThereClosesTheIndex() throws {
     let rig = Rig()
-    let ok: Reply = .value(.record(["handle": .integer(1)]))
+    let ok: Reply = .value(.record(["handle": .string("h1")]))
 
     rig.placement = .value(.record(["outcome": .string("full-screen")]))
     rig.sends = [ok, ok, ok, .failure(.notFound, "the pane is not open in this launch"), ok]
@@ -1969,7 +1969,7 @@ final class PresenterExampleTests: XCTestCase {
   /// to draw leaves the index showing, so the next Down moves the highlight and does not step.
   func testAJumpWhoseSlideFailsToDrawLeavesTheIndexOpen() throws {
     let rig = Rig()
-    let ok: Reply = .value(.record(["handle": .integer(1)]))
+    let ok: Reply = .value(.record(["handle": .string("h1")]))
 
     rig.sends = [ok, ok, .failure(.refused, "the viewer is busy"), ok]
     rig.reads = [

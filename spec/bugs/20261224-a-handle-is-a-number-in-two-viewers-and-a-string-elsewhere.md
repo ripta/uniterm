@@ -1,8 +1,10 @@
 # A handle is a number in the text and image viewers and a string in the other applets
 
-**Status:** open
-**Estimate:** large, since it changes the type of a script-facing value in two viewers. No choice between equal options
-is open. The user confirms the change of a published interface, as for the other script interface bugs.
+**Status:** fixed 2026-12-30
+**Fixed:** 2026-12-30
+**Estimate:** medium; no open design decisions. `docs/interface-guidelines.md` line 115 says a handle is a string, and
+the fix recorded on 2026-12-24 makes it one in the two viewers. It changes a script-facing value at version 0, in
+place, so the user confirms it.
 **Observed:** 2026-12-24
 
 ## Observed
@@ -80,3 +82,21 @@ Files:
 - `TextViewerApplet/TextViewerRemote.swift` and `TextViewerApplet/TextViewerApplet+Remote.swift`
 - `ImageViewerApplet/ImageViewerApplet+Remote.swift`
 - the tests that build or read a viewer's handle as a number, and the fake replies in `PresenterExampleTests`
+
+## Fix on 2026-12-30
+
+The user confirmed the change. A handle is now a string in the text viewer and the image viewer.
+
+- `AppletKit/HandleText.swift`, new: writes a count as `h<serial>`, and reads it back only from that exact text.
+- `TextViewerApplet/TextViewerRemote.swift` and `TextViewerApplet+Remote.swift`: the reply, the `wait` schema, and
+  the `wait` decoding use the string. The "Wait on handle" message names it.
+- `ImageViewerApplet/ImageViewerApplet+Remote.swift`: the same.
+- Tests: a new test in `TextViewerRemoteTests` and one in `ImageViewerControlTests` failed first. The tests that built
+  a number handle now build the string, in those two files, `TextViewerTabsTests`, `ImageRelistTests`,
+  `PresenterExampleTests`, and `WindowKitTests/TextViewerRemoteWindowTests`.
+
+Both viewers answer `"h1"` where they answered `1`. A number sent to `wait` is refused with `bad-argument`. A string
+that names no handle, another spelling such as `h01` included, is `not-found`. The schema versions stay 0.
+
+A question form's handle is still a number. That is its own bug,
+`20261228-a-question-forms-handle-is-a-number.md`.

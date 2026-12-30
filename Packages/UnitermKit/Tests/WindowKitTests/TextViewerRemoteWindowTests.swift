@@ -100,7 +100,7 @@ final class TextViewerRemoteWindowTests: XCTestCase {
     XCTAssertEqual(
       try shown?.get(),
       .record([
-        "handle": .integer(1),
+        "handle": .string("h1"),
         "window-id": .string(fixture.windows.windowIdentity(controller.scriptWindowID)),
         "pane-id": .string(fixture.windows.paneIdentity(pane, in: controller.scriptWindowID)),
         "tab-id": .string(
@@ -109,7 +109,7 @@ final class TextViewerRemoteWindowTests: XCTestCase {
       ]), "a reply names the tab it filled")
 
     let waited = await settled("the wait") {
-      try await self.command(fixture, controller, pane, "wait", #"{"handle":1}"#)
+      try await self.command(fixture, controller, pane, "wait", #"{"handle":"h1"}"#)
     }
 
     XCTAssertEqual(try waited?.get(), .record(["state": .string("loaded")]))
@@ -148,31 +148,31 @@ final class TextViewerRemoteWindowTests: XCTestCase {
       }
     }
 
-    func handle(_ value: ScriptValue?) -> UInt64 {
-      guard case .record(let fields)? = value, case .integer(let id)? = fields["handle"] else {
+    func handle(_ value: ScriptValue?) -> String {
+      guard case .record(let fields)? = value, case .string(let id)? = fields["handle"] else {
         XCTFail("no handle in \(String(describing: value))")
-        return 0
+        return ""
       }
 
       return id
     }
 
     let shown = handle(await run("show-markdown", #"{"text":\#(text)}"#))
-    let loaded = await run("wait", #"{"handle":\#(shown),"timeout-ms":20000}"#)
+    let loaded = await run("wait", #"{"handle":"\#(shown)","timeout-ms":20000}"#)
 
     XCTAssertEqual(loaded, .record(["state": .string("loaded")]))
     XCTAssertTrue(viewer.content.markdownView?.isRendered == true)
 
     let scrolled = handle(
       await run("scroll", #"{"anchor":{"kind":"heading","heading":20}}"#))
-    let landed = await run("wait", #"{"handle":\#(scrolled),"timeout-ms":20000}"#)
+    let landed = await run("wait", #"{"handle":"\#(scrolled)","timeout-ms":20000}"#)
 
     guard case .record(let landedFields)? = landed else { return XCTFail("no landing") }
 
     XCTAssertEqual(landedFields["state"], .string("done"))
 
     let found = handle(await run("find", #"{"query":"deadline"}"#))
-    let result = await run("wait", #"{"handle":\#(found),"timeout-ms":20000}"#)
+    let result = await run("wait", #"{"handle":"\#(found)","timeout-ms":20000}"#)
 
     guard case .record(let resultFields)? = result else { return XCTFail("no result") }
 

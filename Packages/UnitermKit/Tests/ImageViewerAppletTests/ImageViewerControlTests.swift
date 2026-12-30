@@ -79,7 +79,11 @@ private final class Call {
     return [:]
   }
 
-  var handle: Int? { fields["handle"]?.intValue }
+  var handle: Int? {
+    guard case .string(let text)? = fields["handle"] else { return nil }
+
+    return HandleText.serial(text)
+  }
 }
 
 /// The image viewer's control commands, sent through the dispatcher a window uses and run against
@@ -202,7 +206,7 @@ final class ImageViewerControlTests: XCTestCase {
     }
 
     let waited = send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(20_000)], to: applet,
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(20_000)], to: applet,
       scope: given)
 
     await settled(waited)
@@ -332,7 +336,7 @@ final class ImageViewerControlTests: XCTestCase {
     try applet.replaceSource(
       with: folder.appendingPathComponent("a.png"), startDirectory: folder.path)
 
-    let waited = send("wait", ["handle": .number(Double(handle))], to: applet)
+    let waited = send("wait", ["handle": .string("h\(handle)")], to: applet)
 
     await settled(waited)
 
@@ -442,7 +446,7 @@ final class ImageViewerControlTests: XCTestCase {
     }
 
     let outsiderOnly = try ReadScope(directories: [outside.path])
-    let wide = send("wait", ["handle": .number(Double(handle))], to: applet, scope: outsiderOnly)
+    let wide = send("wait", ["handle": .string("h\(handle)")], to: applet, scope: outsiderOnly)
 
     await settled(wide)
 
@@ -451,7 +455,7 @@ final class ImageViewerControlTests: XCTestCase {
     let user = send("zoom", ["to": .string("fit")], to: applet)
     let zoomed = try XCTUnwrap(user.handle)
     let waited = send(
-      "wait", ["handle": .number(Double(zoomed)), "timeout-ms": .number(20_000)], to: applet)
+      "wait", ["handle": .string("h\(zoomed)"), "timeout-ms": .number(20_000)], to: applet)
 
     await settled(waited)
 
@@ -467,7 +471,7 @@ final class ImageViewerControlTests: XCTestCase {
     let handle = try XCTUnwrap(started.handle)
     let elsewhere = try ReadScope(directories: [outside.path])
     let waited = send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(20_000)], to: applet,
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(20_000)], to: applet,
       scope: elsewhere)
 
     await settled(waited)
@@ -629,7 +633,7 @@ final class ImageViewerControlTests: XCTestCase {
       "show", ["path": .string(path("slow.png"))], to: applet, grant: { token.value })
     let handle = try XCTUnwrap(started.handle)
     let waiting = send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(20_000)], to: applet,
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(20_000)], to: applet,
       grant: { token.value })
 
     XCTAssertNil(waiting.result, "the wait answered before the image decoded")
@@ -651,7 +655,7 @@ final class ImageViewerControlTests: XCTestCase {
     XCTAssertNil(applet.aside, "the show still waits on the helper after the grant ended")
 
     let now = send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(0)], to: applet)
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(0)], to: applet)
 
     XCTAssertEqual(now.fields, ["state": .string("failed"), "code": .string("unreadable")])
     XCTAssertEqual(applet.shot?.name, "a.png")
@@ -704,7 +708,7 @@ final class ImageViewerControlTests: XCTestCase {
     dispatcher.revalidatePending()
 
     let now = send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(0)], to: applet,
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(0)], to: applet,
       scope: wide)
 
     XCTAssertEqual(now.fields, ["state": .string("failed"), "code": .string("unreadable")])
@@ -790,7 +794,7 @@ final class ImageViewerControlTests: XCTestCase {
       "a folder that listed nothing has nothing to step through")
 
     let now = send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(0)], to: applet,
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(0)], to: applet,
       scope: wide, tab: tab.id)
 
     XCTAssertEqual(now.fields, ["state": .string("failed"), "code": .string("unreadable")])
@@ -822,7 +826,7 @@ final class ImageViewerControlTests: XCTestCase {
       "show", ["path": .string(plain.path)], to: applet, scope: wide, grant: { token.value })
     let waited = send(
       "wait",
-      ["handle": .number(Double(try XCTUnwrap(started.handle))), "timeout-ms": .number(20_000)],
+      ["handle": .string("h\(try XCTUnwrap(started.handle))"), "timeout-ms": .number(20_000)],
       to: applet, scope: wide)
 
     await settled(waited)
@@ -973,7 +977,7 @@ final class ImageViewerControlTests: XCTestCase {
     await opens.release()
 
     let waited = send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(20_000)], to: applet,
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(20_000)], to: applet,
       scope: wide)
 
     await settled(waited)
@@ -1065,7 +1069,7 @@ final class ImageViewerControlTests: XCTestCase {
           text: ImageTab.drivenGrantEndedText, offersOpen: true, offersRetry: false)))
 
     let now = send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(0)], to: applet,
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(0)], to: applet,
       scope: wide)
 
     XCTAssertEqual(now.fields, ["state": .string("failed"), "code": .string("unreadable")])
@@ -1106,7 +1110,7 @@ final class ImageViewerControlTests: XCTestCase {
           text: ImageTab.drivenGrantEndedText, offersOpen: true, offersRetry: false)))
 
     let now = send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(0)], to: applet,
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(0)], to: applet,
       scope: wide, tab: tab.id)
 
     XCTAssertEqual(now.fields, ["state": .string("failed"), "code": .string("unreadable")])
@@ -1334,7 +1338,7 @@ final class ImageViewerControlTests: XCTestCase {
     -> [String: JSONValue]
   {
     send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(0)], to: applet,
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(0)], to: applet,
       scope: .some(given)
     ).fields
   }
@@ -1381,7 +1385,7 @@ final class ImageViewerControlTests: XCTestCase {
   /// Starts a wait on `handle` that holds until the handle ends, and returns its reply.
   private func waitLong(_ handle: Int, on applet: ImageTab) async -> [String: JSONValue] {
     let waited = send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(20_000)], to: applet)
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(20_000)], to: applet)
 
     await settled(waited)
 
@@ -1640,7 +1644,7 @@ final class ImageViewerControlTests: XCTestCase {
   /// The state a wait on `handle` reports now, without holding for it.
   private func state(of handle: Int, in applet: ImageTab) async -> [String: JSONValue] {
     let call = send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(0)], to: applet)
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(0)], to: applet)
 
     await settled(call)
 
@@ -1753,7 +1757,7 @@ final class ImageViewerControlTests: XCTestCase {
     JSONValue]
   {
     let call = send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(20_000)], to: applet)
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(20_000)], to: applet)
 
     await settled(call)
 
@@ -1800,6 +1804,35 @@ final class ImageViewerControlTests: XCTestCase {
 
   // MARK: Handles
 
+  /// Catches a handle that is a number, where every applet's handle is a string that a caller
+  /// keeps and passes back. A number is refused before the command runs, and is never read as the
+  /// handle it resembles. A string that is no handle, or a handle written another way, is not
+  /// found.
+  func testAHandleIsAStringAndANumberIsRefused() async throws {
+    let (applet, _) = pane()
+    let shown = send("show", ["path": .string(path("a.png"))], to: applet)
+
+    XCTAssertEqual(shown.fields["handle"], .string("h1"))
+
+    let waited = send(
+      "wait", ["handle": .string("h1"), "timeout-ms": .number(20_000)], to: applet)
+
+    await settled(waited)
+
+    XCTAssertEqual(waited.fields["state"], .string("shown"))
+
+    guard case .failure(let refusal)? = send("wait", ["handle": .number(1)], to: applet).result
+    else { return XCTFail("a number was taken as a handle") }
+
+    XCTAssertEqual(refusal.code, .badArgument)
+
+    for text in ["h77", "one", "h01", "1", ""] {
+      XCTAssertEqual(
+        send("wait", ["handle": .string(text)], to: applet).result,
+        .failure(AppletCommandError(.notFound, "there is no result under that handle")), text)
+    }
+  }
+
   /// Catches a pane that fills with running handles, and a wait that never answers. A newer show
   /// replaces the older one while it still runs, an unknown handle is not found, and a wait that
   /// runs out reads as pending.
@@ -1812,17 +1845,17 @@ final class ImageViewerControlTests: XCTestCase {
 
     XCTAssertNotEqual(old, new)
 
-    let waited = send("wait", ["handle": .number(Double(old))], to: applet)
+    let waited = send("wait", ["handle": .string("h\(old)")], to: applet)
 
     await settled(waited)
 
     XCTAssertEqual(waited.fields["state"], .string("superseded"))
 
     XCTAssertEqual(
-      send("wait", ["handle": .number(99)], to: applet).result,
+      send("wait", ["handle": .string("h99")], to: applet).result,
       .failure(AppletCommandError(.notFound, "there is no result under that handle")))
 
-    let held = send("wait", ["handle": .number(Double(new)), "timeout-ms": .number(0)], to: applet)
+    let held = send("wait", ["handle": .string("h\(new)"), "timeout-ms": .number(0)], to: applet)
 
     XCTAssertTrue(
       held.fields["state"] == .string("pending") || held.fields["state"] == .string("shown"))
@@ -1881,7 +1914,7 @@ final class ImageViewerControlTests: XCTestCase {
 
     let waited = send(
       "wait",
-      ["handle": .number(Double(try XCTUnwrap(opened.handle))), "timeout-ms": .number(20_000)],
+      ["handle": .string("h\(try XCTUnwrap(opened.handle))"), "timeout-ms": .number(20_000)],
       to: applet)
 
     await settled(waited)
@@ -1915,7 +1948,7 @@ final class ImageViewerControlTests: XCTestCase {
 
     let waited = send(
       "wait",
-      ["handle": .number(Double(try XCTUnwrap(showing.handle))), "timeout-ms": .number(20_000)],
+      ["handle": .string("h\(try XCTUnwrap(showing.handle))"), "timeout-ms": .number(20_000)],
       to: applet, tab: first)
 
     await settled(waited)
@@ -1934,7 +1967,7 @@ final class ImageViewerControlTests: XCTestCase {
     let firstHandle = try XCTUnwrap(started.handle)
     let firstTab = pane.publishedTabs.selected
     let shown = send(
-      "wait", ["handle": .number(Double(firstHandle)), "timeout-ms": .number(20_000)], to: applet,
+      "wait", ["handle": .string("h\(firstHandle)"), "timeout-ms": .number(20_000)], to: applet,
       tab: firstTab)
 
     await settled(shown)
@@ -1952,7 +1985,7 @@ final class ImageViewerControlTests: XCTestCase {
 
     for (handle, named) in [(firstHandle, secondTab), (secondHandle, firstTab)] {
       let call = send(
-        "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(0)], to: applet,
+        "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(0)], to: applet,
         tab: named)
 
       XCTAssertEqual(
@@ -1988,7 +2021,7 @@ final class ImageViewerControlTests: XCTestCase {
 
       let waited = send(
         "wait",
-        ["handle": .number(Double(try XCTUnwrap(opened.handle))), "timeout-ms": .number(20_000)],
+        ["handle": .string("h\(try XCTUnwrap(opened.handle))"), "timeout-ms": .number(20_000)],
         to: applet, tab: id)
 
       await settled(waited)
@@ -2030,7 +2063,7 @@ final class ImageViewerControlTests: XCTestCase {
     let started = send("zoom", ["scale": .number(1)], to: applet, tab: id)
     let handle = try XCTUnwrap(started.handle)
     let waited = send(
-      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(20_000)], to: applet,
+      "wait", ["handle": .string("h\(handle)"), "timeout-ms": .number(20_000)], to: applet,
       tab: id)
 
     await settled(waited)

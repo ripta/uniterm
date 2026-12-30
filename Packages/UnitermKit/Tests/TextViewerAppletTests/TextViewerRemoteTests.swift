@@ -152,7 +152,7 @@ final class RemoteRig {
   /// The handle a command answered with.
   func handle(_ box: Box, file: StaticString = #filePath, line: UInt = #line) async -> Int? {
     guard case .success(.object(let fields))? = await reply(box, seconds: 5),
-      case .number(let number)? = fields["handle"]
+      case .string(let text)? = fields["handle"], let serial = HandleText.serial(text)
     else {
       XCTFail(
         "the command did not answer with a handle: \(String(describing: box.result))", file: file,
@@ -160,7 +160,7 @@ final class RemoteRig {
       return nil
     }
 
-    return Int(number)
+    return serial
   }
 
   /// The handle a command answered with, or a thrown failure.
@@ -179,7 +179,7 @@ final class RemoteRig {
     _ handle: Int, timeout: Int? = nil, tab: AppletTabID? = nil, file: StaticString = #filePath,
     line: UInt = #line
   ) async -> [String: JSONValue]? {
-    var arguments: [String: JSONValue] = ["handle": .number(Double(handle))]
+    var arguments: [String: JSONValue] = ["handle": .string("h\(handle)")]
 
     if let timeout { arguments["timeout-ms"] = .number(Double(timeout)) }
 
@@ -273,7 +273,7 @@ final class TextViewerRemoteTests: XCTestCase {
       box.result,
       .success(
         .object([
-          "handle": .number(1), "tab": .string(rig.applet.publishedTabs.selected.replyText),
+          "handle": .string("h1"), "tab": .string(rig.applet.publishedTabs.selected.replyText),
         ])))
 
     let waited = await rig.waited(1)
@@ -296,7 +296,7 @@ final class TextViewerRemoteTests: XCTestCase {
 
     let shown = rig.send("show-markdown", .object(["text": .string("# One\n")]))
     let handle = await rig.handle(shown)
-    let waiting = rig.send("wait", .object(["handle": .number(Double(try XCTUnwrap(handle)))]))
+    let waiting = rig.send("wait", .object(["handle": .string("h\(try XCTUnwrap(handle))")]))
 
     XCTAssertNil(waiting.result, "the wait answered before the page rendered")
     XCTAssertEqual(rig.dispatcher.pendingCount, 1)
@@ -320,7 +320,7 @@ final class TextViewerRemoteTests: XCTestCase {
     let handle = await rig.handle(rig.send("show-markdown", .object(["text": .string("# One\n")])))
     let waiting = rig.send(
       "wait",
-      .object(["handle": .number(Double(try XCTUnwrap(handle))), "timeout-ms": .number(30_000)]))
+      .object(["handle": .string("h\(try XCTUnwrap(handle))"), "timeout-ms": .number(30_000)]))
 
     XCTAssertNil(waiting.result)
     XCTAssertEqual(rig.clock.delays, [30])
@@ -332,7 +332,7 @@ final class TextViewerRemoteTests: XCTestCase {
     XCTAssertEqual(rig.dispatcher.pendingCount, 0)
 
     let tooLong = rig.send(
-      "wait", .object(["handle": .number(1), "timeout-ms": .number(30_001)]))
+      "wait", .object(["handle": .string("h1"), "timeout-ms": .number(30_001)]))
     let refusal = await rig.failure(tooLong)
 
     XCTAssertEqual(refusal?.code, .badArgument)
@@ -345,10 +345,42 @@ final class TextViewerRemoteTests: XCTestCase {
     let rig = RemoteRig()
     let handle = await rig.handle(rig.send("show-markdown", .object(["text": .string("# One\n")])))
     let waiting = rig.send(
-      "wait", .object(["handle": .number(Double(try XCTUnwrap(handle))), "timeout-ms": .number(0)]))
+      "wait", .object(["handle": .string("h\(try XCTUnwrap(handle))"), "timeout-ms": .number(0)]))
 
     XCTAssertEqual(waiting.result, .success(.object(["state": .string("pending")])))
     XCTAssertEqual(rig.clock.delays, [])
+
+    rig.applet.close()
+  }
+
+  /// Catches a handle that is a number, where every applet's handle is a string that a caller
+  /// keeps and passes back. A number is refused before the command runs, and is never read as the
+  /// handle it resembles. A string that is no handle, or a handle written another way, is not
+  /// found.
+  func testAHandleIsAStringAndANumberIsRefused() async throws {
+    let rig = RemoteRig()
+    let shown = rig.send("show-markdown", .object(["text": .string("# One\n")]))
+
+    guard case .success(.object(let fields))? = await rig.reply(shown) else {
+      return XCTFail("the show did not answer: \(String(describing: shown.result))")
+    }
+
+    XCTAssertEqual(fields["handle"], .string("h1"))
+
+    let waited = await rig.reply(
+      rig.send("wait", .object(["handle": .string("h1"), "timeout-ms": .number(20_000)])))
+
+    XCTAssertEqual(waited, .success(.object(["state": .string("loaded")])))
+
+    let number = await rig.failure(rig.send("wait", .object(["handle": .number(1)])))
+
+    XCTAssertEqual(number?.code, .badArgument)
+
+    for text in ["h77", "one", "h01", "1", ""] {
+      let unknown = await rig.failure(rig.send("wait", .object(["handle": .string(text)])))
+
+      XCTAssertEqual(unknown?.code, .notFound, text)
+    }
 
     rig.applet.close()
   }
@@ -358,7 +390,7 @@ final class TextViewerRemoteTests: XCTestCase {
   func testAnUnknownOrFreedHandleIsNotFound() async throws {
     let rig = RemoteRig()
 
-    let unknown = await rig.failure(rig.send("wait", .object(["handle": .number(77)])))
+    let unknown = await rig.failure(rig.send("wait", .object(["handle": .string("h77")])))
 
     XCTAssertEqual(unknown?.code, .notFound)
 
@@ -371,7 +403,7 @@ final class TextViewerRemoteTests: XCTestCase {
     }
 
     let freed = await rig.failure(
-      rig.send("wait", .object(["handle": .number(Double(try XCTUnwrap(first)))])))
+      rig.send("wait", .object(["handle": .string("h\(try XCTUnwrap(first))")])))
 
     XCTAssertEqual(freed?.code, .notFound, "the oldest finished handle should be gone")
 
@@ -564,7 +596,7 @@ final class TextViewerRemoteTests: XCTestCase {
       }
 
       XCTAssertEqual(error.code, .busy)
-      XCTAssertTrue(error.message.contains("handle \(handle)"), error.message)
+      XCTAssertTrue(error.message.contains("handle h\(handle)"), error.message)
     }
 
     XCTAssertEqual(rig.applet.remote.table.entries.count, 1, "a refused command made a handle")
@@ -1108,7 +1140,7 @@ final class TextViewerRemoteTests: XCTestCase {
     var sidebarReady = false
 
     let waiting = rig.send(
-      "wait", .object(["handle": .number(Double(handle))]),
+      "wait", .object(["handle": .string("h\(handle)")]),
       onReply: { [applet = rig.applet] in
         seen = applet.contents.entries.count
         sidebarReady = applet.content.sidebar.isReady
@@ -1136,7 +1168,7 @@ final class TextViewerRemoteTests: XCTestCase {
     var seen = -1
 
     let waiting = rig.send(
-      "wait", .object(["handle": .number(Double(handle))]),
+      "wait", .object(["handle": .string("h\(handle)")]),
       onReply: { [applet = rig.applet] in seen = applet.contents.entries.count })
 
     XCTAssertNil(waiting.result)
@@ -1232,7 +1264,7 @@ final class TextViewerRemoteTests: XCTestCase {
 
     let shown = try await rig.requireHandle((show))
 
-    await record(rig.send("wait", .object(["handle": .number(Double(shown))])))
+    await record(rig.send("wait", .object(["handle": .string("h\(shown)")])))
     await record(
       rig.send(
         "scroll", .object(["anchor": .object(["kind": .string("heading"), "heading": .number(0)])]))
@@ -1243,7 +1275,7 @@ final class TextViewerRemoteTests: XCTestCase {
     await record(find)
     let found = try await rig.requireHandle(find)
 
-    await record(rig.send("wait", .object(["handle": .number(Double(found))])))
+    await record(rig.send("wait", .object(["handle": .string("h\(found)")])))
 
     try rig.applet.replaceSource(with: file, startDirectory: scratch.url.path)
 
@@ -1258,9 +1290,9 @@ final class TextViewerRemoteTests: XCTestCase {
     await record(reload)
     let reloaded = try await rig.requireHandle(reload)
 
-    await record(rig.send("wait", .object(["handle": .number(Double(reloaded))])))
+    await record(rig.send("wait", .object(["handle": .string("h\(reloaded)")])))
     await record(rig.send("reload"))
-    await record(rig.send("wait", .object(["handle": .number(999)])))
+    await record(rig.send("wait", .object(["handle": .string("h999")])))
 
     XCTAssertGreaterThanOrEqual(replies.count, 8)
 
@@ -1326,7 +1358,7 @@ final class TextViewerRemoteTests: XCTestCase {
     let rig = RemoteRig()
     let handle = try await rig.requireHandle(
       (rig.send("show-markdown", .object(["text": .string("# One\n")]))))
-    let waiting = rig.send("wait", .object(["handle": .number(Double(handle))]))
+    let waiting = rig.send("wait", .object(["handle": .string("h\(handle)")]))
 
     XCTAssertNil(waiting.result)
 

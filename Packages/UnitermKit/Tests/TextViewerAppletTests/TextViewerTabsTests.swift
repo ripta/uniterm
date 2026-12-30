@@ -135,7 +135,7 @@ final class TextViewerTabsTests: XCTestCase {
     rig.applet.select(rig.applet.tabs[0])
 
     let waiting = remoteRig.send(
-      "wait", .object(["handle": .number(Double(handle))]), tab: hidden.id)
+      "wait", .object(["handle": .string("h\(handle)")]), tab: hidden.id)
 
     XCTAssertNil(waiting.result)
 
@@ -803,7 +803,7 @@ final class TextViewerTabsTests: XCTestCase {
     XCTAssertNil(outFields?["count"], "a tab outside the scope told its result")
 
     for (handle, named) in [(inHandle, outsideID), (outHandle, insideID)] {
-      let box = remoteRig.send("wait", .object(["handle": .number(Double(handle))]), tab: named)
+      let box = remoteRig.send("wait", .object(["handle": .string("h\(handle)")]), tab: named)
       let error = await remoteRig.failure(box)
 
       XCTAssertEqual(error?.code, .notFound)

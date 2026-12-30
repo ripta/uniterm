@@ -91,8 +91,12 @@ extension TextViewerApplet: AppletCommandHandling {
       return try tab.find(query, backward: backward)
 
     case "wait":
-      guard case .number(let number)? = command.arguments["handle"] else {
+      guard case .string(let text)? = command.arguments["handle"] else {
         throw AppletCommandError(.badArgument, "the handle is missing")
+      }
+
+      guard let number = HandleText.serial(text) else {
+        throw AppletCommandError(.notFound, "there is no result under that handle")
       }
 
       var milliseconds = TextViewerRemote.defaultWait
@@ -104,12 +108,12 @@ extension TextViewerApplet: AppletCommandHandling {
       // A handle belongs to the tab it was made for. A wait that names another tab with it is told
       // there is no such result, in either direction, so a tab's handle is never read through
       // another tab's grant.
-      guard remote.tab(of: Int(number)) == id else {
+      guard remote.tab(of: number) == id else {
         throw AppletCommandError(.notFound, "there is no result under that handle")
       }
 
       return try remote.wait(
-        for: Int(number), milliseconds: milliseconds,
+        for: number, milliseconds: milliseconds,
         mayShow: { [weak self] madeFrom in
           madeFrom.allSatisfy { access.mayShow(source: $0) }
             && self?.mayShow(access, tab: id) ?? false
@@ -175,7 +179,7 @@ extension TextTab {
 
   /// A reply names the tab it filled, and the host turns the ID into the tab's identity.
   func handleReply(_ handle: Int) -> JSONValue {
-    JSONValue.object(["handle": .number(Double(handle))]).naming(tab: id)
+    JSONValue.object(["handle": .string(HandleText.text(handle))]).naming(tab: id)
   }
 
   /// A slide shrinks to fit and a loaded image can change its height, so where a scroll or a find
@@ -196,7 +200,7 @@ extension TextTab {
       var message = "a load is running"
 
       if let handle = remote.activeLoad(for: id) {
-        message += ". Wait on handle \(handle) first"
+        message += ". Wait on handle \(HandleText.text(handle)) first"
       } else {
         message += ". Try again once it ends"
       }

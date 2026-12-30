@@ -247,11 +247,11 @@ extension TextViewerApplet {
         summary:
           "Replies once a handle ends, or after timeout-ms. The state is loaded, done, failed, superseded, or pending. It changes nothing, so it may wait.",
         arguments: AppletObjectSchema([
-          "handle": .init(.integer(minimum: 1, maximum: Int(Int32.max))),
+          "handle": .init(.string(maxBytes: HandleText.maxBytes)),
           "timeout-ms": .init(
             .integer(minimum: 0, maximum: TextViewerRemote.maxWait), required: false),
         ]),
-        example: .object(["handle": .number(1), "timeout-ms": .number(5000)]), mayWait: true),
+        example: .object(["handle": .string("h1"), "timeout-ms": .number(5000)]), mayWait: true),
     ],
     events: [])
 }

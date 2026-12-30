@@ -150,14 +150,15 @@ final class ImageRelistTests: XCTestCase {
   }
 
   private func handle(_ reply: AppletCommandReply) throws -> Int {
-    guard case .immediate(.object(let fields)) = reply, case .number(let number)? = fields["handle"]
+    guard case .immediate(.object(let fields)) = reply, case .string(let text)? = fields["handle"],
+      let serial = HandleText.serial(text)
     else {
       XCTFail("no handle")
 
       return 0
     }
 
-    return Int(number)
+    return serial
   }
 
   /// What the handle reads once it has ended, or "pending".

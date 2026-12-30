@@ -55,8 +55,12 @@ extension ImageViewerApplet: AppletCommandHandling {
       return try tab.zoomRemotely(command.arguments, access: command.access)
 
     case "wait":
-      guard case .number(let number)? = command.arguments["handle"] else {
+      guard case .string(let text)? = command.arguments["handle"] else {
         throw AppletCommandError(.badArgument, "the handle is missing")
+      }
+
+      guard let number = HandleText.serial(text) else {
+        throw AppletCommandError(.notFound, "there is no result under that handle")
       }
 
       var milliseconds = ImageViewerRemote.defaultWait
@@ -67,7 +71,7 @@ extension ImageViewerApplet: AppletCommandHandling {
       // there is no such result, in either direction, so a tab's handle is never read through
       // another tab's grant.
       return try tab.remote.wait(
-        for: Int(number), milliseconds: milliseconds, access: command.access)
+        for: number, milliseconds: milliseconds, access: command.access)
 
     default:
       throw AppletCommandError(.unknownCommand, "the viewer has no such command")
@@ -140,7 +144,8 @@ extension ImageTab {
       throw AppletCommandError(.failed, "the pane could not keep a result for the command")
     }
 
-    return .immediate(JSONValue.object(["handle": .number(Double(handle))]).naming(tab: id))
+    return .immediate(
+      JSONValue.object(["handle": .string(HandleText.text(handle))]).naming(tab: id))
   }
 
   /// Starts a program's show: the file loads beside what the tab shows, and the handle stays held
@@ -212,7 +217,8 @@ extension ImageTab {
       }
 
       let wait =
-        remote.running.last.map { ". Wait on handle \($0.id) first" } ?? ". Try again once it ends"
+        remote.running.last.map { ". Wait on handle \(HandleText.text($0.id)) first" }
+        ?? ". Try again once it ends"
 
       throw AppletCommandError(.busy, "the pane is still opening its source" + wait)
     }
@@ -403,11 +409,11 @@ extension ImageViewerApplet {
         summary:
           "Replies once a handle ends, or after timeout-ms. The state is shown, done, failed, superseded, or pending. A shown reply carries the image's path, index, and count, and whether the count is still partial, or only that the image is outside the caller's scope. It changes nothing, so it may wait.",
         arguments: AppletObjectSchema([
-          "handle": .init(.integer(minimum: 1, maximum: Int(Int32.max))),
+          "handle": .init(.string(maxBytes: HandleText.maxBytes)),
           "timeout-ms": .init(
             .integer(minimum: 0, maximum: ImageViewerRemote.maxWait), required: false),
         ]),
-        example: .object(["handle": .number(1), "timeout-ms": .number(5000)]), mayWait: true),
+        example: .object(["handle": .string("h1"), "timeout-ms": .number(5000)]), mayWait: true),
     ],
     events: [
       AppletMessageSchema(
