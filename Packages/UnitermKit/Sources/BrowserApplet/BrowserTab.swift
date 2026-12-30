@@ -1147,7 +1147,47 @@ final class BrowserTab: NSObject {
   /// describe the applet.
   private var keptInteraction: Data??
 
+  /// The record from before the load that is on its way, read when no load was. The inner nil is a
+  /// tab with no page. It is nil once a page commits, since the history is then another one.
+  ///
+  /// WebKit's record holds the address of a page on its way. When the load becomes a download, the
+  /// record keeps that address until the web view stops loading, about a millisecond later. A tab
+  /// stopped or closed in that time would keep the download as its page, and ask the server for it
+  /// again. This record stands in for WebKit's during that time. Afterwards WebKit's record is this
+  /// one again, byte for byte.
+  ///
+  /// A same-document step made while the load was on its way is not in it.
+  private var recordBeforeLoad: Data??
+
+  /// True from the load on its way becoming a download until the web view stops loading it.
+  private var loadBecameDownload = false
+
+  /// Reads the record a load is about to change, unless one is already held. A held one was read
+  /// with no load on its way and no page has committed since, so it is still the history. A read
+  /// now could hold the address of a load that this one replaces.
+  private func keepRecordBeforeLoad() {
+    loadBecameDownload = false
+
+    guard recordBeforeLoad == nil else { return }
+
+    recordBeforeLoad = .some(interactionData)
+  }
+
+  /// The load on its way became a download, so its address is no page of the tab's.
+  private func loadTurnedIntoDownload() {
+    guard recordBeforeLoad != nil else { return }
+
+    loadBecameDownload = true
+    historyChanged()
+  }
+
   private func readInteraction() -> Data? {
+    if loadBecameDownload {
+      if isMaterialized, webView.isLoading, let before = recordBeforeLoad { return before }
+
+      loadBecameDownload = false
+    }
+
     var record: Data?
 
     if isMaterialized, webView.url != nil { record = webView.interactionState as? Data }
@@ -1179,6 +1219,7 @@ final class BrowserTab: NSObject {
     let existed = isMaterialized
     let held = restoredState
 
+    keepRecordBeforeLoad()
     endHandOff()
     loadState = .loading(error: nil, history: nil)
     gate.resetForLoad()
@@ -1424,6 +1465,8 @@ final class BrowserTab: NSObject {
     pageTitle = nil
     loadState = .idle(history: state)
     keptInteraction = nil
+    recordBeforeLoad = nil
+    loadBecameDownload = false
     isLoading = false
     currentURL = nil
     committedURL = nil
@@ -1608,6 +1651,8 @@ final class BrowserTab: NSObject {
     if scriptedThisRun || !scripts.injections.isEmpty { noteScriptedHost() }
 
     userNavigation.end()
+    recordBeforeLoad = nil
+    loadBecameDownload = false
     historyChanged()
     loadState = loadState.withoutError()
     failedLoad = nil
@@ -1728,7 +1773,10 @@ extension BrowserTab: WKNavigationDelegate {
 
     let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
 
-    if isMainFrame { pendingMainURL = url }
+    if isMainFrame {
+      pendingMainURL = url
+      keepRecordBeforeLoad()
+    }
 
     // WebKit reports a script's click as a followed link, so only a real mouse-up seen in the view
     // makes a link the user's. Every link decision takes the note, whatever it loads, so a click
@@ -1951,12 +1999,14 @@ extension BrowserTab: WKNavigationDelegate {
   func webView(
     _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
   ) {
+    loadTurnedIntoDownload()
     adopt(download)
   }
 
   func webView(
     _ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
   ) {
+    loadTurnedIntoDownload()
     adopt(download)
   }
 

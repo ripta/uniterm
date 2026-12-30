@@ -51,8 +51,13 @@ final class EventHost: AppletHost {
     events.continuation.yield()
   }
 
+  /// Runs inside each report of a change, before the applet's caller goes on. A test reads state
+  /// here that lasts for less than a turn of the run loop.
+  var onChange: (@MainActor () -> Void)?
+
   func appletDidChange(_ applet: any Applet) {
     recording.appletDidChange(applet)
+    onChange?()
     events.continuation.yield()
   }
 

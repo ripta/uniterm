@@ -1,9 +1,12 @@
 # A crash as a download starts reopens the tab on the download
 
-**Status:** open
+**Status:** fixed 2026-12-30
+**Fixed:** 2026-12-30
 **Observed:** 2026-12-24
-**Estimate:** medium; open design decisions: how to get a history record without the download's address, and whether a
-window under 1 ms is worth that
+**Estimate:** medium; one open design decision: which history record stands in while a load turns into a download.
+A record read before each load is the complete fix, and it adds a history read to every page load.
+`BrowserDescribeCostTests` counts those reads, and its save test would see one more. The last record read adds no
+read, and can be stale or hold the address. Whether a window under 1 ms is worth either is the user's call.
 
 ## Observed
 
@@ -67,3 +70,36 @@ record without the address is the open part. The record is WebKit's opaque data.
    It adds a history read to each page load. Back, forward, reload, and redirects were not tried.
 2. Use the last record read. It adds no read. It may be older than the history, and it may itself hold the address.
 3. Leave it. Won't fix is the user's call.
+
+## Fix on 2026-12-30
+
+Design option 1, as the user chose: the tab keeps the record from before a load, and uses it while the load turns into
+a download.
+
+Two probes in the VM, removed afterwards, settled the open parts:
+
+- The window runs from the load becoming a download until the web view stops loading. It does not wait for the
+  download's file, so a slow Downloads folder does not make it longer.
+- Once the window ends, WebKit's record is the record from before the load, byte for byte. That held for a typed
+  address, a redirect, and a link.
+- The applet tells its host about the download inside the window, in the same call. The tests read the record there, so
+  they do not race the window.
+- Back to an address that now serves a download asked the server for nothing, so that route was not reached.
+
+What changed:
+
+- `BrowserApplet/BrowserTab.swift`: `load` and each main-frame navigation action keep the record when none is held.
+  A commit drops it. From the load becoming a download until the web view stops loading, a read returns the kept
+  record. That is one history read for each load.
+- `BrowserAppletTests/BrowserDownloadRecordTests.swift`, new: the record as the download starts, for a typed address,
+  a redirect, and a link, and a stop as the download starts followed by Reload. All four failed before the fix. The
+  stop is the tab's own handling of a lost content process, called as the download starts, not a killed process.
+- `BrowserAppletTests/BrowserDescribeCostTests.swift`: the save test counts its reads after the load, and a new test
+  holds a load to one read, a redirect included.
+- `BrowserAppletTests/BrowserHarness.swift`: the test host runs a closure inside each change report.
+
+A tab stopped or closed as a download starts now comes back on its page, with its step back, and the server is asked
+for the download once.
+
+Left as it was: a same-document step made while the load is on its way is not in the kept record, so a stop in the
+window comes back without that step.

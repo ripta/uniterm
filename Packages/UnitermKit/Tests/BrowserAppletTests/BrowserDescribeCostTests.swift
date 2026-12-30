@@ -57,16 +57,23 @@ final class BrowserDescribeCostTests: XCTestCase {
     let reads = web.interactionStateReads
 
     _ = held.savedDescription()
+
+    XCTAssertEqual(web.interactionStateReads, reads, "a save read WebKit's history")
+
+    // The load reads the record it is about to change, so the count starts again after it.
     await harness.load("/b", expecting: "B")
+
+    let afterLoad = web.interactionStateReads
+
     _ = held.savedDescription()
 
     XCTAssertEqual(harness.applet.undoPartBuilds, 0)
-    XCTAssertEqual(web.interactionStateReads, reads, "a save read WebKit's history")
+    XCTAssertEqual(web.interactionStateReads, afterLoad, "a save read WebKit's history")
 
     let closed = harness.applet.describe()
 
     XCTAssertEqual(harness.applet.undoPartBuilds, 1)
-    XCTAssertGreaterThan(web.interactionStateReads, reads)
+    XCTAssertGreaterThan(web.interactionStateReads, afterLoad)
 
     harness.applet.close()
 
@@ -79,6 +86,27 @@ final class BrowserDescribeCostTests: XCTestCase {
     await second.host.until("the reopened pane has its history") {
       rebuilt.tab.pageTitle == "B" && rebuilt.canGoBack && !rebuilt.tab.isLoading
     }
+  }
+
+  /// Catches a load that reads the history more than once, such as at each redirect on its way.
+  /// A load reads the record it is about to change, so a load that turns into a download can fall
+  /// back on it. The redirect is a second navigation action of the same load, and reads nothing.
+  func testALoadReadsTheHistoryOnce() async throws {
+    let harness = try await BrowserHarness.make { request in
+      request.path == "/moved"
+        ? FixtureServer.Response.redirect(to: "/b", status: 302)
+        : Pages.page(String(request.path.dropFirst()).uppercased())
+    }
+    defer { harness.stop() }
+
+    await harness.load("/a", expecting: "A")
+
+    let web = try XCTUnwrap(harness.tab.webView as? BrowserWebView)
+    let reads = web.interactionStateReads
+
+    await harness.load("/moved", expecting: "B")
+
+    XCTAssertEqual(web.interactionStateReads, reads + 1)
   }
 
   /// Catches a cache that never refreshes. A new page is history, so the next description reads it
