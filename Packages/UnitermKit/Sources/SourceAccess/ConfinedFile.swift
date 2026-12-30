@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import PathNames
 
 /// Why a file named relative to a folder was not opened.
 public enum ConfinedFileError: Error, Equatable, Sendable {
@@ -131,7 +132,7 @@ public enum ConfinedFile {
           return .failure(.invalidName)
         }
 
-        if target.hasPrefix("/") {
+        if PathNames.isAbsolute(target) {
           let root = Darwin.open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
 
           guard root >= 0 else { return .failure(.access(.posix(errno, path: "/"))) }
@@ -185,11 +186,9 @@ public enum ConfinedFile {
   /// The path's components, or nil when it is not a relative path the walk accepts. Empty
   /// components and `.` are dropped.
   static func components(of name: String) -> [String]? {
-    guard !name.isEmpty, !name.hasPrefix("/"), !name.utf8.contains(0) else { return nil }
+    guard !name.isEmpty, !PathNames.isAbsolute(name), !name.utf8.contains(0) else { return nil }
 
-    let parts = name.split(separator: "/", omittingEmptySubsequences: true)
-      .map(String.init)
-      .filter { $0 != "." }
+    let parts = PathNames.droppingEmpty(name).filter { $0 != "." }
 
     guard !parts.isEmpty, parts.allSatisfy({ $0.utf8.count <= Int(NAME_MAX) }) else { return nil }
 
@@ -197,9 +196,7 @@ public enum ConfinedFile {
   }
 
   private static func splice(target: String) -> [String]? {
-    let parts = target.split(separator: "/", omittingEmptySubsequences: true)
-      .map(String.init)
-      .filter { $0 != "." }
+    let parts = PathNames.droppingEmpty(target).filter { $0 != "." }
 
     guard parts.allSatisfy({ $0.utf8.count <= Int(NAME_MAX) }) else { return nil }
 

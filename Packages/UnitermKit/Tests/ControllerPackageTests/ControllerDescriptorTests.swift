@@ -713,4 +713,28 @@ final class ControllerDescriptorTests: XCTestCase {
       ) { XCTAssertTrue("\($0)".contains("which the descriptor skips"), "\($0)") }
     }
   }
+
+  /// Catches a `..` hidden before a marked name counting as inside the approved folder, and a
+  /// marked folder inside it not counting.
+  func testAMarkedNameDoesNotChangeWhatAHostLaunchFolderCovers() throws {
+    let scope = try HostLaunchScope(
+      executable: "/usr/bin/true", directory: "/approved", environmentKeys: [])
+
+    XCTAssertFalse(scope.allows(directory: "/approved/../\u{301}x"))
+    XCTAssertTrue(scope.allows(directory: "/approved/\u{301}x"))
+    XCTAssertThrowsError(
+      try HostLaunchScope(
+        executable: "/usr/bin/true", directory: "/approved/../\u{301}x", environmentKeys: []))
+  }
+
+  /// Catches names coming to be compared as bytes, which would end an approval that was written
+  /// with the other spelling of a name.
+  func testAHostLaunchFolderCoversBothSpellingsOfAName() throws {
+    let scope = try HostLaunchScope(
+      executable: "/usr/bin/true", directory: "/approved/caf\u{E9}", environmentKeys: [])
+
+    XCTAssertTrue(scope.allows(directory: "/approved/cafe\u{301}"))
+    XCTAssertTrue(scope.allows(directory: "/approved/cafe\u{301}/x"))
+    XCTAssertFalse(scope.allows(directory: "/approved/cafe"))
+  }
 }

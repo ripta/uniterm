@@ -32,6 +32,7 @@ let package = Package(
     .library(name: "FileExplorerApplet", targets: ["FileExplorerApplet"]),
     .library(name: "FileRouting", targets: ["FileRouting"]),
     .library(name: "AppletCatalog", targets: ["AppletCatalog"]),
+    .library(name: "PathNames", targets: ["PathNames"]),
     .library(name: "SourceAccess", targets: ["SourceAccess"]),
     .library(name: "FileWatching", targets: ["FileWatching"]),
     .library(name: "TableData", targets: ["TableData"]),
@@ -82,6 +83,10 @@ let package = Package(
     // so do the ProcessTestSupport, ScriptTestSupport, ScriptHostTests, BrowserAppletTests,
     // ExecDriverTests, and TerminalSurfaceTests test targets.
     .target(name: "ProcessInspection"),
+    // Splits a string read as a file path on the slash byte, the way the kernel reads it. It has no
+    // dependencies, so every target can call it.
+    .target(name: "PathNames"),
+    .testTarget(name: "PathNamesTests", dependencies: ["PathNames"]),
     // Writes a file so a crash leaves the old one or the new one. The layout store and the
     // controller policy store write private files. The map's Save As and the screenshot save replace
     // a file a person chose. It also numbers the copies a store keeps of a file it set aside, which
@@ -142,7 +147,7 @@ let package = Package(
         "Theme", "Preferences", "AppletKit", "StatusKit", "PaneModel", "LayoutKit", "FileRouting",
         "GeoData", "PlaceSearch", "ScriptHost", "ScriptWire", "ExecDriver", "ControllerPackage",
         "ControllerTrust", "SourceAccess", "BrowserModel", "QuestionForm", "QuestionsApplet",
-        "ProcessInspection", "ChildGuardWire", "LookupPool", "LookupWire",
+        "ProcessInspection", "ChildGuardWire", "LookupPool", "LookupWire", "PathNames",
       ]),
     .target(name: "SettingsKit", dependencies: ["Preferences"]),
     .binaryTarget(name: "GhosttyKit", path: ghosttyKitPath),
@@ -180,7 +185,7 @@ let package = Package(
     // Reaching a file for a viewer: the stored path and bookmark, the file a lookup helper checked
     // and opened, and the errors for a missing, protected, or irregular file. It has no AppKit, so
     // the table and map targets share it.
-    .target(name: "SourceAccess", dependencies: ["FileWatching", "LookupWire"]),
+    .target(name: "SourceAccess", dependencies: ["FileWatching", "LookupWire", "PathNames"]),
     // Watching for change on disk, with bursts merged on an injected clock. One file is watched name
     // by name through an injected looking, which the app answers from the lookup helpers, for the map
     // and text viewers. A folder is watched through FSEvents, for the File Explorer.
@@ -399,7 +404,7 @@ let package = Package(
     // The helper side of scripting. It owns the one Janet VM of its process, on its main thread.
     .target(
       name: "ScriptRuntime",
-      dependencies: ["CJanet", "ControllerPackage", "ScriptWire", "SourceAccess"]),
+      dependencies: ["CJanet", "ControllerPackage", "PathNames", "ScriptWire", "SourceAccess"]),
     // A thin main over ScriptRuntime, so tests can run a helper without the hardened runtime. The
     // shipped command is the Xcode target UnitermCLI.
     .executableTarget(name: "ScriptHelper", dependencies: ["ScriptRuntime"]),

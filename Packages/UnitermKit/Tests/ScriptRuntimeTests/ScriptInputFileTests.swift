@@ -475,4 +475,27 @@ final class ScriptInputFileTests: XCTestCase {
     XCTAssertEqual(
       run("(uniterm/input-text)", as: .declared(input: nil)).status, UNITERM_SCRIPT_RUNTIME_ERROR)
   }
+
+  /// Catches an input file with a marked name asking for a folder above its own, since the cut at
+  /// the last slash passed over the slash before the name.
+  func testAMarkedNameAsksForItsOwnParentFolder() throws {
+    let manager = FileManager.default
+    let notes = root.path + "/disk/\u{301}notes"
+    let shown = root.path + "/shown"
+
+    try manager.createDirectory(atPath: notes, withIntermediateDirectories: true)
+    try manager.createSymbolicLink(atPath: shown, withDestinationPath: notes)
+    try Data("# Deck\n".utf8).write(to: URL(fileURLWithPath: notes + "/\u{301}deck.md"))
+
+    for (argument, written) in [
+      (shown + "/\u{301}deck.md", shown),
+      (shown + "/../\u{301}notes/\u{301}deck.md", notes),
+    ] {
+      let input = try InputFile.read(argument)
+
+      XCTAssertEqual(Data(input.folder.utf8), Data(notes.utf8), argument)
+      XCTAssertEqual(Data(input.written.utf8), Data(written.utf8), argument)
+      XCTAssertEqual(Data(input.name.utf8), Data("\u{301}deck.md".utf8), argument)
+    }
+  }
 }

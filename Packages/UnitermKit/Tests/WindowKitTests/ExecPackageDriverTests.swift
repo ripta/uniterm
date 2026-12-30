@@ -747,6 +747,77 @@ final class ExecPackageDriverTests: XCTestCase {
     permissions.decide(try XCTUnwrap(permissions.rows.first?.id), .deny)
   }
 
+  /// Catches a `..` hidden before a marked name standing in the start folder as it was written,
+  /// which is what the prompt shows and an approval names. The folder is named by where it leads.
+  func testAStartFolderWithAHiddenDotDotIsNamedByWhereItLeads() async throws {
+    let fixture = try makeFixture()
+    let package = try fixture.makePackage(
+      extra: [#""role": "driver""#, #""read-start-folder": true"#])
+    let base = real(fixture.scratch.path)
+
+    for name in ["sub", "\u{301}trip"] {
+      try FileManager.default.createDirectory(
+        atPath: base + "/" + name, withIntermediateDirectories: true)
+    }
+
+    let written = base + "/sub/../\u{301}trip"
+
+    XCTAssertNil(PathComparison.plainComponents(of: written))
+
+    _ = try await start(fixture, try declaration(package.path, "exit", ["0"], directory: written))
+
+    let authority = fixture.windows.launchAuthority
+
+    await waitUntil("the launch reaches the panel") { !authority.requests.isEmpty }
+
+    let request = try XCTUnwrap(authority.requests.first)
+
+    XCTAssertEqual(
+      request.review.flatMap(\.startFolder).map { Data($0.utf8) },
+      Data((base + "/\u{301}trip").utf8))
+
+    authority.decide(request.id, .deny)
+  }
+
+  /// Catches the written start folder and the scope's rule disagreeing on a marked name, which
+  /// drops the driver's whole declared read scope. A `.` before the name goes from both.
+  func testTheReadScopeSurvivesAStartFolderWithAMarkedName() async throws {
+    let fixture = try makeFixture()
+    let package = try fixture.makePackage(
+      extra: [#""role": "driver""#, #""read-start-folder": true"#])
+    let base = real(fixture.scratch.path)
+    let folder = base + "/\u{301}trip"
+
+    try FileManager.default.createDirectory(
+      atPath: folder + "/inner", withIntermediateDirectories: true)
+
+    let authority = fixture.windows.launchAuthority
+
+    fixture.nextApplet = { PathsFixture() }
+
+    _ = try await start(
+      fixture,
+      try declaration(
+        package.path, "declare", type: PathsFixture.typeID,
+        [#"request:{"type":"request-read","directories":["\#(folder)/inner"]}"#],
+        directory: base + "/./\u{301}trip"))
+
+    await waitUntil("the launch reaches the panel") { !authority.requests.isEmpty }
+
+    let request = try XCTUnwrap(authority.requests.first)
+
+    XCTAssertEqual(
+      request.review.flatMap(\.startFolder).map { Data($0.utf8) }, Data(folder.utf8))
+
+    authority.decide(request.id, .allowOnce)
+
+    let permissions = fixture.windows.permissionRequests
+
+    await waitUntil("the read inside the folder asks") { !permissions.rows.isEmpty }
+
+    permissions.decide(try XCTUnwrap(permissions.rows.first?.id), .deny)
+  }
+
   /// Catches a start folder whose real path is not valid UTF-8 being reported as not there.
   func testAStartFolderWhoseRealPathIsNotUTF8IsRefusedForThatReason() {
     let outcome = MainWindowController.launchFolder(

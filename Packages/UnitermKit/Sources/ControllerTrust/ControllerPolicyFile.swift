@@ -607,15 +607,22 @@ public enum ControllerPolicyFile {
           try $0.string("a directory's link")
         }
 
-        for part in parts
-        where PathComparison.plainComponents(of: part) == nil
-          || directory != part && !directory.hasPrefix(part + "/")
-        {
+        for part in parts where !isOnPath(part, of: directory) {
           throw ControllerPolicyFileError.unreadable("a link is not on its directory's path")
         }
 
         return (directory, Set(parts))
       })
+  }
+
+  /// Whether `part` is a plain path that is `directory` or a folder above it. The root is no link,
+  /// so it is not above any directory.
+  private static func isOnPath(_ part: String, of directory: String) -> Bool {
+    guard let link = PathComparison.plainComponents(of: part),
+      let names = PathComparison.plainComponents(of: directory)
+    else { return false }
+
+    return directory == part || !link.isEmpty && PathComparison.exact.isInside(names, link)
   }
 
   /// The date parser, made the first time a read meets an approval time in another spelling and

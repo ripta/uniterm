@@ -209,4 +209,31 @@ final class InterpreterBindingStoreTests: XCTestCase {
     XCTAssertTrue(state.bindings.isEmpty)
     XCTAssertEqual(state.unreadable, 3)
   }
+
+  /// Catches a saved path that hides a `..` before a marked name being run. The entry is kept as
+  /// written, and a new pick for the same package is saved before it and used.
+  func testABindingWhosePathHidesADotDotIsKeptAndDoesNotBlockANewPick() throws {
+    let hidden = entry(path: "/opt/../\u{301}python3")
+
+    try write(#"{"bindings":[\#(hidden)],"format":0}"#)
+
+    var state = store.read()
+
+    XCTAssertEqual(state.bindings, [])
+    XCTAssertEqual(state.unreadable, 1)
+    XCTAssertTrue(state.writable)
+
+    try store.bind(InterpreterBinding(key: key(), path: "/usr/bin/python3"))
+
+    state = store.read()
+
+    XCTAssertEqual(state.bindings.map(\.path), ["/usr/bin/python3"])
+    XCTAssertEqual(state.unreadable, 1)
+
+    let written = try bytes()
+    let pick = try XCTUnwrap(written.range(of: Data("/usr/bin/python3".utf8)))
+    let kept = try XCTUnwrap(written.range(of: Data(hidden.utf8)))
+
+    XCTAssertLessThan(pick.lowerBound, kept.lowerBound)
+  }
 }

@@ -212,4 +212,25 @@ final class ImageFolderLookupTests: XCTestCase {
     XCTAssertEqual([name, folder], ["nothing", "nothing"])
     XCTAssertTrue(asked.all.contains(grant + "/deck/nope.png"), "\(asked.all)")
   }
+
+  /// Catches a slash byte that a combining mark hides, in a name that should be one folder's or
+  /// relative. The same names given one at a time open.
+  func testANameWithAHiddenSlashIsJudgedAsOneWithASlash() async throws {
+    try FileManager.default.createDirectory(
+      atPath: grant + "/deck/\u{301}img", withIntermediateDirectories: true)
+    try write("grant/deck/\u{301}img/a.png", "marked")
+    try write("grant/\u{301}top.png", "top")
+
+    let lookup = lookup()
+    let element = await found("a.png", relative: ["deck/\u{301}img"], over: lookup)
+    let absolute = await found("/\u{301}top.png", over: lookup)
+
+    XCTAssertEqual([element, absolute], ["nothing", "nothing"])
+    XCTAssertEqual(asked.all, [])
+
+    let apart = await found("a.png", relative: ["deck", "\u{301}img"], over: lookup)
+    let named = await found("\u{301}img/a.png", relative: ["deck"], over: lookup)
+
+    XCTAssertEqual([apart, named], ["marked", "marked"])
+  }
 }

@@ -75,7 +75,7 @@ final class LinkedFoldersTests: XCTestCase {
   func testARecordThatCannotBeReadKeepsTheWholeEntry() throws {
     for links in [
       #"{"/a/b": "/a"}"#, #"{"/other": []}"#, #"[]"#, #"{"/a/b": [1]}"#, #"{"/a/b": ["/c"]}"#,
-      #"{"/a/b": ["a"]}"#, #"{"/a/b": ["/a/b/c"]}"#,
+      #"{"/a/b": ["a"]}"#, #"{"/a/b": ["/a/b/c"]}"#, #"{"/a/b": ["/"]}"#,
     ] {
       let entry = """
         {"approved": "2026-12-27T10:00:00Z", "artifact": "package", "name": "Fixture", \
@@ -114,6 +114,109 @@ final class LinkedFoldersTests: XCTestCase {
 
     XCTAssertEqual(
       try ControllerPolicyFile.decode(ControllerPolicyFile.encode([saved])), [saved])
+  }
+
+  /// Catches the walk, the policy file's reader, and coverage disagreeing on a marked folder behind
+  /// a link, so that its approval is recorded without the link, or is never read back.
+  func testAnApprovalOfAMarkedFolderBehindALinkIsWrittenReadBackAndStillCoversIt() throws {
+    let folder = "/a/link/\u{301}b"
+    let identity = FileIdentity(device: 1, inode: 2)
+    var walk = try XCTUnwrap(LinkWalk(folder))
+
+    while let next = walk.next {
+      if next == "/a/link" {
+        walk.linked(to: ("/elsewhere", identity))
+      } else {
+        walk.passed(identity)
+      }
+    }
+
+    let found = [
+      folder: walk.conclude(
+        .real(path: "/elsewhere/\u{301}b", comparison: .exact, isFolder: true), identity: identity)
+    ]
+    let approved = wanted(folder).recordingFolders(found)
+
+    XCTAssertEqual(approved, read([folder: ["/a/link"]]))
+
+    for permission in [approved, launch(folder, ["/a/link"])] {
+      let saved = policy([permission])
+
+      XCTAssertEqual(
+        try ControllerPolicyFile.decode(ControllerPolicyFile.encode([saved])), [saved])
+    }
+
+    let coverage = coverage(wanted(folder), by: approved, found: found, home: places)
+
+    XCTAssertEqual(coverage.uncovered, [])
+    XCTAssertEqual(coverage.grant.count, 1)
+  }
+
+  /// Catches a link below an approved folder, at a marked name, taken for a part the approval saw
+  /// as real, or the folder not being found inside the approved one at all.
+  func testALinkAtAMarkedNameBelowTheApprovedFolderWasNotRecorded() {
+    let folder = "/a/\u{301}b"
+    let link = LinkPart(path: folder, target: "/elsewhere")
+    let coverage = coverage(
+      wanted(folder), by: read(["/a": []]),
+      found: [folder: real("/elsewhere", links: [folder: "/elsewhere"])], home: places)
+
+    XCTAssertEqual(
+      coverage.reasons, [.linked(folder: folder, link: link, before: .unrecorded)])
+  }
+
+  /// Catches a record of a link at or below a part that was not reached being dropped, when the
+  /// name there starts with a mark or is spelled the other way.
+  func testALinkRecordedBelowAPartThatWasNotReachedIsKept() throws {
+    for (folder, unreached) in [
+      ("/r/x/\u{301}y", "/r/x"), ("/r/cafe\u{301}/y", "/r/caf\u{E9}"),
+    ] {
+      let held = launch(folder, []).followingAsShown(
+        [folder: .missing(links: [], unreached: unreached)],
+        recorded: [launch(folder, [folder])])
+
+      guard case .hostLaunch(let scope) = held.kind else { return XCTFail("\(held)") }
+
+      XCTAssertEqual(scope.followed?.links, [folder], folder)
+    }
+  }
+
+  /// Catches names of a link and its folder coming to be compared as bytes, which would make an
+  /// approval that reads today unreadable.
+  func testALinkSpelledTheOtherWayIsStillOnItsDirectorysPath() throws {
+    let saved = policy([read(["/a/caf\u{E9}/b": ["/a/cafe\u{301}"]])])
+
+    XCTAssertEqual(
+      try ControllerPolicyFile.decode(ControllerPolicyFile.encode([saved])), [saved])
+  }
+
+  /// Catches a saved entry whose path hides a `..` before a marked name being read. It is kept byte
+  /// for byte, grants nothing, and is written back unchanged.
+  func testAnEntryWhosePathHidesADotDotIsKeptAndGrantsNothing() throws {
+    let hidden = "/a/../\u{301}x"
+
+    for scope in [
+      #"{"directories": ["\#(hidden)"], "edition": 0, "kind": "path-read"}"#,
+      #"{"directories": ["/a/b"], "edition": 0, "kind": "path-read", "links": {"/a/b": ["\#(hidden)"]}}"#,
+      #"{"directory": "\#(hidden)", "edition": 0, "environment": [], "executable": "/usr/bin/true", "kind": "host-launch"}"#,
+      #"{"edition": 0, "folder": "\#(hidden)", "kind": "input-folder", "recorded": []}"#,
+    ] {
+      let entry = """
+        {"approved": "2026-12-27T10:00:00Z", "artifact": "package", "name": "Fixture", \
+        "scopes": [\(scope)], \
+        "selector": {"controller": "dev.uniterm.fixture.linked", "kind": "version", \
+        "version": "\(Self.digest)"}}
+        """
+      let document = try ControllerPolicyFile.read(
+        Data("{\"format\": 3, \"policies\": [\(entry)]}\n".utf8))
+
+      XCTAssertEqual(document.policies, [], scope)
+      XCTAssertEqual(document.kept.map(\.bytes), [[UInt8](entry.utf8)], scope)
+
+      let written = ControllerPolicyFile.encode(document.policies, kept: document.kept)
+
+      XCTAssertNotNil(written.range(of: Data(entry.utf8)), scope)
+    }
   }
 
   // MARK: Merging

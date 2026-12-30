@@ -43,4 +43,19 @@ final class LinkWalkTests: XCTestCase {
     XCTAssertEqual(walk.next, "/elsewhere/work")
     XCTAssertEqual(walk.links, [LinkPart(path: "/w/shown", target: "/elsewhere")])
   }
+
+  /// Catches a marked name joined to the link before it, so the link is never looked at as a part
+  /// and an approval records no link there.
+  func testAMarkedNameAfterALinkIsAPartOfItsOwn() throws {
+    var walk = try XCTUnwrap(LinkWalk("/a/link/\u{301}b"))
+
+    XCTAssertEqual(walk.next, "/a")
+    walk.passed(file(2))
+
+    XCTAssertEqual(walk.next, "/a/link")
+    walk.linked(to: ("/elsewhere", file(4)))
+
+    XCTAssertEqual(walk.next, "/elsewhere/\u{301}b")
+    XCTAssertEqual(walk.links, [LinkPart(path: "/a/link", target: "/elsewhere")])
+  }
 }

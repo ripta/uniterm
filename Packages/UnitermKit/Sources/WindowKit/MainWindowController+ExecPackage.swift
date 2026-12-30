@@ -6,6 +6,7 @@ import Darwin
 import ExecDriver
 import Foundation
 import PaneModel
+import PathNames
 import ScriptHost
 import SourceAccess
 
@@ -81,9 +82,9 @@ final class ExecPackageRun: @unchecked Sendable {
 
   /// The path with no empty or `.` component, or nil when it is not absolute or has a `..`.
   private static func plain(_ path: String) -> String? {
-    guard path.hasPrefix("/") else { return nil }
+    guard PathNames.isAbsolute(path) else { return nil }
 
-    let names = path.split(separator: "/").filter { $0 != "." }
+    let names = PathNames.droppingEmpty(path).filter { $0 != "." }
 
     guard !names.contains("..") else { return nil }
 

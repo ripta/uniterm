@@ -117,8 +117,15 @@ extension ControllerPermission {
       }
     }
 
+    let part = PathComparison.plainComponents(of: unreached)
+
     return records.reduce(into: Set<String>()) { links, record in
-      links.formUnion(record.filter { $0 == unreached || $0.hasPrefix(unreached + "/") })
+      links.formUnion(
+        record.filter { link in
+          guard let part, let names = PathComparison.plainComponents(of: link) else { return false }
+
+          return PathComparison.exact.isInside(names, part)
+        })
     }
   }
 
@@ -422,11 +429,16 @@ public struct FolderCoverage: Sendable, Equatable {
 
     if !new.isEmpty {
       // The record covers the parts down to the approved folder, and nothing below it.
-      let below = holder.folder == "/" ? "/" : holder.folder + "/"
+      let approved = PathComparison.plainComponents(of: holder.folder)
 
       return new.map { link in
-        .linked(
-          folder: folder, link: link, before: link.path.hasPrefix(below) ? .unrecorded : .real)
+        var isBelow = false
+
+        if let approved, let names = PathComparison.plainComponents(of: link.path) {
+          isBelow = names.count > approved.count && PathComparison.exact.isInside(names, approved)
+        }
+
+        return .linked(folder: folder, link: link, before: isBelow ? .unrecorded : .real)
       }
     }
 

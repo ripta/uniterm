@@ -1,0 +1,131 @@
+# UTERM-092 M1 to M3: Split Paths by Bytes
+
+<!-- session-report owner: 2bd2b1de-5607-4e2b-8587-27f137ccbeeb -->
+
+Work-queue run with two rows, started on 2026-12-30. UTERM-092 makes every place that reads a string as a file path
+split it on the slash byte. Today many places split by Swift characters, so a name that starts with a combining mark
+hides the slash before it. This report carries the run state. M1 is built, and it closes the two holes that were run in
+the VM: the open under a marked folder in a protected place, and the lookup across a mount.
+
+## Status
+
+| Milestone | Run status |
+|---|---|
+| UTERM-092 M1 | DONE |
+| UTERM-092 M2 | IN PROGRESS |
+| UTERM-092 M3 | QUEUED |
+| UTERM-088 M1 | QUEUED |
+| UTERM-088 M2 | QUEUED |
+| UTERM-088 M3 | QUEUED |
+
+No row is held or blocked. The run is serial, in the main checkout on `develop`, with no row branch or worktree. Both
+rows change `Packages/UnitermKit/Package.swift` and the `Makefile`, so they are not paired. The run and the UTERM-092
+row start from the snip marker that follows "Schedule the byte path split first in the queue". The specs live in this
+repo, so the code commits are the specs commits. The UTERM-088 row's report is
+`20261230-uterm-088-m1-m3-ci-test-selection.md`.
+
+`make ci-waiting-evidence` ran once while the run was planned, on 2026-12-30:
+
+- The remapped shortcut test had no new failure, so UTERM-060 M5 still waits.
+- The first-try measurement fired, at 61 of 50 pull request runs since 2026-12-21T05:44:40Z. The run makes that
+  measurement between its two rows.
+- GitHub would not serve the logs of 190 app jobs, so those were not judged.
+
+## How checks run
+
+The machine has no Xcode, only the command line tools. Package tests, UI tests, `make fmt-check`, and
+`make test-helper-sandbox` run in the Tart VM through `make`. Host `make` runs with Homebrew's bash first on `PATH`:
+`env PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin make <target>`. The project's Test Scope rule in `CLAUDE.md`
+sets each milestone's scope.
+
+## Best guesses made in the plan
+
+Each one is the plan's, approved with it.
+
+1. The check script scans `Sources/`, `App/`, and `Helpers/`, and leaves tests out. It rests on "Whether a check keeps
+   new sites out", which names code. If wrong, the script also scans tests, and each test's form needs an exemption.
+2. The script matches `$0 == "/"` for the closure form, and its header says a named character test is out of its sight.
+   It rests on the same decision. If wrong, a closure with a named argument that compares with a slash goes uncaught.
+3. `App/BrowserTestHook.swift` tests a process path by its suffix, and is converted. The proposal counts three hooks,
+   and this is a fourth site. If wrong, the site takes an exemption.
+4. M1 converts all of `ScriptInputFile` except its `/dev/` test, which stays in M3. M1's check asks for the parent
+   folder "as written and as resolved", and both go through code that M3 had listed.
+5. Three empty-list guards are added where `PathComparison.isInside` replaces a text prefix. The policy reader refuses
+   a link recorded as `/`, `LinkedFolders` keeps its strict test, and `ProtectedLocations.adding` keeps no entry for a
+   resolved `/`. Each keeps the behavior before the change.
+6. `TargetLocks` keeps its own cut before the last name if the helper's forms do not fit it, and calls the helper for
+   the split.
+
+## Milestones
+
+### UTERM-092 M1: the helper, and the checks that guard files
+
+Commits, by subject: "Split paths at the slash byte in the checks that guard files", and before it "File two name
+tests that a mark or U+0600 defeats".
+
+**What it built.** A `PathNames` target with no dependencies splits a path on the slash byte.
+`PathComparison.plainComponents`, `ProtectedLocations`, `ScopedOpen`, `ScopedLookupOpen`, `ConfinedFile`, the exec
+package's start folder, `HostLaunchScope`, the policy file's reader, `LinkedFolders`, the script input file, and
+`HelperImageFolderLookup` read paths through it. `LinkWalk` needed no edit, and a new test pins its changed behavior.
+
+**Scope and checks.** The scope was the plan's, under the project's Test Scope rule. The changed files matched the
+plan's list, so nothing widened. The default heuristic's reach check did not run, since the project's rule sets the
+scope. Every check passed:
+
+| Check | Where | Result |
+|---|---|---|
+| `make check` | host | exit 0 |
+| `make test-ci` | host | exit 0 |
+| `fmt-check` and `lint`, through `scripts/run-ui-tests-in-vm.sh` | VM | exit 0, after a first run that found two long lines and doubled blank lines in the new code |
+| `test-package`, through `scripts/run-ui-tests-in-vm.sh` | VM | 9383 tests, 50 skipped, 0 failures, and the log store tests passed |
+| `make test-app-select` for `ControllerConsentUITests`, `ExecPaneUITests`, `ScriptRunUITests`, `PendingRequestsUITests`, `TextViewerUITests`, `ImageViewerUITests`, `ReplCapabilityUITests` | VM | 94 tests, 0 failures |
+| `proposals.py check` | host | no finding on UTERM-092 |
+
+Test cost was not measured. The Makefile has no `test-cost` target.
+
+**Crash reports.** The package run left 12 reports in the VM, from `DocumentDecoderHelper`, `ImageDecoderHelper`, and
+`ListConverterHelper`. The ones the run's summary expanded abort in `FaultInjection.perform`, which tests cause on
+purpose. None names uniterm. No `ExcUserFault_xctest` report appeared in the VM or on the host. The UI run left no
+crash report, and printed "The UI run opened no session outside the build, in 103 endpoint request(s)."
+
+**Red before green.** The new tests ran in the VM on the unfixed source: 185 tests, with 45 failed assertions. Every
+marked-name test failed there for the bug's reason. The tests of both spellings, and of a link recorded as `/`, passed
+before and after. `PathNamesTests` could not run on the unfixed source, since the target was new.
+
+One test needed a second proof. On the unfixed source,
+`ExecPackageDriverTests.testAStartFolderWithAHiddenDotDotIsNamedByWhereItLeads` ended before its assertion. With only
+`ExecPackageRun.plain` reverted, it failed at the `startFolder` assertion, 117 bytes against 110. The 7 extra bytes are
+`sub/../`. So the test pins `plain`. On the fully unfixed source the launch failed closed: the link walk took
+`../<mark>trip` as one name, and `LookupPool` refused the path with `EINVAL`.
+
+**Best guesses.** The plan's guesses 4 and 5 were built as written. One more was made:
+
+- The helper has a `holdsSlash` form, for the image lookup's test of a name with a slash. Nothing in the proposal names
+  the helper's forms. If it is wrong, that site tests the bytes itself, and M3's check script must allow it.
+
+**Review.** The reviewer reported no findings, and `adr-impact` reported no conflict, deviation, or supersession.
+
+- Note, fixed by proof: the exec package test above. It is settled, as "Red before green" says.
+- Note, filed: a Photos library whose name ends in U+0600 is not treated as a protected place. See Bugs.
+- ADR candidate, recorded as `Undecided` in the proposal's Decision Log: a check on a path judges the same names the
+  kernel will act on. No ADR states it. ADR-19 is about a name that is lost or replaced, not about where a name ends.
+
+**Bugs found.**
+
+- Filed: `spec/bugs/20261230-a-mark-after-the-dot-lists-a-dot-file-as-a-deck-image.md`. A host probe and a code trace
+  confirm the string behavior. The listing was not run end to end.
+- Filed: `spec/bugs/20261230-a-photos-library-whose-name-ends-in-u0600-is-not-protected.md`. Confirmed the same way.
+- Not filed: `ProtectedLocations(home: "/")` protects nothing. The home comes only from `NSHomeDirectory()`, which
+  ignores `HOME`. It is `/` only when `CFFIXED_USER_HOME=/` is set on purpose, or for an account whose home is `/`.
+  `dscl` lists no such account on this Mac. So nobody reaches it in normal use.
+
+**Left for the user.** Edits the run found and did not make:
+
+- `proposals.py freeze` reports changes to nine implemented proposals, all with origin `other`: UTERM-003, 017, 037,
+  042, 058, 062, 071, 072, and 075.
+- `proposals.py check` reports eight unanswered pending overrides, in UTERM-048, 049, 052, 053, 080, and three in
+  UTERM-087.
+
+## Status of this report
+
+UTERM-092 M1 is committed. M2 and M3, and the whole of UTERM-088, are not started.

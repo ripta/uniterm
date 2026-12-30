@@ -1,5 +1,6 @@
 import AppletKit
 import LookupPool
+import PathNames
 import SourceAccess
 
 /// Finds the images of a run's input folder through the lookup helpers, under the rule of a read
@@ -15,8 +16,8 @@ enum HelperImageFolderLookup {
   ) async -> Result<OpenedPath, ScopedOpenError> {
     let names = ScopedOpen.names(of: request.name)
 
-    guard !names.isEmpty, !request.name.hasPrefix("/"),
-      !request.relative.contains(where: { $0.isEmpty || $0 == ".." || $0.contains("/") }),
+    guard !names.isEmpty, !PathNames.isAbsolute(request.name),
+      !request.relative.contains(where: { $0.isEmpty || $0 == ".." || PathNames.holdsSlash($0) }),
       let approved = try? ReadScope(approved: [request.folder])
     else { return .failure(.unavailable) }
 

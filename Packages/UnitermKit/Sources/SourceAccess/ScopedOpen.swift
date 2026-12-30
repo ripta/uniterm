@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import LookupWire
+import PathNames
 
 /// Why a path was not opened inside a read scope.
 public enum ScopedOpenError: Error, Equatable, Sendable {
@@ -212,9 +213,7 @@ package enum ScopedOpen {
   /// The names of a path to walk, with empty names and `.` dropped. `..` stays, since the walk
   /// takes each one itself.
   package static func names(of path: String) -> [String] {
-    path.split(separator: "/", omittingEmptySubsequences: true).map(String.init).filter {
-      $0 != "."
-    }
+    PathNames.droppingEmpty(path).filter { $0 != "." }
   }
 
   /// The root a path begins in, as written or with its links resolved, and what is left of the

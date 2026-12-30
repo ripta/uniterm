@@ -133,6 +133,30 @@ final class ConfinedFileTests: XCTestCase {
     XCTAssertEqual(ConfinedFile.open(name: "gone.png", in: docs).failure, .missing)
     XCTAssertEqual(ConfinedFile.open(name: "gone/deeper.png", in: docs).failure, .missing)
   }
+
+  /// Catches a name that starts with a combining mark hiding the slash after a link to another
+  /// volume, so the kernel follows the link and crosses the mount that the walk refuses.
+  func testAMarkedNameAfterALinkToDevDoesNotCrossTheMount() throws {
+    let scratch = try Scratch(self)
+
+    try FileManager.default.createSymbolicLink(
+      atPath: scratch.url.appendingPathComponent("dev").path, withDestinationPath: "/dev")
+
+    let docs = try folder(scratch)
+
+    XCTAssertEqual(ConfinedFile.open(name: "dev/nothing", in: docs).failure, .leavesVolume)
+    XCTAssertEqual(ConfinedFile.open(name: "dev/\u{301}nothing", in: docs).failure, .leavesVolume)
+  }
+
+  /// Catches an absolute name taken as relative because its first name starts with a combining
+  /// mark.
+  func testAnAbsoluteNameThatStartsWithAMarkIsRefused() throws {
+    let scratch = try Scratch(self)
+
+    XCTAssertNil(ConfinedFile.components(of: "/\u{301}nothing"))
+    XCTAssertEqual(
+      ConfinedFile.open(name: "/\u{301}nothing", in: try folder(scratch)).failure, .invalidName)
+  }
 }
 
 extension Result {

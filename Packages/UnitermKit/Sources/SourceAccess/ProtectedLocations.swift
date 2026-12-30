@@ -68,7 +68,17 @@ public struct ProtectedLocations: Sendable, Equatable {
     var result = ProtectedLocations(home: resolved)
 
     result.home = home
-    result.entries = entries + result.entries.filter { $0.path?.hasPrefix(resolved + "/") == true }
+
+    // Every place lies inside the root, so a home that leads there adds none.
+    let folder = PathComparison.plainComponents(of: resolved) ?? []
+    let below = result.entries.filter { entry in
+      guard !folder.isEmpty, let names = entry.path.flatMap(PathComparison.plainComponents(of:))
+      else { return false }
+
+      return names.count > folder.count && PathComparison.exact.isInside(names, folder)
+    }
+
+    result.entries = entries + below
 
     return result
   }

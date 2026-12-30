@@ -191,7 +191,7 @@ None.
 
 ### M1: The helper, and the checks that guard files
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Closes the protected-places hole and the lookup across a mount.
 
@@ -218,6 +218,15 @@ Closes the protected-places hole and the lookup across a mount.
 - `HelperImageFolderLookup` judges a name with a slash byte as a name with a slash
 - Each test of a marked name fails before the change. The tests of both spellings and of a link recorded as `/` pass
   before and after it
+
+**As built:**
+
+- Each test of a marked name failed on the unfixed code, in the VM. The tests of both spellings and of a link recorded as
+  `/` passed there and after the change. The tests of `PathNames` itself could not run there, since the target was new.
+- Where a comparison of names replaced a test of a text prefix, an empty list of names would hold everything. Three
+  places keep what they did before. The policy file's reader refuses a link recorded as `/`. A folder is below an
+  approved one only when it has more names. A home folder that resolves to `/` adds no protected place.
+- The input file of a script is read through the helper everywhere but its test for `/dev`, which M3 keeps.
 
 ### M2: Packages
 
@@ -276,6 +285,8 @@ Closes the protected-places hole and the lookup across a mount.
 - 2026-12-30 (design-critic): not checked by the critique: the VM runs in the bug file, the count of about 25 files,
   and whether a read or launch can follow from `/approved/../<mark>x`. It read the code and ran two probes of string
   behavior, and ran no package test.
+- 2026-12-30: ADR candidate (cuts across the system): a check on a path judges the same names the kernel will act on.
+  Undecided. Found in UTERM-092 M1.
 
 ## References
 

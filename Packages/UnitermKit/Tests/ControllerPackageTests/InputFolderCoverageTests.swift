@@ -133,4 +133,12 @@ final class InputFolderCoverageTests: XCTestCase {
     XCTAssertNotEqual(first, second)
     XCTAssertEqual([second, first].sorted(), [first, second])
   }
+
+  /// Catches a name that starts with a combining mark taking a folder out of the protected place
+  /// that holds it, or out of the folder that holds it.
+  func testAMarkedFolderIsInsideTheFoldersThatHoldIt() {
+    XCTAssertFalse(covers("/Users/pat", "/Users/pat/Documents/\u{301}a"))
+    XCTAssertTrue(covers("/Users/pat/Documents", "/Users/pat/Documents/\u{301}a"))
+    XCTAssertTrue(covers("/Users/pat/talks", "/Users/pat/talks/\u{301}d"))
+  }
 }

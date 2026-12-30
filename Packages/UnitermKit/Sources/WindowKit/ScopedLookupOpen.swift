@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import LookupPool
 import LookupWire
+import PathNames
 import SourceAccess
 
 /// Opens a path a program named, inside the folders it may read, through the lookup helpers. No
@@ -49,7 +50,8 @@ struct ScopedLookupOpen {
     path: String, in scope: ReadScope, over pool: LookupPool,
     protected: ProtectedLocations = .current, waiting: Waiting = Waiting()
   ) async -> Result<OpenedPath, ScopedOpenError> {
-    guard path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count <= ReadScope.maxPathBytes
+    guard PathNames.isAbsolute(path), !path.utf8.contains(0),
+      path.utf8.count <= ReadScope.maxPathBytes
     else { return .failure(.unavailable) }
 
     return await ScopedLookupOpen(
@@ -316,7 +318,7 @@ struct ScopedLookupOpen {
       let after = Array(candidate[link.at...]) + queue
       let spliced = ScopedOpen.names(of: text)
 
-      if text.hasPrefix("/") {
+      if PathNames.isAbsolute(text) {
         guard let again = ScopedOpen.start(of: spliced, roots: roots) else {
           return .failure(.unavailable)
         }

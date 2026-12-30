@@ -784,26 +784,15 @@ public struct HostLaunchScope: Hashable, Sendable {
 
   /// True when `path` is `directory` or a folder inside it.
   public func allows(directory path: String) -> Bool {
-    guard Self.isPlainAbsolute(path) else { return false }
+    guard let names = PathComparison.plainComponents(of: path),
+      let holder = PathComparison.plainComponents(of: directory)
+    else { return false }
 
-    if path == directory { return true }
-
-    let prefix = directory == "/" ? "/" : directory + "/"
-
-    return path.hasPrefix(prefix)
+    return PathComparison.exact.isInside(names, holder)
   }
 
   static func isPlainAbsolute(_ path: String) -> Bool {
-    guard path.hasPrefix("/"), path.utf8.count <= ControllerDescriptor.maxPathBytes else {
-      return false
-    }
-
-    if path == "/" { return true }
-
-    let components = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
-
-    return components.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
-      && !path.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+    PathComparison.plainComponents(of: path) != nil
   }
 
   static func isEnvironmentKey(_ key: String) -> Bool {

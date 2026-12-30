@@ -1,6 +1,7 @@
 import ControllerPackage
 import Darwin
 import Foundation
+import PathNames
 import ScriptWire
 import SourceAccess
 
@@ -300,7 +301,7 @@ struct InputFile: Equatable {
   private static func spelledAsHeld(_ path: String, heldName: (String) -> String?) -> String {
     var spelled = ""
 
-    for name in path.split(separator: "/") {
+    for name in PathNames.droppingEmpty(path) {
       let typed = spelled + "/" + name
 
       // Only a name that the folding of case and composition takes for the typed one is used.
@@ -344,19 +345,19 @@ struct InputFile: Equatable {
   /// `argument` made absolute, with no empty, `.`, or `..` component. A `..` goes up from where
   /// the path before it leads, as the kernel reads it, and never by its spelling.
   private static func absolutePath(of argument: String) -> String? {
-    var names: [Substring] = []
+    var names: [String] = []
 
-    if !argument.hasPrefix("/") {
+    if !PathNames.isAbsolute(argument) {
       guard let current = getcwd(nil, 0) else { return nil }
 
       defer { free(current) }
 
       guard let text = String(validatingCString: current) else { return nil }
 
-      names = text.split(separator: "/")
+      names = PathNames.droppingEmpty(text)
     }
 
-    for name in argument.split(separator: "/") where name != "." {
+    for name in PathNames.droppingEmpty(argument) where name != "." {
       guard name == ".." else {
         names.append(name)
 
@@ -367,7 +368,7 @@ struct InputFile: Equatable {
         return nil
       }
 
-      names = real.split(separator: "/").dropLast()
+      names = PathNames.droppingEmpty(real).dropLast()
     }
 
     return "/" + names.joined(separator: "/")
@@ -716,14 +717,12 @@ struct InputFile: Equatable {
   }
 
   private static func parent(of path: String) -> String {
-    guard let slash = path.lastIndex(of: "/"), slash != path.startIndex else { return "/" }
+    let parent = PathNames.keepingEmpty(path).dropLast().joined(separator: "/")
 
-    return String(path[..<slash])
+    return parent.isEmpty ? "/" : parent
   }
 
   static func lastComponent(of path: String) -> String {
-    guard let slash = path.lastIndex(of: "/") else { return path }
-
-    return String(path[path.index(after: slash)...])
+    PathNames.keepingEmpty(path).last ?? path
   }
 }

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import PathNames
 
 /// How two path components are told equal, as the volume holding them tells them.
 ///
@@ -90,16 +91,16 @@ public struct PathComparison: Sendable, Equatable {
   /// absolute and has no empty, `.`, or `..` component, no trailing slash, and no control
   /// character.
   public static func plainComponents(of path: String) -> [String]? {
-    guard path.hasPrefix("/"), path.utf8.count <= ReadScope.maxPathBytes else { return nil }
+    guard PathNames.isAbsolute(path), path.utf8.count <= ReadScope.maxPathBytes else { return nil }
 
     if path == "/" { return [] }
 
-    let parts = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+    let parts = PathNames.keepingEmpty(path).dropFirst()
 
     guard parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
       !path.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
     else { return nil }
 
-    return parts.map(String.init)
+    return Array(parts)
   }
 }
