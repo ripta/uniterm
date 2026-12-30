@@ -1,6 +1,7 @@
 # `make ui-test-setup UI_TEST_RUNNER=vm` stops when Homebrew does not trust Tart's dependency
 
-**Status:** open
+**Status:** wont-fix 2026-12-29
+**Resolution:** the user's words: "tart is already installed through homebrew."
 **Observed:** 2026-12-23, once, on a Mac with no Tart and a Homebrew that requires tap trust
 **Estimate:** small; one open design decision, who grants Homebrew's trust for `softnet`
 
@@ -77,3 +78,9 @@ Not checked: the output of the run on 2026-12-23, including how far up the refus
 
 Naming both formulae in the install command also has two costs. Homebrew records `softnet` as installed on request,
 so removing Tart leaves it behind. A new dependency in Tart's formula would bring the failure back.
+
+## Triage, 2026-12-29
+
+Still reproduces by the code: `install_tart` is unchanged, and Homebrew 7.0.22 refused `brew info openai/tools/tart`
+under an empty scratch trust store. It reaches only a Mac with no `tart` on `PATH`. The estimate stands: small, with
+one design decision. Closed as won't fix.
