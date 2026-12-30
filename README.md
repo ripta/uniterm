@@ -80,14 +80,19 @@ behind every test it chose.
   `scripts/ci-job-times.txt`. The target times are in `scripts/package-test-times.txt`. Refresh them from a full run
   with `make package-test-times RUN=<run id>`. A target with no time counts as the mean of the others.
 - UI tests follow names. A change under `UITests/` runs the changed classes and every class that uses a name the
-  changed file declares, through helpers and the base class. A change to app source runs the whole UI suite, and so
-  does a test support target the app links.
+  changed file declares, through helpers and the base class.
+- A change to app source runs the UI classes that `scripts/ui-test-map.txt` lists for it. The map has an entry for each
+  app source target, each file or folder under `App/`, and each helper. The target graph adds to a changed module's own
+  classes those of each applet it serves. A module that every applet uses, or all but one, gets the smoke set instead of
+  the applets' classes. The graph also adds the classes of each helper built from the module. A source file the map
+  cannot place runs the whole UI suite, and so does a test support target the app links, or a helper import the plan
+  cannot read. The map is a guess, so `make check` proves only that each entry exists.
 - A test reads a repo file only through `RepoFile`, with a literal path, so a change to that file runs it.
   `make check` fails on any other way.
 - A change to the `Makefile` or `.github/` runs the tests of each kind of job whose recipes or steps it changes.
-- The manifest, the package pins, the Ghostty inputs, the scripts that run or choose tests, and any path the plan does
-  not recognize run everything. Markdown under `spec/` and at the root, most of `docs/`, and a few other files reach
-  no test.
+- The manifest, the package pins, the Ghostty inputs, the scripts that run or choose tests, the UI test map, and any
+  path the plan does not recognize run everything. Markdown under `spec/` and at the root, most of `docs/`, and a
+  few other files reach no test.
 - The source scans, the script parse check, and the Linux part of `make test-ci` run on Linux for every change. The
   macOS checks, such as `make fmt-check` and `make test-helper-sandbox`, run when their inputs change. They join a
   macOS job that already starts.
@@ -98,7 +103,8 @@ behind every test it chose.
 Once the `nightly` workflow is on `main`, it runs everything on `main`'s newest commit, and skips a commit that already passed in full. Start
 it by hand after a risky merge. A full pass is its `full-pass` check, which nothing else writes. It is the backstop for
 whatever a subset missed. When it fails, one issue named "The nightly full run of main failed" holds the failures, and
-each pull request's `ci` job warns while it is open, or when the last full pass is overdue. Whoever lands the fix, or
+each pull request's `ci` job warns while it is open, or when the last full pass is overdue. The issue names the pull
+requests merged since the last full pass, any of which may hold the failure. Whoever lands the fix, or
 the entry in `spec/flaky-tests.md`, closes the issue. A push to `main` runs no tests. It only saves the caches that pull
 requests read.
 
@@ -124,7 +130,8 @@ cache exists. `GHOSTTY_CACHE_DIR` names another cache.
 
 ### Testing while iterating
 
-The full UI suite takes about 60 minutes. While iterating on a feature or a fix, run only the tests the change
+The full UI suite takes about 91 minutes of test time, the sum of the class times that CI run 52141381105 recorded on
+2026-12-27. While iterating on a feature or a fix, run only the tests the change
 touches. `make test-changed` chooses them the way CI does:
 
 ```sh
@@ -135,9 +142,7 @@ make test-changed BASE=origin/main
 
 It covers the uncommitted and untracked files, and `BASE` widens it to every change since its merge base with `HEAD`.
 It prints its range, what it leaves out, and the rule behind each test first. `test-package-changed` and
-`test-app-changed` run one kind. A plan that holds the full UI suite stops until `FULL_UI=1` asks for it. A change to
-app or package source plans that suite, so for one, name the UI classes yourself and run `make test-package-changed`,
-which runs the package tests the source change reaches.
+`test-app-changed` run one kind. A plan that holds the full UI suite stops until `FULL_UI=1` asks for it.
 On a machine without Xcode, the package tests run in the VM.
 
 To name tests yourself:

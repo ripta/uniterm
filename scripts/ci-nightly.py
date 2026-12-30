@@ -22,12 +22,19 @@ from datetime import datetime, timezone
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 
 TITLE = "The nightly full run of main failed"
-STATE = re.compile(r"<!-- nightly-state (.*?) -->", re.DOTALL)
+STATE_MARK = "<!-- nightly-state "
+STATE = re.compile(STATE_MARK + r"(.*?) -->", re.DOTALL)
 # The nightly run is daily, so a full pass older than this is overdue.
 OVERDUE_HOURS = 36
 GATHERING = ("ci", "full / ci", "full-pass")
 WORKFLOW = ".github/workflows/nightly.yml"
 NEVER_RAN = "Jobs that never ran"
+# GitHub hands over a range of commits in pages of at most 100. A range longer than these pages is
+# reported as cut.
+COMPARE_PAGES = 20
+# With no full pass to start from, the report looks this far back on main, and names this many merges.
+HISTORY_PAGES = 3
+HISTORY_MERGES = 30
 
 
 class GitHubError(Exception):
@@ -85,6 +92,27 @@ class GitHub:
         passed = self.full_pass(sha)
         return (sha, passed) if passed else None
 
+    def commits_between(self, base, head):
+        """The commits of head that base lacks, oldest first, and how many GitHub counts."""
+        commits, total = [], 0
+        for page in range(1, COMPARE_PAGES + 1):
+            found = self.json(f"compare/{base}...{head}?per_page=100&page={page}")
+            total = max(total, found.get("total_commits", 0))
+            commits += found["commits"]
+            if not found["commits"] or len(commits) >= total:
+                break
+        return commits, total
+
+    def recent_commits(self, head):
+        """The newest commits of head, newest first."""
+        commits = []
+        for page in range(1, HISTORY_PAGES + 1):
+            found = self.json(f"commits?sha={head}&per_page=100&page={page}")
+            commits += found
+            if len(found) < 100:
+                break
+        return commits
+
     def open_issue(self):
         found = self.json("issues?state=open&creator=github-actions%5Bbot%5D&per_page=100")
         for issue in found:
@@ -98,6 +126,53 @@ def first_try():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def merge_of(commit):
+    """One line for a commit that merged a pull request or a branch, or None."""
+    lines = [line.strip() for line in commit["commit"]["message"].split("\n")]
+    subject = lines[0]
+
+    merged = re.match(r"Merge pull request #(\d+)\b", subject)
+    if merged:
+        title = next((line for line in lines[1:] if line), subject)
+        subject = f"#{merged.group(1)} {title}"
+    else:
+        squashed = re.fullmatch(r"(.*?)\s*\(#(\d+)\)", subject)
+        if squashed:
+            subject = f"#{squashed.group(2)} {squashed.group(1)}"
+        elif len(commit.get("parents", [])) < 2:
+            return None
+
+    # The line goes into the issue above the state, so it must not read as the state or end the fence.
+    return subject.replace("```", "'''").replace("<!--", "<! --")
+
+
+def merges_section(github, head):
+    """What landed since the last full pass, any of which may hold the failure."""
+
+    def fenced(lines):
+        return ["```text", *lines, "```"] if lines else []
+
+    last = github.last_full_pass()
+    if not last:
+        commits = github.recent_commits(head)
+        merges = [line for line in map(merge_of, commits) if line][:HISTORY_MERGES]
+        return [
+            f"No full run has passed yet. These are the newest {len(merges)} merges among the newest "
+            f"{len(commits)} commits of main. Older ones are not listed.",
+            "",
+            *fenced(merges),
+        ]
+
+    commits, total = github.commits_between(last[0], head)
+    merges = [line for line in map(merge_of, commits) if line]
+    lines = [f"The last full pass was {last[0]}, at {last[1]}.", ""]
+    if len(commits) < total:
+        lines.extend([f"GitHub handed over {len(commits)} of {total} commits, so the list is cut.", ""])
+    if not merges:
+        lines.append(f"None of those {len(commits)} commits is a merge.")
+    return lines + fenced(merges)
 
 
 def output(name, value):
@@ -139,28 +214,28 @@ def body_of(github, state, run, head):
     section("Jobs that failed with no test named, or did not finish", state["jobs"])
     section(NEVER_RAN, state["never_ran"])
 
-    lines.extend(["", "## Merges since the last full pass", ""])
-    last = github.last_full_pass()
-    if last:
-        commits = github.json(f"compare/{last[0]}...{head}")["commits"]
-        subjects = [commit["commit"]["message"].split("\n", 1)[0].replace("```", "'''") for commit in commits]
-        lines.extend([f"The last full pass was {last[0]}, at {last[1]}.", "", "```text", *subjects, "```"])
-    else:
-        lines.append("No full run has passed yet.")
+    lines.extend(["", "## Merges since the last full pass", "", *merges_section(github, head)])
 
     lines.extend(["", f"<!-- nightly-state {json.dumps(state)} -->"])
     return "\n".join(lines)
+
+
+def written_state(body):
+    """The state marker the report wrote, which is the last one in the body, or None."""
+    start = body.rfind(STATE_MARK)
+    return STATE.match(body, start) if start >= 0 else None
 
 
 def cleared(body, state):
     """An issue's body with its jobs that never ran cleared, and everything else as the failure left it."""
     body = re.sub(r"\n## " + NEVER_RAN + r"\n\n(?:- [^\n]*\n)+", "", body.replace("\r\n", "\n"))
     kept = json.dumps({**state, "never_ran": []})
-    return STATE.sub(lambda _: f"<!-- nightly-state {kept} -->", body)
+    found = written_state(body)
+    return body[: found.start()] + f"{STATE_MARK}{kept} -->" + body[found.end() :]
 
 
 def state_of(issue):
-    found = STATE.search(issue["body"] or "") if issue else None
+    found = written_state(issue["body"] or "") if issue else None
     state = json.loads(found.group(1)) if found else {}
     return {name: state.get(name, []) for name in ("tests", "jobs", "never_ran")}
 
@@ -196,7 +271,7 @@ def report():
     if passed:
         if not issue:
             print("The full run passed, and no issue is open.")
-        elif not STATE.search(issue["body"] or ""):
+        elif not written_state(issue["body"] or ""):
             # Nothing says what the issue holds, so a person closes it.
             comment(github, issue["number"], f"{head} passed in full.")
         elif not state["tests"] and not state["jobs"]:

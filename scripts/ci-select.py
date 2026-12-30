@@ -11,9 +11,10 @@ CI and `make test-changed` both call it, so the same changed files select the sa
 Package tests are chosen by the target graph in Package.swift, plus the repo files each test declares
 through RepoFile. UI tests are chosen by the names a changed UITests file declares, followed through
 the helpers and the base class to the classes that use them, plus the classes that declare a changed
-file. A package source change runs the package tests that reach its target, and the whole UI suite. A
-source file in no target that no package test declares, and a path nothing here recognizes, run every
-package test.
+file. For a change to the app's source, scripts/ui-test-map.txt lists the UI classes of each target,
+file of App/, and helper. The target graph adds those of the helpers built from a changed module, and
+of the applets it serves, or the smoke set for a module nearly every applet uses. A source file the map cannot place runs the whole UI suite. A source file in no target that no
+package test declares, and a path nothing here recognizes, run every package test.
 
 Every part errs toward running more. See "How CI and local runs choose tests" in README.md.
 """
@@ -37,6 +38,7 @@ import swiftsrc  # noqa: E402
 PACKAGE = "Packages/UnitermKit"
 PROJECT = "uniterm.xcodeproj/project.pbxproj"
 UI_TESTS = "UITests/"
+UI_MAP = "scripts/ui-test-map.txt"
 FULL_LABEL = "ci/full"
 
 # A change to one of these runs everything. They decide what is built, or run the tests, or choose them.
@@ -58,7 +60,7 @@ for _name in (
 ):
     EVERYTHING[f"scripts/{_name}"] = "a script that runs the tests"
 for _name in ("ci-select.py", "swiftsrc.py", "ci-first-try-report.py", "ui-test-class-times.txt",
-              "ci-job-times.txt", "package-test-times.txt"):
+              "ci-job-times.txt", "package-test-times.txt", "ui-test-map.txt"):
     EVERYTHING[f"scripts/{_name}"] = "the selection itself"
 
 # Scripts that no test runs. The always-run Linux job covers them, and the macOS checks have inputs of
@@ -72,7 +74,8 @@ NO_TEST_SCRIPTS = re.compile(
     r"private-webkit-signatures\.sh|make-host-look-alikes\.py)"
 )
 
-# What the app and its helpers are built from. A change to one runs the whole UI suite.
+# What the app and its helpers are built from. The map places a change to one, or it runs the whole UI
+# suite.
 SOURCE_FOLDERS = (f"{PACKAGE}/Sources/", "App/", "Helpers/", "UITestFixtures/", "Support/", "Licenses/")
 
 # The files known to reach no test. A declared read of one still runs its test.
@@ -214,7 +217,8 @@ class Layout:
             for name in self.products.get(product, []):
                 self.app_linked |= self.reach.get(name, set())
 
-        helpers, self.unread_import = set(), ""
+        # Each helper's import closure, by the helper's folder.
+        self.helpers, self.unread_import = collections.defaultdict(set), ""
         for path in files_under(root, "Helpers", ".swift"):
             try:
                 text = swiftsrc.mask(read_head(root, path))
@@ -225,8 +229,8 @@ class Layout:
             if any(line.start() not in read for line in IMPORT_LINE.finditer(text)):
                 self.unread_import = path
             for name in read.values():
-                helpers |= self.reach.get(name, set())
-        self.helper_closure = helpers
+                self.helpers["/".join(path.split("/")[:2])] |= self.reach.get(name, set())
+        self.helper_closure = set().union(*self.helpers.values()) if self.helpers else set()
         self.root = root
 
     def owner(self, path):
@@ -244,6 +248,132 @@ class Layout:
 
     def dependents(self, target):
         return [name for name in self.tests if target in self.reach[name]]
+
+
+class MapError(Exception):
+    pass
+
+
+def parse_map(text):
+    """The entries of a UI test map, each a key and the set of classes it lists, with groups expanded."""
+    lines = []
+    for number, line in enumerate(text.split("\n"), 1):
+        line = line.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        if line[0] in " \t":
+            if not lines:
+                raise MapError(f"line {number} continues no entry")
+            lines[-1][1] += " " + line.strip()
+        else:
+            lines.append([number, line])
+
+    written = {}
+    for number, line in lines:
+        key, separator, classes = line.partition(":")
+        key = key.strip()
+        if not separator or not key or len(key.split()) != 1 or not classes.split():
+            raise MapError(f"line {number} is not \"key: classes\"")
+        if key in written:
+            raise MapError(f"{key} has two entries")
+        written[key] = classes.split()
+
+    def expand(key, seen):
+        if key in seen:
+            raise MapError(f"{key} holds itself")
+        found = set()
+        for token in written[key]:
+            if token.startswith("@"):
+                if token not in written:
+                    raise MapError(f"{key} names the group {token}, which the map lacks")
+                found |= expand(token, seen | {key})
+            elif token != "-":
+                found.add(token)
+        return found
+
+    entries = {key: expand(key, frozenset()) for key in written}
+    if not entries.get("@smoke"):
+        raise MapError("the map lists no @smoke classes")
+    return entries
+
+
+def applets_of(layout):
+    return sorted(name for name in layout.targets if name.endswith("Applet"))
+
+
+class UIMap:
+    """The UI classes of each part of the app. `problem` says why the map cannot be trusted."""
+
+    def __init__(self, root, testable):
+        self.entries, self.problem = {}, ""
+        try:
+            text = read_head(root, UI_MAP)
+            if text is None:
+                raise MapError("there is no map")
+            self.entries = parse_map(text)
+        except MapError as problem:
+            self.problem = f"{UI_MAP} cannot be read: {problem}"
+            return
+
+        unknown = sorted(set().union(*self.entries.values()) - set(testable))
+        if unknown:
+            self.problem = f"{UI_MAP} names {unknown[0]}, which the UI tests lack"
+
+    def classes(self, layout, path):
+        """The UI classes a change to a source path runs, each with the reason, or None and why not.
+
+        None means the map cannot place the path, so the whole suite runs.
+        """
+        if self.problem:
+            return None, self.problem
+
+        found = {}
+
+        def add(key, why):
+            if key not in self.entries:
+                return False
+            for name in self.entries[key]:
+                found.setdefault(name, why)
+            return True
+
+        missing = f"{path} has no entry in {UI_MAP}"
+        if path.startswith(("App/", "Helpers/")):
+            key = "/".join(path.split("/")[:2])
+            if not add(key, f"{path} changed, and the map lists it for {key}"):
+                return None, missing
+        elif path.startswith(f"{PACKAGE}/Sources/"):
+            # A helper's import the plan cannot read may be the one that builds the helper from this module.
+            if layout.unread_import:
+                return None, f"{layout.unread_import} has an import the plan cannot read"
+
+            target = layout.owner(path)
+            if target is None:
+                return None, f"{path} is in no target"
+
+            helpers = sorted(name for name, closure in layout.helpers.items() if target in closure)
+            if target in layout.app_linked:
+                if not add(target, f"{path} is in {target}"):
+                    return None, missing
+
+                # Nearly every applet means all of them, or all but one.
+                applets = applets_of(layout)
+                served = [applet for applet in applets if target in layout.reach[applet]]
+                if served and len(served) >= len(applets) - 1:
+                    add("@smoke", f"{path} is in {target}, which {len(served)} of {len(applets)} applets use")
+                else:
+                    for applet in served:
+                        if not add(applet, f"{path} is in {target}, which {applet} uses"):
+                            return None, f"{applet} has no entry in {UI_MAP}"
+            elif not helpers:
+                return None, f"{path} is in {target}, which neither the app nor a helper is built from"
+
+            for helper in helpers:
+                if not add(helper, f"{path} is in {target}, which {helper} is built from"):
+                    return None, f"{helper} has no entry in {UI_MAP}"
+        else:
+            return None, f"{path} is app source that the map does not cover"
+
+        return (found, "") if found else (None, f"the map lists no UI class for {path}")
 
 
 def covers(kind, paths, changed):
@@ -463,15 +593,31 @@ class UIModel:
         return {name: why for name, why in selected.items() if name in self.testable}
 
 
-def select_ui(root, base, changed, selection):
+class UITests:
+    """The UI test sources of a checkout, parsed once, and the map that places its app sources."""
+
+    def __init__(self, root):
+        self.files, self.problem = {}, ""
+        try:
+            for path in files_under(root, "UITests", ".swift"):
+                self.files[path] = UIFile(path, read_head(root, path))
+        except swiftsrc.Unreadable as problem:
+            self.problem = f"a UITests file cannot be read: {problem}"
+
+        self.testable = [] if self.problem else UIModel(self.files).testable
+        self.map = UIMap(root, self.testable)
+        if self.problem:
+            self.map.problem = self.problem
+
+
+def select_ui(root, base, changed, tests, selection):
     """Adds the UI classes that changed UITests files, and changed files that UI tests read, reach."""
-    texts = {path: read_head(root, path) for path in files_under(root, "UITests", ".swift")}
-    try:
-        files = {path: UIFile(path, text) for path, text in texts.items()}
-    except swiftsrc.Unreadable as problem:
+    if tests.problem:
         # With no model, nothing says which classes a changed file reaches, a UITests file or not.
-        selection.all_ui(f"a UITests file cannot be read: {problem}")
+        selection.all_ui(tests.problem)
         return
+
+    files = tests.files
 
     reading = [
         (unit, f"reads {path}")
@@ -725,10 +871,11 @@ def ui_reads(root):
     return paths
 
 
-def place(root, base, layout, declared, ui_paths, changed, selection):
+def place(root, base, layout, declared, ui_paths, ui_map, changed, selection):
     """Adds to the selection what each changed path needs, apart from what its contents decide.
 
-    A base of None places the paths by their names alone, against the checkout's targets.
+    A base of None places the paths by their names alone, against the checkout's targets. With no map,
+    a change to app source runs the whole UI suite.
     """
     for path in changed:
         read = package_read = False
@@ -770,7 +917,11 @@ def place(root, base, layout, declared, ui_paths, changed, selection):
         elif path.startswith(UI_TESTS):
             continue
         elif path.startswith(SOURCE_FOLDERS) and not path.startswith("Support/Branding/"):
-            selection.all_ui(f"{path} is app or package source")
+            found, why = ui_map.classes(layout, path) if ui_map else (None, f"{path} is app or package source")
+            if found is None:
+                selection.all_ui(why)
+            for name, reason in (found or {}).items():
+                selection.ui.setdefault(name, reason)
 
             owner = layout.owner(path) if path.startswith(f"{PACKAGE}/Sources/") else None
             if owner is None:
@@ -816,9 +967,10 @@ def select(root, base, changed):
         selection.all_checks(f"a test's declared reads cannot be read: {problem}")
         declared = []
 
-    place(root, base, layout, declared, ui_reads(root), changed, selection)
+    tests = UITests(root)
+    place(root, base, layout, declared, ui_reads(root), tests.map, changed, selection)
 
-    select_ui(root, base, changed, selection)
+    select_ui(root, base, changed, tests, selection)
 
     if any(path.startswith(".github/") for path in changed):
         compare_github(root, base, changed, selection)
@@ -1208,9 +1360,10 @@ def run_local(root, arguments):
         return 0
 
     if selection.ui_all and not options.full_ui:
+        minutes = sum(read_numbers(root, "scripts/ui-test-class-times.txt").values()) / 60
         print(
-            "error: the plan holds the full UI suite, about 60 minutes. Run it with FULL_UI=1, or run "
-            "make test-package-changed for the package tests alone.",
+            f"error: the plan holds the full UI suite, about {minutes:.0f} minutes of recorded test time. "
+            "Run it with FULL_UI=1, or run make test-package-changed for the package tests alone.",
             file=sys.stderr,
         )
         return 1
@@ -1267,11 +1420,12 @@ def median(values):
 
 
 def run_replay(root, arguments):
-    """Measures what package selection would skip over merged pull requests. It changes nothing."""
+    """Measures what selection would skip over merged pull requests. It changes nothing."""
     parser = argparse.ArgumentParser(prog="ci-select.py replay", description=run_replay.__doc__)
     parser.add_argument("--count", type=int, default=70, help="how many of the last merged pull requests")
     parser.add_argument("--repo", default="space-armada/uniterm")
     parser.add_argument("--times", default=os.path.relpath(os.path.join(SCRIPTS, "package-test-times.txt")))
+    parser.add_argument("--ui-times", default=os.path.relpath(os.path.join(SCRIPTS, "ui-test-class-times.txt")))
     options = parser.parse_args(arguments)
 
     layout = Layout(root)
@@ -1282,9 +1436,28 @@ def run_replay(root, arguments):
     average = sum(times.values()) / len(times)
     total = sum(times.get(name, average) for name in layout.tests)
 
-    def selected(paths):
+    tests = UITests(root)
+    ui_times = read_numbers("", os.path.abspath(options.ui_times))
+    if not ui_times:
+        sys.exit(f"error: {options.ui_times} holds no UI test class times")
+    ui_average = sum(ui_times.values()) / len(ui_times)
+
+    def ui_minutes(names):
+        return sum(ui_times.get(name, ui_average) for name in names) / 60
+
+    ui_total = ui_minutes(tests.testable)
+
+    def selected(paths, ui_map=None):
         selection = Selection()
-        place(root, None, layout, declared, ui_paths, paths, selection)
+        place(root, None, layout, declared, ui_paths, ui_map, paths, selection)
+        return selection
+
+    def with_classes(paths, ui_map, forced):
+        selection = selected(paths, ui_map)
+        # HEAD stands for both sides of a changed UITests file, since a list of files holds no contents.
+        select_ui(root, "HEAD", paths, tests, selection)
+        if forced:
+            selection.all_ui(forced)
         return selection
 
     pulls = merged_pull_requests(options.repo, options.count, os.environ.get("CI_SELECT_GH", "gh"))
@@ -1296,6 +1469,7 @@ def run_replay(root, arguments):
     print(f"Pull requests: {len(pulls)}, #{numbers[0]} to #{numbers[-1]}, merged {dates[0]} to {dates[-1]}")
     print(f"Tree: {git(root, 'rev-parse', '--short', 'HEAD').stdout.decode().strip() or 'no commit'}, "
           f"{len(layout.tests)} test targets, {total / 60:.1f} minutes of package tests by {options.times}")
+    print(f"UI tests: {len(tests.testable)} classes, {ui_total:.1f} minutes by {options.ui_times}")
 
     # Which of its jobs a Makefile or workflow edit reaches takes both versions of the file, so the
     # replay gives the two bounds.
@@ -1304,6 +1478,9 @@ def run_replay(root, arguments):
         ("No Makefile or workflow change forces one", False),
     ):
         skipped, building, every, none, outside, alone, unknown = [], [], 0, 0, 0, 0, 0
+        # For each pull request that needs a build, whether it runs the full UI suite and its UI minutes,
+        # without the map and with it. source_after holds those with the map that change app source.
+        ui_before, ui_after, source_after = [], [], []
         for _, _, paths in pulls:
             builds = any(not (path.endswith(".md") and (path.startswith("spec/") or "/" not in path)) for path in paths)
             compared = [
@@ -1313,11 +1490,23 @@ def run_replay(root, arguments):
             rest = [path for path in paths if path not in compared and path not in UNTESTED_WORKFLOWS]
             selection = selected([path for path in rest if not path.startswith(".github/")])
             forcing = [path for path in rest if path.startswith(".github/") or selected([path]).package_all]
+            workflow = ""
             if any(path.startswith(".github/") for path in rest):
-                selection.all_package("a workflow file the selection does not know")
+                workflow = "a workflow file the selection does not know"
+                selection.all_package(workflow)
             if forces and compared:
-                selection.all_package("a Makefile or workflow change")
+                workflow = "a Makefile or workflow change"
+                selection.all_package(workflow)
                 forcing += compared
+
+            if builds:
+                named = [path for path in rest if not path.startswith(".github/")]
+                before = with_classes(named, None, workflow)
+                after = with_classes(named, tests.map, workflow)
+                ui_before.append((before.ui_all, ui_total if before.ui_all else ui_minutes(before.ui)))
+                ui_after.append((after.ui_all, ui_total if after.ui_all else ui_minutes(after.ui)))
+                if any(path.startswith(SOURCE_FOLDERS) and not path.startswith(f"{PACKAGE}/Tests/") for path in paths):
+                    source_after.append(ui_after[-1])
 
             seconds = total if selection.package_all else sum(times.get(name, average) for name in selection.package)
             share = 100 * (1 - seconds / total)
@@ -1343,6 +1532,24 @@ def run_replay(root, arguments):
         print(f"  Of those that need a build, {every} run every package test and {none} run none.")
         print(f"  Source outside the package forces every package test in {outside}, and alone in {alone}.")
         print(f"  A path this tree does not recognize forces every package test in {unknown}.")
+        if not ui_after:
+            continue
+
+        minutes = [[spent for _, spent in found] for found in (ui_before, ui_after)]
+        print(f"  Median UI minutes of {ui_total:.1f}: {median(minutes[0]):.1f} without the map and "
+              f"{median(minutes[1]):.1f} with it. Mean: {sum(minutes[0]) / len(minutes[0]):.1f} and "
+              f"{sum(minutes[1]) / len(minutes[1]):.1f}.")
+        print(f"  Full UI suite: {sum(full for full, _ in ui_before)} without the map and "
+              f"{sum(full for full, _ in ui_after)} with it. No UI test: "
+              f"{sum(not spent for spent in minutes[0])} and {sum(not spent for spent in minutes[1])}.")
+        if source_after:
+            print(f"  Of the {len(source_after)} that change app source, {sum(full for full, _ in source_after)} still "
+                  f"run the full UI suite. Their median is {median([spent for _, spent in source_after]):.1f} "
+                  "UI minutes.")
+        narrowed = [spent for full, spent in source_after if not full]
+        if narrowed:
+            print(f"  The other {len(narrowed)} run a median of {median(narrowed):.1f} UI minutes, from "
+                  f"{min(narrowed):.1f} to {max(narrowed):.1f}.")
 
     return 0
 

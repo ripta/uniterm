@@ -13,7 +13,7 @@ on GitHub, since the run never pushes.
 |---|---|
 | UTERM-088 M1 | DONE |
 | UTERM-088 M2 | DONE |
-| UTERM-088 M3 | IN PROGRESS |
+| UTERM-088 M3 | DONE |
 
 The row is serial, in the main checkout on `develop`. It starts from the commit "File the first-try report's misreading
 of runs that got no runner". The specs live in this repo, so the code commits are the specs commits. UTERM-088 M4 is a
@@ -311,6 +311,139 @@ the nightly run would catch.
   its regression test, and fails without the fix.
 - Noted, not a bug: `.cg.yaml` is unrecognized, so a change to it runs everything.
 
+### UTERM-088 M3: a source change runs a subset of UI tests
+
+Commit, by subject: "Choose a source change's UI classes from a checked-in map".
+
+**The measurement.** `python3 -B scripts/ci-select.py replay --count 70`, run on 2026-12-30 with the sandbox off. It
+covers the same pull requests as M2's: #268 to #342, 59 of which needed a build. The graph, the declared reads, and
+the UI test sources are those of the commit "Run the package tests a source change can reach, and split jobs by time",
+with this milestone's map and rule. Class times come from CI run 52141381105 of 2026-12-27: 52 classes, 91.2 minutes.
+
+| Over the 59 that needed a build | A `Makefile` or workflow change forces every UI class | Forces none |
+|---|---|---|
+| Median UI minutes, without the map and with it | 91.2 and 91.2 | 91.2 and 91.2 |
+| Mean UI minutes, without and with | 74.8 and 69.3 | 71.7 and 65.8 |
+| Run the full suite, without and with | 48 and 38 | 46 and 34 |
+| Run no UI test, either way | 7 | 9 |
+| Source pull requests, of 33, still on the full suite | 23 | 21 |
+| The other source pull requests: median minutes, and range | 60.4, 18.4 to 91.1 | 61.9, 18.4 to 91.1 |
+
+- The median source change still runs the full UI suite. The proposal estimated 34 of 78 minutes.
+- The mean falls about 6 minutes per build, which is 8%.
+- Of the 21 source pull requests still on the full suite in the second bound, 18 change a file that always runs
+  everything, #273 changes `.cg.yaml`, #292 changes `AppletFixtures`, and #302 reaches every class as a union. The
+  first bound adds #298 and #324, each forced by a `Makefile` or workflow edit.
+- The smoke set is the six classes the proposal names. It takes 8.1 minutes of recorded time, against "about 7".
+
+**What it built.**
+
+- `scripts/ui-test-map.txt`, keyed by package target, by file or folder under `App/`, and by helper folder, with the
+  groups `@smoke`, `@script`, and `@declared`.
+- A source change takes its UI classes from its own entry, plus the entry of each applet the module serves, plus the
+  entry of each helper built from it. A module that every applet uses, or every applet but one, takes the smoke set in
+  place of the applets' entries. Anything the script cannot place runs the full suite, and so does a change to the map.
+- `scripts/check-ui-test-map.py` in `make check`. It fails when an app source target, an `App/` file, a helper, or a
+  UI class has no entry, and when an entry names something that no longer exists.
+- The nightly issue lists merged pull requests, pages the comparison, says when the list is cut, and with no full pass
+  lists the newest 30 merges among the newest 300 commits.
+- `ci-select.py replay` prints UI minutes. `CLAUDE.md` "Test Scope" and the README describe the rule.
+
+**How large the selections are.** The review's map fixes pushed several entries to nearly the whole suite.
+
+| Change | Classes, of 52 | Minutes, of 91.2 |
+|---|---|---|
+| `WindowKit` | 49 | 90.9 |
+| `App/AppDelegate.swift` | 45 | 87.8 |
+| `Preferences` | 41 | 85.1 |
+| `AtomicFile`, which 6 applets use | 35 | 70.5 |
+| `HelperHost`, which 5 applets use | 30 | 68.3 |
+| `KeptFile`, which 4 applets use | 34 | 67.1 |
+| `TableData` | 7 | 18.0 |
+
+**Scope and checks.** The scope was the plan's, and the changed files stayed inside the paths it assumed. Every check
+passed.
+
+| Check | Where | Result |
+|---|---|---|
+| `make lint check test-ci` | host | exit 0, 518 passing cases on the final tree |
+| `test-ci`, `fmt-check`, and `lint` | VM | exit 0, 518 passing cases on the final tree |
+| `make test-app-changed`, on a committed scratch copy with one `TableData` file changed | VM | exit 0, 138 tests, 0 failures, 759 seconds, on the final tree |
+| `proposals.py check` | host | on UTERM-088, the pending override and the queue row's move |
+
+The UI run planned 7 classes: `CommandPaletteUITests`, `DataViewerUITests`, `FileExplorerUITests`, `FileOpenUITests`,
+`ImageViewerUITests`, `ScreenshotReviewUITests`, and `TextViewerUITests`. It printed "The UI run opened no session
+outside the build, in 152 endpoint request(s)." and left no crash report. The VM's `test-ci` run left three
+`xctest-*.ips` reports from the watchdog fixtures.
+
+**Red before green.** The new selection cases failed on the script before the change, apart from those where the old
+script already ran everything. Each of those was seen failing under a mutation: unplaced source runs no UI class, the
+map counts as a script that runs no test, and declared UI reads are ignored. The cutoff's cases fail under the earlier
+cutoff of three. The nightly cases, the marker cases among them, failed on the script before each fix.
+
+**The map audit.** The review found classes that are the only UI tests of a behavior and were not selected when its
+module changed. So every class was checked by a one-off script, which is not committed. For each of the 52 classes it
+followed the declarations the class reaches, and collected the `UNITERM_*` keys it sets and the source files that read
+them, the string literals it queries and the files that declare them, and the applets, scripts, drivers, hooks, saved
+layouts, and settings it uses. That gave 1248 pairs of a class and an owning part.
+
+- 485 were already selected, and 558 are after the additions, which came to 106 class listings.
+- 690 were judged not evidence: 483 rest on one common word, mostly JSON vocabulary and shared titles; 70 on a common
+  word plus the identifiers every pane has; 59 on those identifiers alone; 27 on a literal that four or more parts
+  declare; and 51 were read one by one.
+- The word filter is a judgment. A class could still hide behind a common word, or behind behavior alone.
+
+**Best guesses.**
+
+1. The map is keyed by module, in a text file beside the times files.
+2. "Drives" is read widely: a class is listed under a module when its tests open it and read from it. The proposal's
+   own `BrowserFullscreenUITests` example forces that reading. When evidence is thin, the class is listed.
+3. "Nearly every applet" means every applet, or every applet but one, counted from the graph. The decision says "only
+   a few" and "nearly every", and leaves the middle open. The first build used a cutoff of three, which gave the smoke
+   set to modules that 4 to 6 of 10 applets use. If this is wrong in the other direction, those modules run fewer
+   classes.
+4. A changed module adds the entry of every helper built from it, with no cutoff. The proposal names applets only.
+   This is the costly rule: a small shared module such as `PathNames` selects most of the suite through the command
+   line tool's script classes. Limiting it to modules that few applets use would shrink those selections.
+5. An applet that another applet builds on adds that applet's entry.
+6. `App/` takes one entry for each file or folder directly under it.
+7. A source target the app does not link keeps the full UI suite unless a helper's entry covers it. The lookahead had
+   guessed it could run no UI class, which would have run less than before on a guess.
+8. `AppletFixtures`, `Support/ghostty-bin`, `Licenses/`, and `UITestFixtures/` keep the full suite.
+9. An unreadable map, a class the sources lack, a missing entry, or a helper import the script cannot read runs the
+   full suite.
+10. The issue lists the merged pull requests. It does not say which subset each one ran.
+
+**Deviations.** No decision's text changed, and no pending override was added. Two figures inside a user's decision no
+longer hold, and As built records both: the smoke set at "about 7 minutes", and the median source change at "34 of 78
+minutes". M1's and M2's cases that asserted a source change runs every UI class now expect a subset.
+
+**Review.** The selection logic held: no path the script cannot place fails to fall back to the full suite. The
+findings were in the map and the docs, and all are fixed.
+
+- Map misses, confirmed by running the selection: `ScriptHost` and `ControllerTrust` did not select `ExecPaneUITests`,
+  which holds the only UI test of the interpreter question and the driver approval tests; `WindowKit` did not select
+  four classes with the only UI tests of the pane's load-failure strip, the tab menu's suspend item, and the pane
+  control keys; and `App/AppDelegate.swift` did not select seven classes that set a key it reads. `adr-impact` found
+  the same kind apart: key ownership for the terminal modules, quit handling for `AppDelegate`, and authority in the
+  window layer. The audit above is the fix for the kind, not only for these.
+- The cutoff, as best guess 3 says.
+- `CLAUDE.md` said a source change also runs the classes of the applets a module serves. For a module nearly every
+  applet uses that is false, and an agent would have skipped adding them by hand.
+- As built's list of what still forces a full run did not match the replay.
+- The nightly issue's state marker: the script took the first marker in the body, and the merge list above it holds
+  pull request titles, so a title could forge the state. It takes the last marker, and breaks up the marker's opening
+  in titles.
+- A helper import the script cannot read dropped that helper's entry without a sign. It runs the full suite.
+- `adr-impact` reported no conflict. No ADR's text requires a UI test or a run for each change. It noted that the
+  nightly workflow is on this branch and not on `main`, so this row must land with it or after it.
+
+**Not built, for the user.** The audit was a one-off. A standing check that ties each UI class to the parts it reads
+from would guard the map as it ages. It adds a mechanism the proposal does not hold, so it is left as an addition for
+the user to decide.
+
+**Bugs found.** None in this milestone.
+
 ## Status of this report
 
-UTERM-088 M1 and M2 are committed. M3 is not started.
+UTERM-088 M1, M2, and M3 are committed. The row review has not run.

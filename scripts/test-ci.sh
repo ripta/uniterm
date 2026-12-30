@@ -151,24 +151,38 @@ expect_plan "a small package and UI selection shares one UI job" \
   '($plan.package | not) and ($app.include | length) == 1 and $app.include[0].targets == "ThemeTests"
     and $app.include[0].label == "0, package, subset" and ($app.include[0].checks_before | contains("fmt-check"))'
 
-select_case "app source runs everything" 'swift_change App/AppDelegate.swift; other_change README.md' "$all"
+select_case "a full selection runs everything" 'swift_change Packages/UnitermKit/Package.swift; other_change README.md' "$all"
 expect_plan "a full selection starts two package jobs and three shards, with no subset mark" \
   '$plan.full and ([$package.include[].label] == ["0","1"]) and ([$app.include[].label] == ["0","1","2"])
     and $plan.ghostty_offline == false'
 
-# A package source change runs its own target's tests and those of every target that depends on it. It
-# still runs every UI class, and so does every other source folder.
+# A package source change runs its own target's tests and those of every target that depends on it. For
+# UI tests, scripts/ui-test-map.txt names the classes of each source.
 sources=Packages/UnitermKit/Sources
 select_case "a change inside one module runs its tests and its dependents' tests" \
   "swift_change \$(ls $sources/TableData/*.swift | head -1)" \
-  '.package == ["AppletCatalogTests","DataViewerAppletTests","TableDataTests","WindowKitTests"] and .ui_all
-    and (.package_all | not)'
-expect_plan "a source change runs a subset of the package tests and every UI class" \
+  '.package == ["AppletCatalogTests","DataViewerAppletTests","TableDataTests","WindowKitTests"]
+    and (.ui | index("DataViewerUITests")) and (.ui_all | not) and (.package_all | not)'
+expect_plan "a source change runs a subset of the package tests and of the UI classes" \
   '($plan.full | not) and all($package.include[]; .tests == "planned" and (.label | endswith("subset")))
-    and ([$app.include[].classes] == ["","",""])'
+    and ($app.include | length) == 1 and ($app.include[0].classes | contains("DataViewerUITests"))
+    and ($app.include[0].label | endswith("subset"))'
 select_case "a module many targets depend on runs them all" \
   "swift_change \$(ls $sources/WindowKit/*.swift | head -1)" \
   '(.package | length) == 18 and (.package | index("WindowKitTests")) and (.package_all | not)'
+select_case "a change to the window layer runs the window feature classes and the smoke set" \
+  "swift_change \$(ls $sources/WindowKit/*.swift | head -1)" \
+  '(.ui_all | not) and ([.ui[]] as $ui
+    | ["MarkerUITests","PaneInspectorUITests","MenuBarUITests","StatusBarUITests","TabsUITests",
+      "PaneTreeUITests","WindowsUITests","WindowSlotUITests","LayoutUITests","CommandPaletteUITests"]
+    | all(. as $class | $ui | index($class)))'
+expect_plan "a wide UI selection starts more than one UI job" \
+  '($app.include | length) > 1 and all($app.include[]; .classes != "" and (.label | endswith("subset")))'
+select_case "a change to a test hook runs the classes that drive it" 'swift_change App/BrowserTestHook.swift' \
+  '(.ui | index("BrowserFullscreenUITests")) and (.ui_all | not) and .package_all'
+select_case "an example a UI test reads by path runs that class" \
+  'other_change examples/presenter/presenter.janet' \
+  '.ui == ["PresentationUITests"] and .package == ["ScriptRuntimeTests"]'
 select_case "a change to the inspector runs its tests and never names the smoke tests" \
   "swift_change $sources/BrowserInspector/AdapterRevision.swift" \
   '(.package | index("BrowserInspectorTests")) and (.package | index("BrowserInspectorSmokeTests") | not)'
@@ -179,9 +193,11 @@ select_case "a file a test reads by path runs that test, beyond the target graph
 select_case "a support target's read by path runs the tests that depend on it" \
   'echo x >Support/ghostty-bin/added' '.package == ["ReplAppletTests","TerminalSurfaceTests"] and .ui_all'
 select_case "a file in no target with a declared reader runs only that reader" \
-  'other_change App/Info.plist' '.package == ["AppletCatalogTests"] and .ui_all'
+  'other_change App/Info.plist' \
+  '.package == ["AppletCatalogTests"] and (.ui_all | not) and (.ui | index("LaunchServicesOpenUITests"))'
 select_case "a file in no target with no declared reader runs every package test" \
-  "swift_change App/AppDelegate.swift" "$all"
+  "swift_change App/AppDelegate.swift" \
+  '.package_all and (.ui_all | not) and (.ui | index("LaunchServicesOpenUITests"))'
 select_case "a new file beside the module folders runs every package test" \
   "echo x >$sources/added.swift" "$all"
 select_case "a module that no test reaches runs every package test" \
@@ -246,6 +262,91 @@ rebase_sel "printf '\\n__attribute__((constructor)) static void zz_at_load(void)
 select_case "a source module whose code runs as the bundle loads runs every package test" \
   "other_change Packages/UnitermKit/Sources/CLookupSandbox/include/CLookupSandbox.h" '.package_all'
 sel_base="$true_base"
+
+# The rule for a source change, on a small map of its own, so the real entries can change without
+# breaking these cases. StatusKit is used by every applet, AtomicFile by six of them, BrowserInspector
+# by the browser and the text viewer, and ImageDecoding by none, only by its helper.
+plant_map() {
+  printf '%s\n' '@smoke: TabsUITests' 'StatusKit: StatusBarUITests' 'AtomicFile: LayoutUITests' \
+    'BrowserInspector: BrowserRemoteUITests' 'BrowserApplet: BrowserUITests' \
+    'TextViewerApplet: TextViewerUITests' 'CanvasApplet: CanvasUITests' 'MapViewerApplet: MapViewerUITests' \
+    'ReplApplet: ReplUITests' 'TerminalApplet: TerminalUITests' 'ImageDecoding: -' 'WindowKit: -' \
+    'Helpers/ImageDecoder: ImageViewerUITests' "$@" >scripts/ui-test-map.txt
+}
+rebase_sel 'plant_map'
+select_case "a module every applet uses runs its own entry and the smoke set" \
+  "swift_change \$(ls $sources/StatusKit/*.swift | head -1)" '.ui == ["StatusBarUITests","TabsUITests"]'
+select_case "a module of several applets runs its entry and each of theirs, not the smoke set" \
+  "swift_change \$(ls $sources/AtomicFile/*.swift | head -1)" \
+  '.ui == ["BrowserUITests","CanvasUITests","LayoutUITests","MapViewerUITests","ReplUITests",
+    "TerminalUITests","TextViewerUITests"]'
+select_case "a module of a few applets runs its entry and each of theirs" \
+  "swift_change $sources/BrowserInspector/AdapterRevision.swift" \
+  '.ui == ["BrowserRemoteUITests","BrowserUITests","TextViewerUITests"]'
+select_case "a module only a helper is built from runs that helper's entry" \
+  "swift_change \$(ls $sources/ImageDecoding/*.swift | head -1)" '.ui == ["ImageViewerUITests"]'
+select_case "a helper's own file runs its entry and its sandbox check" \
+  'swift_change Helpers/ImageDecoder/main.swift' \
+  '.ui == ["ImageViewerUITests"] and (.checks | index("test-helper-sandbox"))'
+select_case "a source target with no entry runs every UI class" \
+  "swift_change \$(ls $sources/TableData/*.swift | head -1)" '.ui_all'
+select_case "an entry that names no class anywhere runs every UI class" \
+  "swift_change \$(ls $sources/WindowKit/*.swift | head -1)" '.ui_all'
+select_case "a new file of the app with no entry runs every UI class" 'echo x >App/Zz.swift' '.ui_all'
+select_case "a change to the map runs everything" 'other_change scripts/ui-test-map.txt' "$all"
+sel_base="$true_base"
+
+# The map's own entry for the inspector does not name the class, so only the declared read selects it.
+rebase_sel 'printf "%s\n" "@smoke: TabsUITests" "BrowserInspector: BrowserBlockingUITests" \
+  "BrowserApplet: BrowserUITests" "TextViewerApplet: TextViewerUITests" >scripts/ui-test-map.txt'
+select_case "a resource a UI test reads by path runs that class, whatever the map says" \
+  "other_change $sources/BrowserInspector/Resources/webkit-compatibility.json" \
+  '.ui == ["BrowserBlockingUITests","BrowserRemoteUITests","BrowserUITests","TextViewerUITests"]'
+sel_base="$true_base"
+
+rebase_sel 'printf "import\n  Foundation\n" >>Helpers/ImageDecoder/main.swift; plant_map'
+select_case "a helper import that cannot be read runs every UI class" \
+  "swift_change \$(ls $sources/ImageDecoding/*.swift | head -1)" '.ui_all'
+sel_base="$true_base"
+
+rebase_sel 'printf "import EasyListTool\n" >>Helpers/ImageDecoder/main.swift; plant_map "EasyListTool: -"'
+select_case "a target the app does not link runs the classes of a helper built from it" \
+  "swift_change $sources/EasyListTool/main.swift" '.ui == ["ImageViewerUITests"] and (.ui_all | not)'
+sel_base="$true_base"
+
+for broken in 'echo "not an entry" >>scripts/ui-test-map.txt' 'rm scripts/ui-test-map.txt' \
+  'plant_map "TableData: ZzUITests"' 'plant_map "TableData: @zz"' 'plant_map "AtomicFile: TabsUITests"'; do
+  rebase_sel "plant_map; $broken"
+  select_case "a map that cannot be trusted runs every UI class ($broken)" \
+    "swift_change \$(ls $sources/AtomicFile/*.swift | head -1)" '.ui_all'
+  sel_base="$true_base"
+done
+
+# Only a module that every applet uses, or all but one, takes the smoke set in place of the applets'
+# entries. The count comes from the targets, so it is held on a small graph of ten applets.
+if ! python3 -B - "$root/scripts/ci-select.py" >"$scratch/log" 2>&1 <<'PY'; then
+import importlib.util, sys, types
+spec = importlib.util.spec_from_file_location("ci_select", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+applets = [f"{letter}Applet" for letter in "ABCDEFGHIJ"]
+ui_map = module.UIMap.__new__(module.UIMap)
+ui_map.problem = ""
+ui_map.entries = {"@smoke": {"Smoke"}, "Used": {"Own"}, **{name: {name} for name in applets}}
+for served, wanted in ((10, {"Own", "Smoke"}), (9, {"Own", "Smoke"}), (8, {"Own", *applets[:8]})):
+    layout = types.SimpleNamespace(
+        targets={name: None for name in [*applets, "Used"]}, helpers={}, unread_import="", app_linked={"Used"},
+        reach={name: {name, "Used"} if name in applets[:served] else {name} for name in applets},
+        owner=lambda path: "Used",
+    )
+    found, why = ui_map.classes(layout, f"{module.PACKAGE}/Sources/Used/x.swift")
+    assert set(found) == wanted, (served, found, why)
+PY
+  echo "FAIL: the smoke set does not stand in for the applets at all but one of them" >&2
+  cat "$scratch/log" >&2
+  exit 1
+fi
+echo "PASS: only a module that every applet, or all but one, uses takes the smoke set for their entries"
 
 # A changed UITests file that declares what the plan cannot name runs every class. Each form is added
 # to a helper that one class then calls.
@@ -488,7 +589,7 @@ sel_reset
 git -C "$sel" mv App/AppDelegate.swift Notes.md
 git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Rename"
 ci_plan || select_fail "a rename: the plan failed"
-expect_plan "code renamed to Markdown runs everything" '$plan.full'
+expect_plan "code renamed to Markdown still runs the tests of the code" '$plan.package and $plan.app'
 sel_reset
 other_change "$sel/README.md"
 git -C "$sel" add -A
@@ -563,11 +664,20 @@ echo "PASS: the package times refuse a subset, a failed job, and a missing half"
 # The replay says what selection would skip over merged pull requests, by the selection's own rule. It
 # reads a manifest of its own, so the shares follow from these four test targets alone. The one without
 # a recorded time counts as the mean of the other three, 30. So the two that reach TableData are 60 of
-# 120 seconds.
+# 120 seconds. Its two UI classes take 1 and 3 minutes, and its map gives TableData the first.
 replay_root="$scratch/replay-root"
-mkdir -p "$replay_root/Packages/UnitermKit"
+mkdir -p "$replay_root/Packages/UnitermKit" "$replay_root/UITests" "$replay_root/scripts" \
+  "$replay_root/uniterm.xcodeproj"
+echo 'productName = TableData;' >"$replay_root/uniterm.xcodeproj/project.pbxproj"
+for class in AUITests BUITests; do
+  printf 'import XCTest\n\nfinal class %s: XCTestCase {\n  func testA() {}\n}\n' "$class" \
+    >"$replay_root/UITests/$class.swift"
+done
+printf '@smoke: BUITests\nTableData: AUITests\n' >"$replay_root/scripts/ui-test-map.txt"
+printf 'AUITests 60\nBUITests 180\n' >"$scratch/replay-ui-times"
 cat >"$replay_root/Packages/UnitermKit/Package.swift" <<'MANIFEST'
 let package = Package(
+  products: [.library(name: "TableData", targets: ["TableData"])],
   targets: [
     .target(name: "TableData"),
     .testTarget(name: "TableDataTests", dependencies: ["TableData"]),
@@ -591,7 +701,7 @@ FAKE
 chmod +x "$scratch/replay-gh"
 printf 'TableDataTests 30\nFirstTests 10\nSecondTests 50\n' >"$scratch/replay-times"
 if ! CI_SELECT_ROOT="$replay_root" CI_SELECT_GH="$scratch/replay-gh" python3 "$root/scripts/ci-select.py" replay \
-  --count 70 --repo o/r --times "$scratch/replay-times" >"$scratch/log" 2>&1; then
+  --count 70 --repo o/r --times "$scratch/replay-times" --ui-times "$scratch/replay-ui-times" >"$scratch/log" 2>&1; then
   echo "FAIL: the replay failed" >&2
   cat "$scratch/log" >&2
   exit 1
@@ -599,7 +709,11 @@ fi
 for line in 'Pull requests: 3, #10 to #12, merged 2026-12-01 to 2026-12-03' \
   '2 need a build. Median share of package test seconds skipped: 25.0% of those, 50.0% of all 3.' \
   'Of those that need a build, 1 run every package test and 0 run none.' \
-  'Source outside the package forces every package test in 1, and alone in 0.'; do
+  'Source outside the package forces every package test in 1, and alone in 0.' \
+  'Median UI minutes of 4.0: 4.0 without the map and 2.5 with it. Mean: 4.0 and 2.5.' \
+  'Full UI suite: 2 without the map and 1 with it. No UI test: 0 and 0.' \
+  'Of the 2 that change app source, 1 still run the full UI suite. Their median is 2.5 UI minutes.' \
+  'The other 1 run a median of 1.0 UI minutes, from 1.0 to 1.0.'; do
   if ! grep -qF -- "$line" "$scratch/log"; then
     echo "FAIL: the replay does not say: $line" >&2
     cat "$scratch/log" >&2
@@ -770,7 +884,7 @@ local_run "a named base widens the range to its merge base" 0 \
   "vm test-package-planned PACKAGE_TARGETS=ThemeTests" --kind package --base "$sel_base"
 expect_local_text "a widened range names its merge base" "the merge base of $sel_base and HEAD"
 
-swift_change "$sel/App/AppDelegate.swift"
+swift_change "$sel/Packages/UnitermKit/Package.swift"
 local_run "the full UI suite stops the run until it is asked for by name" 1 ""
 expect_local_text "the stop says how to ask" "FULL_UI=1"
 local_run "FULL_UI runs the full suite" 0 "ui-test-runner test-app" --kind app --full-ui
@@ -839,6 +953,46 @@ fi
 echo "PASS: make check runs the launched program check"
 "$root/scripts/check-helper-launches.py" --self-test
 echo "PASS: the launched program check refuses a launch without its dependency"
+
+# Every app source target, file of App/, helper, and UI class has an entry in the map.
+if ! grep -qx 'scripts/check-ui-test-map.py' <<<"$check_recipes"; then
+  echo "FAIL: make check does not run the UI test map check" >&2
+  exit 1
+fi
+echo "PASS: make check runs the UI test map check"
+"$root/scripts/check-ui-test-map.py" --self-test
+echo "PASS: the UI test map check passes its own cases"
+
+# Arguments: a name, the text the check must report, and a command that breaks the copy of the tree.
+map_check_refuses() {
+  local name="$1" text="$2" change="$3"
+  sel_reset
+  (cd "$sel" && eval "$change")
+  if "$root/scripts/check-ui-test-map.py" "$sel" >"$scratch/log" 2>&1 || ! grep -qF -- "$text" "$scratch/log"; then
+    echo "FAIL: $name: the map check does not report: $text" >&2
+    cat "$scratch/log" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+sel_reset
+if ! "$root/scripts/check-ui-test-map.py" "$sel" >"$scratch/log" 2>&1; then
+  echo "FAIL: the map check refuses this tree" >&2
+  cat "$scratch/log" >&2
+  exit 1
+fi
+echo "PASS: the map covers this tree"
+map_check_refuses "a source target with no entry fails make check" "TableData has no entry" \
+  'edit scripts/ui-test-map.txt "TableData: -" ""'
+map_check_refuses "a helper with no entry fails make check" "Helpers/Zz has no entry" \
+  'mkdir Helpers/Zz; echo "import Foundation" >Helpers/Zz/main.swift'
+map_check_refuses "a UI class with no entry fails make check" "ZzUITests has no entry" \
+  'printf "import XCTest\n\nfinal class ZzUITests: UnitermUITestCase {\n  func testA() {}\n}\n" >UITests/ZzUITests.swift'
+map_check_refuses "a file of App/ with no entry fails make check" "App/Zz.swift has no entry" 'echo x >App/Zz.swift'
+map_check_refuses "an entry for a class the sources lack fails make check" "DataViewerZzUITests" \
+  'edit scripts/ui-test-map.txt "DataViewerUITests" "DataViewerZzUITests"'
+sel_reset
 
 # The Linux job looks up the macOS runners' caches, so its keys name their architecture.
 if ! grep -qF 'echo "key=swiftpm-v1-ARM64-${xcode_build}-${PINS_HASH}" >>"$GITHUB_OUTPUT"' "$root/.github/workflows/ci.yml" ||
@@ -1248,7 +1402,14 @@ case "$path" in
   actions/runs/*/attempts/*/jobs\?*) file=jobs.json ;;
   actions/runs/*) file=run.json ;;
   actions/jobs/*/logs) file=log.txt ;;
-  compare/*) file=compare.json ;;
+  compare/*\&page=*)
+    file="compare-${path##*page=}.json"
+    [[ -f "$FAKE_NIGHTLY/$file" ]] || { echo '{"total_commits":0,"commits":[]}'; exit 0; }
+    ;;
+  commits\?*\&page=*)
+    file="commits-${path##*page=}.json"
+    [[ -f "$FAKE_NIGHTLY/$file" ]] || { echo '[]'; exit 0; }
+    ;;
   *) exit 2 ;;
 esac
 [[ -f "$FAKE_NIGHTLY/$file" ]] || exit 1
@@ -1348,7 +1509,17 @@ run_json >"$nightly/run.json"
 printf '[]' >"$nightly/issues.json"
 runs_json old >"$nightly/runs.json"
 check_runs success 2026-11-30T00:00:00Z >"$nightly/checks-old.json"
-printf '{"commits":[{"commit":{"message":"Merge the fixture change (#12)\\n\\nBody."}}]}' >"$nightly/compare.json"
+# A commit as GitHub lists it. Arguments: its message and its number of parents.
+commit_json() {
+  local parents='{}'
+  [[ "$2" == 1 ]] || parents='{},{}'
+  printf '{"parents":[%s],"commit":{"message":"%s"}}' "$parents" "$1"
+}
+printf '{"total_commits":4,"commits":[%s,%s]}' "$(commit_json 'An inner commit' 1)" \
+  "$(commit_json 'Another inner commit' 1)" >"$nightly/compare-1.json"
+printf '{"total_commits":4,"commits":[%s,%s]}' \
+  "$(commit_json 'Merge pull request #12 from example/topic\n\nAdd the fixture' 2)" \
+  "$(commit_json 'Squash the other fixture (#13)\n\nBody.' 1)" >"$nightly/compare-2.json"
 printf "2026-12-01T00:00:00Z Test Case '-[FooModule.FooTests testA]' failed (1.000 seconds).\n" >"$nightly/log.txt"
 printf '{"jobs":[%s,%s,%s,%s]}' \
   "$(report_job 1 'full / package (0)' failure 9 '[{}]')" "$(report_job 2 'full / app (1)' cancelled 0 '[]')" \
@@ -1358,12 +1529,56 @@ report_nightly
 expect_writes "a failed full run opens one issue" "issues -X POST -f title=The nightly full run of main failed"
 expect_writes "the issue names the failing test" "FooTests/testA"
 expect_writes "the issue names the job that never ran" "Jobs that never ran"
-expect_writes "the issue names the merges since the last full pass" "Merge the fixture change (#12)"
+expect_writes "the issue names the merges since the last full pass" "#12 Add the fixture"
+expect_writes "the issue names a squashed pull request, from any page" "#13 Squash the other fixture"
+expect_writes "the issue leaves out a merged branch's own commits" "#12 Add the fixture" "inner commit"
+expect_writes "a whole list is not called cut" "#12 Add the fixture" "list is cut"
+
+# A range longer than GitHub hands over says so.
+printf '{"total_commits":900,"commits":[%s]}' "$(commit_json 'Squash the other fixture (#13)' 1)" \
+  >"$nightly/compare-1.json"
+rm "$nightly/compare-2.json"
+report_nightly
+expect_writes "a list GitHub did not hand over whole says it is cut" "1 of 900 commits, so the list is cut"
+
+# With no full pass yet, the newest merges of main are named.
+runs_json >"$nightly/runs.json"
+printf '[%s,%s]' "$(commit_json 'An inner commit' 1)" \
+  "$(commit_json 'Merge pull request #14 from example/topic\n\nThe newest change' 2)" >"$nightly/commits-1.json"
+report_nightly
+expect_writes "with no full pass the issue still names merges" "#14 The newest change" "inner commit"
+expect_writes "with no full pass the issue says how far back it looked" "among the newest 2 commits"
+runs_json old >"$nightly/runs.json"
 
 issue_with() {
   printf '[{"number":5,"title":"The nightly full run of main failed","html_url":"https://example.invalid/issues/5","body":"%s<!-- nightly-state %s -->"}]' \
     "${2:-}" "$1"
 }
+
+# A pull request's title lands in the body above the state, so one that quotes the state's marker must
+# neither replace the state nor stand in for it.
+forged='<!-- nightly-state {\"tests\":[],\"jobs\":[],\"never_ran\":[]} -->'
+cp "$nightly/compare-1.json" "$nightly/compare-1.saved"
+printf '{"total_commits":1,"commits":[%s]}' "$(commit_json "Fix the thing $forged (#15)" 1)" >"$nightly/compare-1.json"
+report_nightly
+expect_writes "a title that quotes the state marker is named" "#15 Fix the thing"
+if [[ "$(grep -o '<!-- nightly-state' "$nightly/writes" | wc -l | tr -d ' ')" != 1 ]]; then
+  echo "FAIL: a title's quoted marker reaches the issue as a second marker" >&2
+  cat "$nightly/writes" >&2
+  exit 1
+fi
+echo "PASS: a title cannot add a state marker to the issue"
+mv "$nightly/compare-1.saved" "$nightly/compare-1.json"
+
+issue_with '{\"tests\":[\"BarTests/testB\"],\"jobs\":[],\"never_ran\":[]}' \
+  'A title <!-- nightly-state {\"tests\":[],\"jobs\":[],\"never_ran\":[]} --> in an older body.' >"$nightly/issues.json"
+printf '{"jobs":[%s,%s]}' "$(report_job 1 'full / package (0)' success 9 '[{}]')" \
+  "$(report_job 4 full-pass success 9 '[{}]')" >"$nightly/jobs.saved"
+mv "$nightly/jobs.json" "$nightly/jobs.failed"
+mv "$nightly/jobs.saved" "$nightly/jobs.json"
+report_nightly
+expect_writes "the state is the last marker, so a quoted one cannot close the issue" "issues/5/comments" "state=closed"
+mv "$nightly/jobs.failed" "$nightly/jobs.json"
 
 issue_with '{\"tests\":[\"BarTests/testB\"],\"jobs\":[],\"never_ran\":[]}' >"$nightly/issues.json"
 report_nightly

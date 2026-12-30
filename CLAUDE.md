@@ -72,16 +72,22 @@ uniterm is UI-heavy, so the user's hands-on reviews produce a steady stream of t
 
 ## Test Scope
 
-The full UI suite takes about 60 minutes, and outside a VM it needs the screen left alone. That is about 8 seconds per
-test, measured over 485 tests on 2026-12-17. Run it only when the change calls for it.
+The full UI suite takes about 91 minutes of test time, and outside a VM it needs the screen left alone. That is the sum
+of the 52 class times that CI run 52141381105 recorded on 2026-12-27. Run it only when the change calls for it.
 
 - For a small or local fix, run the regression test and the tests the change reaches. For a change to tests alone,
   `make test-changed` chooses and runs them as CI does. `DRY_RUN=1` shows the plan first, and `BASE=<ref>` widens it to
   a range. `make test-app-select` and `make test-package-select` run named tests.
-- For a source change, `make test-changed` plans the full UI suite, stops, and runs nothing, until the map from source
-  to UI classes lands. Pick the UI classes by what the diff touches and run them with
-  `make test-app-select UI_TESTS='...'`, and run `make test-package-changed` for the package tests. It runs the test
-  targets that depend on the changed module, and those that declare a read of a changed file.
+- For a source change, `make test-changed` runs the package tests the change reaches, and the UI classes that
+  `scripts/ui-test-map.txt` lists for what changed. For a changed module it adds the classes of each helper built from
+  it, and those of each applet it serves. A module that every applet uses, or all but one, adds the smoke set instead of
+  the applets' classes.
+- The map is a guess. Add each class whose tests check the changed behavior, and run it with
+  `make test-app-select UI_TESTS='...'`.
+- A new app source target, helper, file under `App/`, or UI test class needs an entry in the map, and `make check` fails
+  without one. A miss that the nightly full run finds is fixed together with its map entry.
+- A plan that holds the full UI suite stops and runs nothing. Then pick the UI classes by what the diff touches, and run
+  `make test-package-changed` for the package tests.
 - Do not rerun the full `make test-app` suite after every fix.
 - Before pushing a branch, run the UI classes its change reaches on the final tree. An owed class holds the push, not
   the commit.

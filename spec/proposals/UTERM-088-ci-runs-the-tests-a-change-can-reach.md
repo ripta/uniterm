@@ -570,7 +570,7 @@ One selection script serves CI and local runs. The nightly run ships with it, so
 
 ### M3: A source change runs a subset of UI tests
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - `make check` fails when an app source target, a helper, or a UI class has no entry in the map
 - A change to `TableData` runs `DataViewerUITests`
@@ -579,6 +579,49 @@ One selection script serves CI and local runs. The nightly run ships with it, so
 - A change to a repo file that a UI test reads by path runs that class, such as `webkit-compatibility.json` or
   `examples/presenter/presenter.janet`
 - A full run that fails after a subset passed names the merges it covers
+
+**As built:**
+
+- The map has an entry for each source target the app links, each file or folder under `App/`, and each helper.
+  `make check` fails when one of these, or a UI class, has no entry, or when an entry names what is not there. It cannot
+  tell that an entry is wrong.
+- Measured on 2026-12-30 with `ci-select.py replay --count 70`, over the last 70 pull requests merged into `main`, #268
+  to #342, merged 2026-12-18 to 2026-12-30. The target graph, declared reads, and UI test sources are those at the
+  commit "Run the package tests a source change can reach, and split jobs by time", read with this milestone's map and
+  rule. The class times are those of CI run 52141381105 on 2026-12-27: 52 classes, 91.2 minutes. 59 of the 70 needed a
+  build. A list of files cannot say which jobs a `Makefile` or workflow edit reaches, so there are two bounds.
+
+  | Over the 59 that needed a build | A `Makefile` or workflow change forces every UI class | Forces none |
+  |---|---|---|
+  | Median UI minutes, without the map and with it | 91.2 and 91.2 | 91.2 and 91.2 |
+  | Mean UI minutes, without the map and with it | 74.8 and 69.3 | 71.7 and 65.8 |
+  | Run the full UI suite, without the map and with it | 48 and 38 | 46 and 34 |
+  | Run no UI test, either way | 7 | 9 |
+  | Of 33 that change app source, still run the full suite | 23 | 21 |
+  | UI minutes of the others: median, and range | 60.4, 18.4 to 91.1 | 61.9, 18.4 to 91.1 |
+
+- The median source change still runs the full UI suite. The estimate under "How UI tests are chosen for a change to app
+  source" was 34 of 78 minutes. Where no `Makefile` or workflow edit forces anything, 21 source pull requests run the
+  full suite. 18 of them change a file that "What always runs everything" names, such as the manifest, a Ghostty patch,
+  the Xcode project, or a test runner script. #273 changes a file the selection does not recognize, #292 changes
+  `AppletFixtures`, and in #302 the selected classes add up to every class. Where such an edit does force, it adds #298
+  and #324.
+- The smoke set's six classes took 8.1 minutes in the same run, where that decision said about 7.
+- The smoke set stands in for applet classes only when a module is used by every applet, or all but one, of the ten the
+  target graph shows today. That is how "A module that nearly every applet uses" is read. A module that fewer use adds
+  each of their entries. So `KeptFile`, with 4 applets, selects 34 classes and 67 minutes, `HelperHost`, with 5, 30
+  classes and 68 minutes, and `AtomicFile`, with 6, 35 classes and 71 minutes.
+- By the same class times, a change to `TableData` alone selects 7 classes and 18 minutes. A change to `WindowKit`
+  selects 49 of the 52 classes, 91 minutes, which is in effect the whole suite. `App/AppDelegate.swift` selects 45
+  classes and 88 minutes.
+- The entries were audited once against what each class's code reads: environment keys, accessibility identifiers,
+  applet names, scripts, and test hooks. A class that depends on a part only through its behavior, a menu title several
+  parts share, or a common word can still be missing from that part's entry.
+- A source file the map cannot place runs the full UI suite, and so does an unreadable map, a class the sources lack,
+  or a helper import the plan cannot read.
+- The nightly issue already listed every commit since the last full pass. It now lists the merged pull requests, says
+  when GitHub did not hand over the whole range, and with no full pass yet lists the newest merges of `main`.
+- Left to the user: a real failed full run on GitHub names its merges.
 
 ### M4: The trade is measured
 
@@ -680,6 +723,18 @@ The window is the first 14 finished nightly runs and the first 30 merged pull re
   keep the package tests from running.
 - 2026-12-30 (run best guess): A subset takes two package jobs past 1200 seconds of recorded target time, about what
   one half of a full run holds.
+- 2026-12-30 (run best guess): The UI test map is keyed by module, in a text file beside the recorded times, and a
+  change to it runs everything. An entry lists each class whose tests open the module and read from it. A module that
+  every applet uses, or all but one, adds the smoke set in place of their entries. A module that fewer use adds the
+  entry of each. Each adds the entries of the helpers built from it. An applet that another applet builds on adds that
+  one's entry. `App/` takes one entry per file or folder directly under it.
+- 2026-12-30 (run best guess): A source target the app does not link runs the full UI suite, unless a helper built from
+  it has an entry. So do `AppletFixtures`, `Support/ghostty-bin`, `Licenses/`, `UITestFixtures/`, and any source file
+  the map cannot place. "A target" in "a check in `make check` fails when a target or a UI class has no entry" was read
+  as an app source target, as M3's check says.
+- 2026-12-30 (run best guess): "The merges since the last full pass" is the list of merged pull requests, not which
+  subset each one ran. It holds two-parent commits and squashed pull request subjects, from up to 2000 commits. With no
+  full pass yet it holds the newest 30 merges among the newest 300 commits.
 
 ## References
 

@@ -485,8 +485,13 @@ check-helper-launches: ## Fail when a test target can launch a built program it 
 	scripts/check-helper-launches.py --self-test
 	scripts/check-helper-launches.py
 
+.PHONY: check-ui-test-map
+check-ui-test-map: ## Fail when an app source, a helper, or a UI class has no entry in the UI test map, which the test selection reads
+	scripts/check-ui-test-map.py --self-test
+	scripts/check-ui-test-map.py
+
 .PHONY: check
-check: check-repo-reads check-helper-launches check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory check-file-url-kind check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions check-no-setenv check-async-continue-after-failure check-path-names ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, that no raw path reaches a terminal start, that file URLs say their kind, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, that nothing edits the process environment, that no async test sits beside continueAfterFailure = false, that no path is split or tested at a slash by characters, that tests read repo files only through RepoFile, that each test target depends on the programs it can launch, and that the sandbox is off
+check: check-repo-reads check-helper-launches check-ui-test-map check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory check-file-url-kind check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions check-no-setenv check-async-continue-after-failure check-path-names ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, that no raw path reaches a terminal start, that file URLs say their kind, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, that nothing edits the process environment, that no async test sits beside continueAfterFailure = false, that no path is split or tested at a slash by characters, that tests read repo files only through RepoFile, that each test target depends on the programs it can launch, that the UI test map covers the app, and that the sandbox is off
 	scripts/check-swift-mode.sh
 	scripts/check-sandbox-off.sh --self-test
 	scripts/check-sandbox-off.sh

@@ -1,0 +1,192 @@
+# The UI test classes that exercise each part of the app. scripts/ci-select.py reads it to choose UI
+# tests for a source change, and make check fails when an app source target, a file of App/, a helper,
+# or a UI class has no entry.
+#
+# A key with no slash is an app source target of Packages/UnitermKit. A key with a slash is a file or
+# folder under App/, or a helper under Helpers/. "@name" stands for the classes of that group, and "-"
+# for no class of its own. An indented line continues the entry above it.
+#
+# List a class under every module its tests open and read from, not only the one they are about. The
+# target graph adds the rest: the entry of each applet a module serves, or @smoke in their place when
+# it serves every applet or all but one, and the entry of each helper built from it.
+#
+# The map is a guess. When a full run finds a failure that a subset missed, fix the entry with it.
+
+# Tabs, the pane tree, windows, window slots, layout, and the palette.
+@smoke: TabsUITests PaneTreeUITests WindowsUITests WindowSlotUITests LayoutUITests
+  CommandPaletteUITests
+
+# Classes that run a Janet script, or the bundled uniterm command.
+@script: ControllerConsentUITests ControllerRunUITests ScriptRunUITests ScriptOpenUITests
+  QuestionsWireUITests PendingRequestsUITests RestoredGroupAdoptionUITests MessageHistoryUITests
+  MarkerUITests MenuBarUITests ShortcutOwnershipUITests BrowserRemoteUITests
+  BrowserFullscreenUITests PresentationUITests PaneCommandUITests PaneTreeUITests WindowSlotUITests
+  TextViewerUITests ImageViewerUITests ReplUITests ReplCapabilityUITests
+
+# Classes whose scripts declare permissions, which the user then reviews.
+@declared: BrowserFullscreenUITests BrowserRemoteUITests ControllerConsentUITests ImageViewerUITests
+  MarkerUITests MenuBarUITests MessageHistoryUITests PaneCommandUITests PaneTreeUITests
+  PendingRequestsUITests PresentationUITests QuestionsWireUITests RestoredGroupAdoptionUITests
+  ScriptOpenUITests ScriptRunUITests ShortcutOwnershipUITests TextViewerUITests WindowSlotUITests
+
+# Applets.
+BrowserApplet: BrowserUITests BrowserPageUITests BrowserBlockingUITests BrowserFullscreenUITests
+  BrowserRemoteUITests TerminalLinkUITests MarkerUITests ScriptRunUITests ScriptOpenUITests
+  CanvasUITests TextViewerUITests PaneInspectorUITests ExecPaneUITests ControllerConsentUITests
+  CommandPaletteUITests LayoutUITests FileOpenUITests
+TextViewerApplet: TextViewerUITests CommandPaletteUITests DockedPaletteUITests
+  ScreenshotReviewUITests FileOpenUITests ShortcutOwnershipUITests WindowsUITests ScriptRunUITests
+  PaneTreeUITests PresentationUITests MarkerUITests RestoredGroupAdoptionUITests ReplUITests
+ImageViewerApplet: ImageViewerUITests ScreenshotReviewUITests FileOpenUITests ExecPaneUITests
+MapViewerApplet: MapViewerUITests PaneInspectorUITests ScriptRunUITests FileOpenUITests
+DataViewerApplet: DataViewerUITests ScreenshotReviewUITests FileOpenUITests FileExplorerUITests
+  CommandPaletteUITests ImageViewerUITests TextViewerUITests
+CanvasApplet: CanvasUITests CommandPaletteUITests MapViewerUITests
+FileExplorerApplet: FileExplorerUITests LauncherUITests FileOpenUITests
+ReplApplet: ReplUITests ReplCapabilityUITests ScreenshotReviewUITests
+QuestionsApplet: QuestionsUITests QuestionsWireUITests ScreenshotReviewUITests
+  PendingRequestsUITests
+TerminalApplet: TerminalUITests CommandMarksUITests TerminalLinkUITests DirectoryWaitUITests
+  PaneCommandUITests ScreenshotReviewUITests RequestLogServerUITests PaneInspectorUITests
+  ExecPaneUITests ShortcutOwnershipUITests @smoke
+
+# The window layer and its features.
+WindowKit: MarkerUITests PaneInspectorUITests MenuBarUITests StatusBarUITests MessageHistoryUITests
+  PendingRequestsUITests ControllerConsentUITests DockedPaletteUITests LauncherUITests
+  ShortcutOwnershipUITests WindowChromeUITests PaneControlUITests FileOpenUITests OpenPanelUITests
+  LaunchServicesOpenUITests ScriptOpenUITests ScriptRunUITests PaneCommandUITests
+  QuestionsWireUITests PlaceholderPaneReviewUITests RestoredGroupAdoptionUITests
+  ScreenshotReviewUITests DirectoryWaitUITests ExecPaneUITests PresentationUITests
+  TerminalLinkUITests MapViewerUITests FileExplorerUITests ImageViewerUITests
+  BrowserFullscreenUITests ReplUITests TextViewerUITests ControllerRunUITests BrowserRemoteUITests
+  BrowserBlockingUITests BrowserPageUITests BrowserUITests CanvasUITests CommandMarksUITests
+  DataViewerUITests QuestionsUITests TerminalUITests ReplCapabilityUITests @smoke
+AppletCatalog: LauncherUITests FileOpenUITests OpenPanelUITests LaunchServicesOpenUITests
+  ShortcutOwnershipUITests @smoke
+LayoutKit: LayoutUITests PlaceholderPaneReviewUITests RestoredGroupAdoptionUITests TextViewerUITests
+  FileExplorerUITests MapViewerUITests ImageViewerUITests CommandMarksUITests BrowserUITests
+  BrowserPageUITests QuestionsUITests ExecPaneUITests DataViewerUITests DockedPaletteUITests
+  MarkerUITests PaneInspectorUITests ScreenshotReviewUITests StatusBarUITests TerminalLinkUITests
+  WindowChromeUITests @smoke
+PaneModel: PaneTreeUITests LayoutUITests @smoke
+SettingsKit: FormLayoutUITests DockedPaletteUITests WindowChromeUITests LauncherUITests
+  BrowserUITests MapViewerUITests StatusBarUITests BrowserPageUITests CommandMarksUITests
+  DataViewerUITests FileExplorerUITests LayoutUITests MessageHistoryUITests PaneTreeUITests
+  PlaceholderPaneReviewUITests TabsUITests TerminalLinkUITests WindowSlotUITests WindowsUITests
+Preferences: FormLayoutUITests DockedPaletteUITests StatusBarUITests WindowChromeUITests
+  LauncherUITests CommandMarksUITests DataViewerUITests DirectoryWaitUITests FileExplorerUITests
+  ImageViewerUITests MapViewerUITests MessageHistoryUITests PlaceholderPaneReviewUITests
+  QuestionsUITests TabsUITests WindowSlotUITests BrowserPageUITests LayoutUITests PaneTreeUITests
+  TerminalLinkUITests WindowsUITests
+FileRouting: FileOpenUITests OpenPanelUITests LaunchServicesOpenUITests ScriptOpenUITests
+  DataViewerUITests TerminalLinkUITests FileExplorerUITests
+PlaceSearch: LauncherUITests
+GeoData: LauncherUITests
+
+# Scripting.
+ScriptHost: ExecPaneUITests LaunchServicesOpenUITests CanvasUITests MapViewerUITests
+  CommandPaletteUITests QuestionsUITests @script
+ScriptWire: @script
+ControllerPackage: ControllerRunUITests ExecPaneUITests CanvasUITests CommandPaletteUITests
+  MapViewerUITests @declared
+ControllerTrust: ControllerRunUITests ExecPaneUITests CanvasUITests CommandPaletteUITests
+  MapViewerUITests LaunchServicesOpenUITests @declared
+ExecDriver: ExecPaneUITests CanvasUITests MapViewerUITests
+ScriptRuntime: -
+CJanet: -
+QuestionForm: -
+
+# Modules that most applets use.
+AppletKit: MarkerUITests PaneControlUITests PlaceholderPaneReviewUITests PaneInspectorUITests
+  DirectoryWaitUITests FileExplorerUITests ScreenshotReviewUITests FileOpenUITests TextViewerUITests
+  MapViewerUITests DataViewerUITests ImageViewerUITests ShortcutOwnershipUITests BrowserPageUITests
+  QuestionsUITests ExecPaneUITests PresentationUITests LauncherUITests MenuBarUITests ReplUITests
+  ScriptRunUITests
+SourceAccess: FileOpenUITests DataViewerUITests FileExplorerUITests TextViewerUITests
+  MapViewerUITests ImageViewerUITests
+DirectoryResolution: DirectoryWaitUITests OpenPanelUITests TerminalUITests FileOpenUITests
+  FileExplorerUITests
+FileWatching: MapViewerUITests TextViewerUITests FileExplorerUITests
+LookupWire: FileExplorerUITests FileOpenUITests DirectoryWaitUITests DataViewerUITests
+HelperWire: ImageViewerUITests TextViewerUITests FileExplorerUITests BrowserBlockingUITests
+StatusKit: StatusBarUITests MessageHistoryUITests ExecPaneUITests WindowSlotUITests
+Theme: FormLayoutUITests ScreenshotReviewUITests CanvasUITests MenuBarUITests WindowChromeUITests
+  TextViewerUITests
+ThemeCore: FormLayoutUITests ScreenshotReviewUITests CanvasUITests MenuBarUITests
+  WindowChromeUITests TextViewerUITests MapViewerUITests
+ProcessInspection: PendingRequestsUITests PaneCommandUITests TerminalUITests ExecPaneUITests
+  ReplUITests BrowserPageUITests
+PathNames: FileOpenUITests FileExplorerUITests DirectoryWaitUITests
+HelperHost: ImageViewerUITests TextViewerUITests FileExplorerUITests BrowserBlockingUITests
+  ReplUITests ReplCapabilityUITests ScriptRunUITests FileOpenUITests TerminalUITests
+AtomicFile: MapViewerUITests ScreenshotReviewUITests CanvasUITests ControllerConsentUITests
+  PendingRequestsUITests RestoredGroupAdoptionUITests BrowserUITests BrowserPageUITests
+  ExecPaneUITests
+KeptFile: ControllerConsentUITests PendingRequestsUITests RestoredGroupAdoptionUITests
+  BrowserUITests BrowserPageUITests ExecPaneUITests
+
+# Modules of a few applets, or of a helper alone.
+BrowserInspector: BrowserRemoteUITests
+ListWire: BrowserBlockingUITests
+LookupPool: FileExplorerUITests FileOpenUITests DirectoryWaitUITests TerminalLinkUITests
+  ScriptOpenUITests DataViewerUITests ImageViewerUITests TextViewerUITests MapViewerUITests
+ChildGuard: TerminalUITests ReplUITests ExecPaneUITests @smoke
+BrowserModel: -
+CanvasModel: -
+ChildGuardRuntime: -
+ChildGuardWire: -
+CLookupSandbox: -
+DocumentDecoding: -
+DocumentWire: -
+EasyListConversion: -
+ImageDecoding: -
+ImageViewerModel: -
+ImageWire: -
+ListConverting: -
+LookupServing: -
+TableData: -
+TerminalCapture: -
+TerminalSurface: ShortcutOwnershipUITests
+TextViewerModel: -
+
+# The app's own files.
+App/AppDelegate.swift: LaunchServicesOpenUITests FormLayoutUITests StatusBarUITests ScriptRunUITests
+  ScriptOpenUITests TerminalUITests WindowChromeUITests InputRecordingProofTest
+  ControllerConsentUITests BrowserBlockingUITests PaneInspectorUITests PendingRequestsUITests
+  FileOpenUITests PresentationUITests MenuBarUITests CommandMarksUITests MarkerUITests
+  ReplCapabilityUITests ExecPaneUITests ReplUITests QuestionsUITests DataViewerUITests
+  ImageViewerUITests MapViewerUITests TextViewerUITests BrowserUITests BrowserFullscreenUITests
+  BrowserPageUITests BrowserRemoteUITests CanvasUITests DirectoryWaitUITests DockedPaletteUITests
+  FileExplorerUITests MessageHistoryUITests PaneCommandUITests PlaceholderPaneReviewUITests
+  RestoredGroupAdoptionUITests ScreenshotReviewUITests TerminalLinkUITests LayoutUITests
+  PaneTreeUITests TabsUITests WindowSlotUITests WindowsUITests @smoke
+App/Main.swift: TerminalUITests InputRecordingProofTest @smoke
+App/UnitermApplication.swift: InputRecordingProofTest PaneInspectorUITests @smoke
+App/InputRecorder.swift: InputRecordingProofTest @smoke
+App/Info.plist: LaunchServicesOpenUITests FileOpenUITests BrowserUITests BrowserPageUITests
+  InputRecordingProofTest @smoke
+App/AppIcon.icon: @smoke
+App/BrowserTestHook.swift: BrowserFullscreenUITests BrowserPageUITests BrowserRemoteUITests
+  TextViewerUITests
+App/MenuActionLog.swift: BrowserRemoteUITests BrowserFullscreenUITests BrowserPageUITests
+  TextViewerUITests
+App/QuestionsTestHook.swift: QuestionsUITests ScreenshotReviewUITests
+App/StalledDirectoryTestHook.swift: DirectoryWaitUITests FileOpenUITests
+App/DragPatienceTestHook.swift: FileExplorerUITests
+App/LayoutReadHoldTestHook.swift: LayoutUITests
+App/MapWriteHoldTestHook.swift: MapViewerUITests
+App/OpenPanelTestHook.swift: BrowserUITests BrowserBlockingUITests DataViewerUITests
+  DirectoryWaitUITests FileOpenUITests ImageViewerUITests MapViewerUITests ScreenshotReviewUITests
+  TextViewerUITests
+App/SavePanelTestHook.swift: BrowserUITests CanvasUITests CommandPaletteUITests DataViewerUITests
+  ImageViewerUITests QuestionsUITests ReplUITests ScreenshotReviewUITests TerminalUITests
+  TextViewerUITests
+
+# Helpers.
+Helpers/UnitermCLI: @script
+Helpers/ImageDecoder: ImageViewerUITests ScreenshotReviewUITests FileOpenUITests ExecPaneUITests
+Helpers/DocumentDecoder: TextViewerUITests ScreenshotReviewUITests FileOpenUITests
+Helpers/ListConverter: BrowserBlockingUITests
+Helpers/LookupHelper: FileExplorerUITests FileOpenUITests DataViewerUITests ImageViewerUITests
+  TextViewerUITests MapViewerUITests DirectoryWaitUITests TerminalLinkUITests
+Helpers/ChildGuard: TerminalUITests ReplUITests ExecPaneUITests @smoke
