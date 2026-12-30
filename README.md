@@ -121,7 +121,8 @@ with no choice asks for one. Without a terminal to ask in, it stops and says how
 `make ui-test-setup` changes the choice. `UI_TEST_RUNNER=vm` or `UI_TEST_RUNNER=host` names it without being asked, and
 on a test target it overrides the choice for that run. CI, and a run already inside a VM, always run directly.
 
-Setup for `vm` installs Tart with Homebrew when it is missing. It then clones a `uniterm-ci` VM from any account on the
+Setup for `vm` installs Tart with Homebrew when it is missing. It first marks `softnet`, which Tart depends on, as
+trusted in Homebrew. It then clones a `uniterm-ci` VM from any account on the
 machine, which takes almost no disk space. When there is none it builds a VM from a plain macOS image, a 27 GB download,
 and an Xcode archive you download from Apple with your Apple ID. It asks before that download.
 

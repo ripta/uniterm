@@ -26,7 +26,8 @@ base_image="ghcr.io/cirruslabs/macos-tahoe-base:latest"
 needed_gb=80
 xcode_version="$(sed -n 's/^XCODE_VERSION=//p' "$root/ghostty.pin")"
 xcode_build="$(sed -n 's/^XCODE_BUILD=//p' "$root/ghostty.pin")"
-export PATH="$PATH:/opt/homebrew/bin"
+# UNITERM_HOMEBREW_BIN lets a check name another folder, so a Tart installed on the machine stays out of it.
+export PATH="$PATH:${UNITERM_HOMEBREW_BIN:-/opt/homebrew/bin}"
 
 # shellcheck source=scripts/ui-test-vm-pool.sh
 source "$root/scripts/ui-test-vm-pool.sh"
@@ -91,7 +92,14 @@ install_tart() {
 
   command -v brew >/dev/null || die "Tart is installed with Homebrew, which is missing. Install it from https://brew.sh first."
   echo "Installing Tart with Homebrew."
-  brew install openai/tools/tart
+
+  # Homebrew trusts only the formula a command names, and Tart depends on softnet from the same tap.
+  # A Homebrew from before tap trust has no trust command, and needs none.
+  if brew help trust >/dev/null 2>&1; then
+    brew trust --formula openai/tools/softnet
+  fi
+
+  brew install openai/tools/tart || die "Homebrew could not install Tart. Its message is above. Fix that, then run this again."
 }
 
 # Prints the folder of a stopped uniterm-ci VM this user can read, on the same volume as this user's

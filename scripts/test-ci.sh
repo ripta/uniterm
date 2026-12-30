@@ -3657,3 +3657,59 @@ if [[ "$status" != 1 ]] ||
   exit 1
 fi
 echo "PASS: the signature report names a changed method with the signature this Mac has, and what is missing"
+
+# Setup installs Tart with Homebrew on a Mac that has none. Homebrew trusts only the formula a command
+# names, and Tart depends on softnet from the same tap. This fake brew refuses the install until softnet
+# is trusted, as Homebrew does, and the fake tart it installs says the VM is already here.
+if [[ "$(uname -m)" != arm64 ]]; then
+  echo "SKIP: VM setup runs only on Apple silicon"
+  exit 0
+fi
+
+setup_bin="$scratch/setup-bin"
+mkdir -p "$setup_bin"
+cat >"$setup_bin/brew" <<'EOF'
+#!/bin/bash
+here="$(cd "$(dirname "$0")" && pwd)"
+case "$1" in
+  help) exit 0 ;;
+  trust) echo "$3" >>"$here/trusted" ;;
+  install)
+    if [[ -n "${FAKE_BREW_BROKEN:-}" ]]; then
+      echo "Error: the download failed." >&2
+      exit 1
+    fi
+    if ! grep -qxF openai/tools/softnet "$here/trusted" 2>/dev/null; then
+      echo "Error: Refusing to load formula openai/tools/softnet from untrusted tap openai/tools." >&2
+      exit 1
+    fi
+    printf '#!/bin/bash\nexit 0\n' >"$here/tart"
+    chmod +x "$here/tart"
+    ;;
+esac
+EOF
+chmod +x "$setup_bin/brew"
+
+run_setup() {
+  status=0
+  PATH="$setup_bin:/usr/bin:/bin" UNITERM_HOMEBREW_BIN="$setup_bin" \
+    UNITERM_UI_RUNNER_FILE="$scratch/setup-choice" UNITERM_UI_VM_LIST="$scratch/setup-vms" \
+    bash "$root/scripts/ui-test-setup.sh" vm >"$scratch/setup-out" 2>&1 </dev/null || status=$?
+}
+
+FAKE_BREW_BROKEN=1 run_setup
+if [[ "$status" != 1 ]] || [[ -e "$scratch/setup-choice" ]] ||
+  ! grep -qF "error: Homebrew could not install Tart." "$scratch/setup-out"; then
+  echo "FAIL: setup did not say that Homebrew could not install Tart; exit $status" >&2
+  cat "$scratch/setup-out" >&2
+  exit 1
+fi
+echo "PASS: setup says so in its own words when Homebrew cannot install Tart, and saves no choice"
+
+run_setup
+if [[ "$status" != 0 ]] || [[ "$(cat "$scratch/setup-choice" 2>/dev/null)" != vm ]]; then
+  echo "FAIL: setup did not install Tart past Homebrew's tap trust; exit $status" >&2
+  cat "$scratch/setup-out" >&2
+  exit 1
+fi
+echo "PASS: setup trusts Tart's dependency before it installs Tart, and saves the choice"
