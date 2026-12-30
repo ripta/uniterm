@@ -1,9 +1,10 @@
 # A name that starts with a combining mark hides the slash before it from path checks
 
-**Status:** open
+**Status:** proposed. [UTERM-092](../proposals/UTERM-092-split-paths-by-bytes.md), a draft, holds the plan and the open questions.
 **Observed:** 2026-12-24
-**Estimate:** large; about 25 files in over a dozen targets. No open design decision, but the size needs a plan. See
-"Critique on 2026-12-28".
+**Estimate:** large; about 25 files in over a dozen targets, checked again on 2026-12-30 by a search for the split and
+prefix forms. One open design decision: how an approval already recorded for a marked folder behind a link stays
+readable once the split changes, in `ControllerPolicyFile`. See "Critique on 2026-12-28".
 
 ## Observed
 
