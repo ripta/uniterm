@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import Foundation
+import RepoFiles
 import ScriptHost
 import ScriptTestSupport
 import ScriptWire
@@ -154,10 +155,7 @@ final class TextViewerScriptTests: XCTestCase {
   /// Catches the UI test's script drifting from the script this file runs. The UI test cannot run
   /// here, so its text is compared to this one line by line, after Swift's own escapes are read.
   func testTheUITestRunsTheSameScript() throws {
-    let source = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("UITests/TextViewerUITests.swift")
+    let source = RepoFile.file("UITests/TextViewerUITests.swift")
     let ui = try String(contentsOf: source, encoding: .utf8)
       .replacingOccurrences(of: "\\\\", with: "\\")
     let lines = ui.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }

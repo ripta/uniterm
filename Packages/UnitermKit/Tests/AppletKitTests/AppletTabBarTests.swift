@@ -1,4 +1,5 @@
 import AppKit
+import RepoFiles
 import XCTest
 
 @testable import AppletKit
@@ -399,10 +400,7 @@ final class AppletTabBarTests: XCTestCase {
 
   /// The app's minimum macOS, read from the Xcode project, so the test follows the setting.
   private func minimumMacOS() throws -> [Int] {
-    let project = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("uniterm.xcodeproj/project.pbxproj")
+    let project = RepoFile.file("uniterm.xcodeproj/project.pbxproj")
     let text = try String(contentsOf: project, encoding: .utf8)
     let targets = Set(
       text.split(separator: "\n").compactMap { line -> String? in

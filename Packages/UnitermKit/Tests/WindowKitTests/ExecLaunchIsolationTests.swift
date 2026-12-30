@@ -1,4 +1,5 @@
 import Foundation
+import RepoFiles
 import XCTest
 
 /// The structural guarantee behind "scripts cannot approve their own requests or activate Run":
@@ -8,12 +9,18 @@ import XCTest
 /// window side of the host API to either one fails here, whatever the call is named. It cannot
 /// prove the panel's buttons are pressed only by a person. That is the panel's own job.
 final class ExecLaunchIsolationTests: XCTestCase {
-  private static let sources = URL(fileURLWithPath: #filePath)
-    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    .appendingPathComponent("Sources", isDirectory: true)
+  private static let modules = [
+    "CJanet": RepoFile.folder("Packages/UnitermKit/Sources/CJanet"),
+    "ExecDriver": RepoFile.folder("Packages/UnitermKit/Sources/ExecDriver"),
+    "ScriptHelper": RepoFile.folder("Packages/UnitermKit/Sources/ScriptHelper"),
+    "ScriptHost": RepoFile.folder("Packages/UnitermKit/Sources/ScriptHost"),
+    "ScriptRuntime": RepoFile.folder("Packages/UnitermKit/Sources/ScriptRuntime"),
+    "ScriptWire": RepoFile.folder("Packages/UnitermKit/Sources/ScriptWire"),
+    "WindowKit": RepoFile.folder("Packages/UnitermKit/Sources/WindowKit"),
+  ]
 
   private func files(in module: String) throws -> [URL] {
-    let folder = Self.sources.appendingPathComponent(module, isDirectory: true)
+    let folder = try XCTUnwrap(Self.modules[module], "no declared folder for \(module)")
 
     return try FileManager.default.contentsOfDirectory(
       at: folder, includingPropertiesForKeys: nil
@@ -22,10 +29,12 @@ final class ExecLaunchIsolationTests: XCTestCase {
 
   /// Catches a script or driver path that names the launch authority, Run, or a declaration.
   func testNoScriptOrDriverPathReachesLaunchAuthorityOrRun() throws {
+    let windowScripting = try XCTUnwrap(Self.modules["WindowKit"])
+      .appendingPathComponent("WindowScripting.swift")
     let reachable =
       try ["ScriptHost", "ScriptWire", "ScriptRuntime", "ScriptHelper", "CJanet", "ExecDriver"]
       .flatMap(files)
-      + [Self.sources.appendingPathComponent("WindowKit/WindowScripting.swift")]
+      + [windowScripting]
 
     let forbidden = [
       "ExecLaunchAuthority", "launchAuthority", "runExecDriver", "declareExecDriver",

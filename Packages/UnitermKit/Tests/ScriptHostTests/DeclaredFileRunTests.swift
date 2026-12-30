@@ -6,6 +6,7 @@ import Darwin
 import Foundation
 import PaneModel
 import ProcessInspection
+import RepoFiles
 import ScriptTestSupport
 import ScriptWire
 import SourceAccess
@@ -954,10 +955,7 @@ final class DeclaredFileRunTests: XCTestCase {
 
     host.installMenuBar(presenter: presenter)
 
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let example = root.appendingPathComponent("examples/menu-bar/menu-bar-icon.janet")
+    let example = RepoFile.file("examples/menu-bar/menu-bar-icon.janet")
     let started = try start(example)
 
     defer { started.process.signal(SIGKILL) }

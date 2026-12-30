@@ -3,17 +3,12 @@ import AppletKit
 import BrowserModel
 import FileRouting
 import Foundation
+import RepoFiles
 import XCTest
 
 final class InfoPlistDriftTests: XCTestCase {
   private func loadPlist() throws -> [String: Any] {
-    let url = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .appendingPathComponent("App/Info.plist")
+    let url = RepoFile.file("App/Info.plist")
 
     let data = try Data(contentsOf: url)
     let plist = try PropertyListSerialization.propertyList(from: data, format: nil)

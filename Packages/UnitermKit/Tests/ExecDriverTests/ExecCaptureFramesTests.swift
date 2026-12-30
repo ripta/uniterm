@@ -1,5 +1,6 @@
 import AppletKit
 import Foundation
+import RepoFiles
 import XCTest
 
 @testable import ExecDriver
@@ -133,11 +134,8 @@ final class ExecCaptureFramesTests: XCTestCase {
 
   /// Catches documentation that drifts from the pairs. Every reason and its code are in a table row.
   func testTheDocumentationTableHoldsEveryPair() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent()
     let whole = try String(
-      contentsOf: root.appendingPathComponent("docs/scripting.md"), encoding: .utf8)
+      contentsOf: RepoFile.file("docs/scripting.md"), encoding: .utf8)
     let start = try XCTUnwrap(whole.range(of: "\n### Driver captures\n"), "the section is gone")
     let rest = whole[start.upperBound...]
     let docs = String(rest[..<(rest.range(of: "\n## ")?.lowerBound ?? rest.endIndex)])

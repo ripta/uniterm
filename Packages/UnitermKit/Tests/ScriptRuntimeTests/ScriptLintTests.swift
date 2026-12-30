@@ -1,5 +1,6 @@
 import CJanet
 import Foundation
+import RepoFiles
 import ScriptWire
 import XCTest
 
@@ -715,10 +716,7 @@ final class ScriptLintTests: XCTestCase {
   /// Catches the committed menu bar example drifting from what the lint accepts. The example is the
   /// file the user is told to run, so it declares what it uses and leaves nothing unused.
   func testTheCommittedMenuBarExampleLintsClean() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let example = root.appendingPathComponent("examples/menu-bar/menu-bar-icon.janet")
+    let example = RepoFile.file("examples/menu-bar/menu-bar-icon.janet")
 
     XCTAssertEqual(summary(findings(try String(contentsOf: example, encoding: .utf8))), [])
   }

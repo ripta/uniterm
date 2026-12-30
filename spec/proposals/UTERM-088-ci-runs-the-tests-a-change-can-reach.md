@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-23
-**Updated:** 2026-12-26
+**Updated:** 2026-12-30
 
 ## Impacts
 
@@ -65,8 +65,9 @@ Read from GitHub on 2026-12-23, over every attempt of the last 60 runs of `ci`: 
 Read again on 2026-12-26, over the last 60 runs: 30 of 106 package jobs and 54 of 159 UI shards on pull requests got no
 runner. So the chance per job has risen since. That day the mainline also gained a `rerun-unstarted` workflow. It
 reruns the jobs of a finished run when every failure is a job no runner took. On `main` it does so only while that
-commit is still the newest. An open pull request, "Use GetMac on attempt 5 when GitHub has no free Mac", would add a
-paid fallback for pull requests only.
+commit is still the newest. The change "Use GetMac on attempt 5 when GitHub has no free Mac" has since landed. It adds
+a paid fallback for pull requests only, and the label triggers. On 2026-12-30 the package held 153 targets, 56 of them
+test targets, and the UI tests 52 classes. Amended 2026-12-30; see Decision Log.
 
 So the wait is not a queue. It is the chance that a job gets no runner, paid once per macOS job, at 15 minutes and a
 rerun each time. Each job a run does not start removes one such chance. `swiftpm` gates the package and UI jobs, so a
@@ -283,6 +284,10 @@ cache by its key on 2026-12-26. A Linux job cannot name the macOS runner image, 
 
 **Decided by:** user, 2026-12-26
 
+**Pending override:** start `ghostty-offline` for a lost Ghostty cache only on a push to `main`. A pull request cannot
+save the cache that others read. With its proof already cached, the job starts and ends with nothing to do, which this
+decision's own aim argues against. Recommended by work-queue run.
+
 ### How a local run uses the selection
 
 **Decision:** `make test-changed` runs the selection, with the same script CI uses. `test-package-changed` and
@@ -420,9 +425,9 @@ None.
   build". That sentence becomes false. Mitigation: the Test Scope section changes with this proposal, and names the
   nightly run as the backstop.
 
-- **An open pull request edits the same CI files** — likelihood: high, impact: low.
-  "Use GetMac on attempt 5 when GitHub has no free Mac" makes `scripts/test-ci.sh` require three identical `runs-on`
-  lines, and this proposal changes which jobs exist. Mitigation: whichever lands second updates that check.
+- **The GetMac jobs choose their machine apart** — likelihood: low, impact: medium.
+  `scripts/test-ci.sh` requires three identical `runs-on` lines, and this proposal changes which jobs run. Mitigation:
+  the three jobs that could use GetMac stay three, and that check stays. Amended 2026-12-30; see Decision Log.
 
 No decision here is a one-way door. Reverting the change detection restores full runs on every pull request.
 
@@ -430,7 +435,7 @@ No decision here is a one-way door. Reverting the change detection restores full
 
 ### M1: Test-only changes run only what they touch
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 One selection script serves CI and local runs. The nightly run ships with it, so no subset ships without a backstop.
 
@@ -471,6 +476,44 @@ One selection script serves CI and local runs. The nightly run ships with it, so
 - `make test-ci` has a fixture case for each kind of change in the Motivation table
 - The recorded class times and the first-try measurement read only full runs
 - The Test Scope section of `CLAUDE.md` and the README describe what CI and local runs select
+
+**As built:**
+
+- One script chooses the tests, the macOS checks, and the jobs, for CI and for `make test-changed` alike. `make
+  test-ci` runs each selection case both ways, on a copy of the tree, and fails when the two answers differ.
+- It replaced the two earlier checks of what a change needs. The tested-tree check is gone with its fixtures.
+- Of the package's own code, only a change under its test folders narrows package tests. A source change runs every
+  package test until the next milestone. Declared reads and `Makefile` or `.github` changes narrow too.
+- A test support target whose code runs as the test bundle loads reaches every test target, so a change to it runs
+  every package test. A change to the smoke tests alone runs the inspector's tests, which build them.
+- There are two read helpers, one for the package tests and one for the UI tests, since the UI test bundle links no
+  package product.
+- The `full-pass` job's condition names a status function, so a job skipped inside the called workflow cannot skip it.
+  Nothing here can run it.
+- A name in a changed UI test file counts only when another file could use it. A test class's own members and private
+  names do not.
+- A subset is one package job, or two when it holds more than half of the test targets. No package test times are
+  recorded yet, so package jobs are not planned by time.
+- Test jobs of a run that is not full carry "subset" in their names. The class times, the first-try measurement, and
+  the waiting-evidence count read that.
+- One-job time, a stand-in: 291 seconds in the local test VM for one applet's package tests and UI classes
+  together, the data viewer's, from empty build folders and a warm Ghostty cache. That includes the VM's start. The UI
+  tests took 84 of them. The same selection with warm build folders took 176 seconds. A CI runner is slower, and the
+  sharing rule reads a recorded time that its figure replaces.
+- `lint` no longer runs the format check, so the script parse check can run on Linux. The private WebKit and path name
+  scans run on macOS as checks when they change, since their fixtures use macOS's bash.
+- Left to the user, since GitHub runs `schedule` and `workflow_run` only from the default branch and the run does not
+  write to GitHub:
+  - The nightly schedule fires, and a push does not cancel the run.
+  - The token permissions hold for writing the issue and for the `full-pass` check.
+  - The `ci/full` label exists, and adding it restarts CI.
+  - A job no runner took is rerun beside a failed job, one at a time, and its message is found on the attempt that
+    first listed it.
+  - No macOS job starts without work, and the Linux lookups hit the caches the macOS jobs save.
+  - A push to `main` rebuilds an evicted Ghostty cache.
+  - The one-job time on a real runner.
+  - `make lint check test-ci` passes on an Ubuntu runner. It was never run on one, since only macOS was available
+    here.
 
 ### M2: Package tests follow what a change can reach
 
@@ -561,6 +604,35 @@ The window is the first 14 finished nightly runs and the first 30 merged pull re
 - 2026-12-26: No ADR candidate. Every decision here is about CI and how tests run, not the app's architecture.
 - 2026-12-26: The user accepted the proposal.
 - 2026-12-26: Scheduled as UTERM-088 M1-M3 and UTERM-088 M4 in queue.md.
+- 2026-12-30 (run best guess): Stale facts outside the user's decisions were corrected. The Motivation said: "An open
+  pull request, "Use GetMac on attempt 5 when GitHub has no free Mac", would add a paid fallback for pull requests
+  only." That change had landed with its label triggers, so this work added none. The risk "An open pull request edits
+  the same CI files" (likelihood high, impact low) said the GetMac change "makes `scripts/test-ci.sh` require three
+  identical `runs-on` lines, and this proposal changes which jobs exist. Mitigation: whichever lands second updates
+  that check." The counts in "How package tests are chosen", 148 targets and 55 test targets, are the user's
+  decision's text and were left as written.
+- 2026-12-30 (run best guess): M1 narrows package tests only for changes under the package's test folders. Every
+  source change runs every package test until M2 records what selection saves.
+- 2026-12-30 (run best guess): The nightly run is a workflow of its own that calls the `ci` workflow, so one definition
+  holds the jobs. Its jobs no runner took are rerun all at once, or one at a time with `gh run rerun --job` beside a
+  failed job, up to 30 attempts. Its `full-pass` job is the record of a full pass. A full pass older than 36 hours is
+  overdue. The nightly run's one issue closes by itself only when it holds nothing but jobs that never ran.
+- 2026-12-30 (run best guess, override pending): `ghostty-offline` starts on any event when `main`'s Ghostty cache is
+  gone, as "How a selection maps onto CI jobs" says. The run recommends starting it for that cause only on a push, and
+  records that as a pending override for the user.
+- 2026-12-30 (run best guess): `fmt-check` stays on macOS with the Swift files as its inputs, since no matching Linux
+  formatter is shown. A due macOS check joins a package job, a UI job, the offline Ghostty job, or the SwiftPM
+  preparation job, in that order. It gets a package job of its own only when none of them starts.
+- 2026-12-30 (run best guess): The files known to reach no test are `docs/` except `scripting.md`, Markdown under
+  `spec/` and at the root, `Support/Branding`, `tart.pin`, `.rumdl.toml`, `.gitignore`, and `.swift-format`. The
+  scripts that run no test are listed by name. A declared read wins over both.
+- 2026-12-30 (run best guess): A UI selection starts one job for each 1800 seconds of recorded class time, up to three.
+- 2026-12-30 (run best guess): After the milestone's review, the plan errs further toward running more. A C or
+  Objective-C test support target with a constructor or a `+load` runs every package test. A change to the smoke tests
+  runs the inspector's tests. A UI test file that cannot be read, or a changed one that declares what no name stands
+  for, runs every UI class. A recipe line that gains or loses a prefix, or a special target that changes whether a
+  failure fails, counts as a difference. The nightly run is trusted only when this repository's schedule or a hand
+  start ran it from the nightly workflow file.
 
 ## References
 

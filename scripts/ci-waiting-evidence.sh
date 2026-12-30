@@ -69,13 +69,16 @@ pages() {
   done
 }
 
-# One line per app job of a run attempt: id, name, conclusion, start, and end.
+# One line per test job that ran in a run attempt: id, name, conclusion, start, and end. GitHub lists
+# a matrix job it skipped under the workflow's unexpanded name, so skipped jobs are left out. The
+# nightly run calls the ci workflow, so its jobs are named "full / app (0)".
 attempt_jobs() {
   local run="$1" attempt="$2" file="$cache/jobs-$1-$2.tsv"
 
   if [[ ! -f "$file" ]]; then
     "$gh" api "repos/$repo/actions/runs/$run/attempts/$attempt/jobs?per_page=100" --jq '
-      .jobs[] | select(.name | startswith("app (")) |
+      .jobs[] | select(.conclusion != "skipped") |
+      select(.name | split(" / ") | last | startswith("app (") or startswith("package (")) |
       [.id, .name, (.conclusion // "none"), .started_at, (.completed_at // "")] | @tsv' \
       >"$scratch/jobs" || fail "Could not list the jobs of run $run attempt $attempt."
     mv "$scratch/jobs" "$file"
@@ -129,17 +132,28 @@ verdict() {
 : >"$scratch/unread"
 : >"$scratch/remeasure"
 
+# The nightly run is where main's shards run. Only its own scheduled and hand-started runs are read.
 pages "repos/$repo/actions/runs?status=completed&created=%3E%3D$since" .workflow_runs \
-  '.workflow_runs[] | select(.name == "ci") |
+  '.workflow_runs[] | select(.name == "ci" or
+      (.name == "nightly" and (.event == "schedule" or .event == "workflow_dispatch"))) |
     "\(.id) \(.run_attempt) \(.event) \(.conclusion) \(.created_at)"' >"$scratch/runs"
 
 while read -r run attempts event run_conclusion created; do
   [[ -n "$run" ]] || continue
 
   ran_tests=0
+  subset=0
 
   for ((attempt = 1; attempt <= attempts; attempt++)); do
     while IFS=$'\t' read -r job name conclusion started _; do
+      # A subset's mark is on every test job, a run of package tests alone among them. Only the UI
+      # shards hold the watched test.
+      if [[ "$name" == *subset* ]]; then
+        subset=1
+      fi
+      if [[ "${name##* / }" != "app ("* ]]; then
+        continue
+      fi
       ran_tests=1
 
       # A rerun attempt lists the jobs it did not rerun again, with their first times.
@@ -170,9 +184,9 @@ while read -r run attempts event run_conclusion created; do
     done < <(attempt_jobs "$run" "$attempt")
   done
 
-  # A run that changed only documents skips the app jobs, and a cancelled run has no result. Neither
-  # says anything about a first try.
-  if [[ "$event" == pull_request && "$ran_tests" -eq 1 && "$created" > "$remeasure_since" ]] \
+  # A run that changed only documents skips the test jobs, and a cancelled run has no result. Neither
+  # says anything about a first try. A run of a subset is not one to measure with full runs.
+  if [[ "$event" == pull_request && "$ran_tests" -eq 1 && "$subset" -eq 0 && "$created" > "$remeasure_since" ]] \
     && [[ "$run_conclusion" == success || "$run_conclusion" == failure ]]; then
     echo "$run" >>"$scratch/remeasure"
   fi

@@ -17,8 +17,7 @@ import XCTest
 @MainActor
 final class ExecPaneUITests: UnitermUITestCase {
   private static var driverScript: String {
-    URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Packages/UnitermKit/Tests/ExecTestSupport/Fixtures/driver.pl").path
+    RepoFile.file("Packages/UnitermKit/Tests/ExecTestSupport/Fixtures/driver.pl").path
   }
 
   private static let command =

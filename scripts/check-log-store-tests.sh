@@ -8,6 +8,7 @@
 # a file named `*LogStoreTests.swift`, or in LogTestSupport. `make test-package` skips those classes
 # in its main run and runs them in a second `swift test` of their own. `make test-package-shard`
 # skips them in each half's main run, and runs them in a `swift test` of their own in one half.
+# `make test-package-planned` does the same for the targets CI's subsets name.
 #
 # Usage: scripts/check-log-store-tests.sh [root]
 # The optional root lets a test point the check at a scratch copy of the tree.
@@ -37,7 +38,7 @@ while IFS= read -r match; do
   fail "$file:$line reads the log store. Move the test into a *LogStoreTests.swift file."
 done < <(grep -rn "OSLogStore" "$ROOT/Packages/UnitermKit/Tests" --include='*.swift' 2>/dev/null || true)
 
-for target in test-package test-package-shard; do
+for target in test-package test-package-shard test-package-planned; do
   recipe="$(awk -v target="$target" '$0 ~ "^" target ":" { on = 1; next } on && /^[^\t]/ { exit } on { print }' "$ROOT/Makefile")"
   runs="$(grep -- "swift test" <<<"$recipe" || true)"
 

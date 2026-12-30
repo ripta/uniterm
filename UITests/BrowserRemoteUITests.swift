@@ -169,10 +169,8 @@ final class BrowserRemoteUITests: UnitermUITestCase {
   /// the record cannot be read. The macOS build this test runs on never decides, so a build the
   /// record does not list expects the same capabilities as one it does.
   private static func capabilitiesTheRecordPasses() -> Set<String>? {
-    let record = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .appendingPathComponent(
-        "Packages/UnitermKit/Sources/BrowserInspector/Resources/webkit-compatibility.json")
+    let record = RepoFile.file(
+      "Packages/UnitermKit/Sources/BrowserInspector/Resources/webkit-compatibility.json")
 
     guard let data = try? Data(contentsOf: record),
       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

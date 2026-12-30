@@ -1,5 +1,6 @@
 import AppletKit
 import Foundation
+import RepoFiles
 import SourceAccess
 import XCTest
 
@@ -143,11 +144,8 @@ final class ExecReadFramesTests: XCTestCase {
   /// Catches documentation that drifts from the frames. Every key the app writes, the request frame,
   /// and every refusal code are in the section.
   func testTheDocumentationNamesTheRequestTheEndedFrameAndTheRefusalCodes() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent()
     let whole = try String(
-      contentsOf: root.appendingPathComponent("docs/scripting.md"), encoding: .utf8)
+      contentsOf: RepoFile.file("docs/scripting.md"), encoding: .utf8)
     let start = try XCTUnwrap(whole.range(of: "\n### Driver read access\n"), "the section is gone")
     let rest = whole[start.upperBound...]
     let docs = String(rest[..<(rest.range(of: "\n## ")?.lowerBound ?? rest.endIndex)])

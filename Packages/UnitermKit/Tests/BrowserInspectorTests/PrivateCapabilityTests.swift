@@ -1,3 +1,4 @@
+import RepoFiles
 import WebKit
 import XCTest
 
@@ -592,9 +593,7 @@ final class PrivateCapabilityTests: XCTestCase {
   // MARK: The source digest
 
   private var moduleDirectory: URL {
-    URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Sources/BrowserInspector")
+    RepoFile.folder("Packages/UnitermKit/Sources/BrowserInspector")
   }
 
   private func digestInSwift() throws -> String {
@@ -633,13 +632,11 @@ final class PrivateCapabilityTests: XCTestCase {
 
   /// The script and the test compute the digest apart, so a mistake in one shows against the other.
   func testTheScriptAndTheTestComputeTheSameDigest() throws {
-    let root = moduleDirectory.deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
     let process = Process()
     let output = Pipe()
 
     process.executableURL = URL(fileURLWithPath: "/bin/bash")
-    process.arguments = [root.appendingPathComponent("scripts/adapter-digest.sh").path]
+    process.arguments = [RepoFile.file("scripts/adapter-digest.sh").path]
     process.standardOutput = output
 
     try process.run()
@@ -658,11 +655,8 @@ final class PrivateCapabilityTests: XCTestCase {
   /// carries copies of the selector table and the class names, and a method the code gained or
   /// changed must be in both.
   func testTheSignatureReportListsEverySelectorAndClassTheModuleNames() throws {
-    let root = moduleDirectory.deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
     let script = try String(
-      contentsOf: root.appendingPathComponent("scripts/private-webkit-signatures.sh"),
-      encoding: .utf8)
+      contentsOf: RepoFile.file("scripts/private-webkit-signatures.sh"), encoding: .utf8)
 
     func table(_ name: String) throws -> [String] {
       let start = try XCTUnwrap(script.range(of: "<<'\(name)'\n"), "no \(name) table")

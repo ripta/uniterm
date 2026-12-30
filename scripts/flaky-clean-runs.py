@@ -14,9 +14,9 @@ entry moves to Fixed after about 3N consecutive clean runs. The rules are in "Ru
 A run attempt counts only when its head descends from the fix on main. A pull request's runs from before the fix
 landed hold a copy of the fix with another SHA, so they are left out. That can only undercount.
 
-Each attempt of the CI workflow is judged from the logs of the jobs that ran the entry's tests: the package jobs for
-package tests, and the app shards for UI tests. A job a rerun carried from an earlier attempt counts only in the
-attempt that ran it. Attempts are ordered by when their last job finished.
+Each attempt of the CI and nightly workflows is judged from the logs of the jobs that ran the entry's tests: the
+package jobs for package tests, and the app shards for UI tests. A job a rerun carried from an earlier attempt
+counts only in the attempt that ran it. Attempts are ordered by when their last job finished.
 
 - Clean: every one of the entry's tests started and passed.
 - Neutral: none started, or only some started and each one passed. It neither counts nor breaks the streak.
@@ -231,7 +231,10 @@ def wants(job: dict, tests: list[tuple[str, str]]) -> bool:
     ui = any(cls.endswith("UITests") for cls, _ in tests)
     package = any(not cls.endswith("UITests") for cls, _ in tests)
 
-    return (package and job["name"].startswith("package")) or (ui and job["name"].startswith("app"))
+    # A shared job runs package tests in an app job, and its name says so.
+    runs_package = job["name"].split(" / ")[-1].startswith("package") or ", package" in job["name"]
+
+    return (package and runs_package) or (ui and job["name"].split(" / ")[-1].startswith("app"))
 
 
 def count(github: GitHub, entries: list[Entry]) -> None:
@@ -241,18 +244,29 @@ def count(github: GitHub, entries: list[Entry]) -> None:
         return
 
     since = min(entry.fix_date for entry in entries)[:10]
-    runs, page = [], 1
+    runs = []
 
-    while True:
-        listed = github.json(
-            f"repos/{github.repo}/actions/workflows/ci.yml/runs?created=>={since}&per_page=100&page={page}"
-        )["workflow_runs"]
-        runs += listed
+    # The nightly run is a CI attempt too. It has no list until the workflow is on main.
+    for workflow in ("ci.yml", "nightly.yml"):
+        page = 1
 
-        if len(listed) < 100:
-            break
+        while True:
+            data = github.raw(
+                f"repos/{github.repo}/actions/workflows/{workflow}/runs?created=>={since}&per_page=100&page={page}"
+            )
 
-        page += 1
+            if data is None:
+                if workflow == "ci.yml":
+                    raise Failure(f"GitHub did not list the runs of {workflow}.")
+                break
+
+            listed = json.loads(data)["workflow_runs"]
+            runs += listed
+
+            if len(listed) < 100:
+                break
+
+            page += 1
 
     attempts = []
 

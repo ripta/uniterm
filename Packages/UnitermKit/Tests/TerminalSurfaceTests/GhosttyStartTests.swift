@@ -1,5 +1,6 @@
 import AppKit
 import DirectoryTestSupport
+import RepoFiles
 import TerminalTestSupport
 import XCTest
 
@@ -266,11 +267,10 @@ final class GhosttyStartProbes: XCTestCase {
         at: directory.appending(path: name), withIntermediateDirectories: true)
     }
 
-    let packageRoot = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    resources = packageRoot.appending(path: "Frameworks/GhosttyResources/ghostty")
-    helper = packageRoot.deletingLastPathComponent().deletingLastPathComponent()
-      .appending(path: "Support/ghostty-bin", directoryHint: .isDirectory)
+    resources = RepoFile.generated(
+      "Packages/UnitermKit/Frameworks/GhosttyResources/ghostty",
+      from: ["ghostty.pin", "scripts/build-ghostty.sh", "ThirdParty/ghostty-patches"])
+    helper = RepoFile.folder("Support/ghostty-bin")
 
     pasteboard = NSPasteboard(name: NSPasteboard.Name("uniterm-test-\(UUID().uuidString)"))
     window = NSWindow(

@@ -668,8 +668,7 @@ final class MapViewerUITests: UnitermUITestCase {
   // MARK: Pins from a program
 
   private static var driverScript: String {
-    URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Packages/UnitermKit/Tests/ExecTestSupport/Fixtures/driver.pl").path
+    RepoFile.file("Packages/UnitermKit/Tests/ExecTestSupport/Fixtures/driver.pl").path
   }
 
   /// Plants an exec map as pane 1. With `beside`, a terminal pane 2 sits next to it, so closing the map

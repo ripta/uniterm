@@ -45,8 +45,9 @@ Commands:
   a logged-in desktop session and Accessibility permission for the terminal. The UI tests build into
   `.build/DerivedData-test`, so their test signing never reaches the app that `make build` leaves. `make test-ci` runs
   just the CI gating checks, without Xcode or Zig.
-- `make test-app-select UI_TESTS='...'` and `make test-package-select PACKAGE_TESTS='...'` run only the named tests.
-  See "Testing while iterating" below.
+- `make test-changed` runs the tests the uncommitted changes need, as CI chooses them. `make test-app-select
+  UI_TESTS='...'` and `make test-package-select PACKAGE_TESTS='...'` run only the named tests. See "Testing while
+  iterating" below.
 - `make fuzz` runs the table readers' fuzzer under the address sanitizer, in its own build folder. It tries
   `FUZZ_ITERATIONS` mutated inputs, 5000 by default. `make test-package` runs the same fuzzer at a small count. `make ci`
   does not run `make fuzz`.
@@ -55,30 +56,58 @@ Commands:
   patched source. Run it after a change to a patch and after a pin bump. `make ci` runs it.
 - `make ghostty-offline-check` proves that the pinned libghostty rebuilds with the network off. It takes about four
   minutes, and `make ci` runs it.
-- `make ci` runs every CI job. `make ci-package` runs what the two package jobs run, and `make ci-app` runs every UI
-  test. CI splits the UI tests into three shards that run in parallel. A failed shard reruns with
-  `make test-app-shard SHARD=n SHARDS=3`. CI splits the package tests into two halves by test target. A failed package
-  job reruns with `make ci-package-shard SHARD=n`.
+- `make ci` runs every CI job. `make ci-package` runs what the two package jobs of a full run do, and `make ci-app`
+  runs every UI test. A full run splits the UI tests into three shards. A failed shard reruns with
+  `make test-app-shard SHARD=n SHARDS=3`, plus `UI_CLASSES='...'` for a run of a subset. It splits the package tests
+  into two halves by test target. A failed half reruns with `make test-package-shard SHARD=n`, and a subset with
+  `make test-package-planned PACKAGE_TARGETS='...'`. The job's log names the values.
 - `make swiftpm-offline-check` proves that the Swift packages resolve and build with the network off. The versions come
   from the committed `Package.resolved` files and the sources from `.cache/swiftpm`. It takes under a minute, and
   `make ci` runs it. CI does not keep `.cache/swiftpm`, so a CI run fetches the packages once before the offline step.
 - `make help` lists every target.
 
-GitHub CI runs three kinds of macOS jobs side by side: `package` for the checks, helper sandbox tests, and package
-tests in two halves; `app` for the UI tests in three shards; and `ghostty-offline` for the offline Ghostty rebuild and
-the Ghostty patches' own tests. That job does its work only when no earlier run proved the same Ghostty inputs on the
-same runner image. Otherwise it ends in seconds. The required `ci` check passes only when all of them pass.
+### What CI runs
+
+A pull request runs only the tests its changed files can affect. The `changes` job plans the run with
+`scripts/ci-select.py`, and starts only the macOS jobs that have something to do. Its log and summary name the rule
+behind every test it chose.
+
+- Package tests follow the target graph in `Package.swift`. So far, of the package's own code only a change under
+  `Packages/UnitermKit/Tests/` is narrowed: it runs the test targets that depend on the changed target. A change to
+  package or app source runs every package test. A file that a test reads, and a change to the `Makefile` or
+  `.github/`, narrow too, as the items below say.
+- UI tests follow names. A change under `UITests/` runs the changed classes and every class that uses a name the
+  changed file declares, through helpers and the base class. A change to app source runs the whole UI suite, and so
+  does a test support target the app links.
+- A test reads a repo file only through `RepoFile`, with a literal path, so a change to that file runs it.
+  `make check` fails on any other way.
+- A change to the `Makefile` or `.github/` runs the tests of each kind of job whose recipes or steps it changes.
+- The manifest, the package pins, the Ghostty inputs, the scripts that run or choose tests, and any path the plan does
+  not recognize run everything. Markdown under `spec/` and at the root, most of `docs/`, and a few other files reach
+  no test.
+- The source scans, the script parse check, and the Linux part of `make test-ci` run on Linux for every change. The
+  macOS checks, such as `make fmt-check` and `make test-helper-sandbox`, run when their inputs change. They join a
+  macOS job that already starts.
+- A small package and UI selection shares one macOS job.
+- The `ci/full` label runs everything on a pull request, and holds until someone removes it. Manual runs of `ci` run
+  everything too.
+
+Once the `nightly` workflow is on `main`, it runs everything on `main`'s newest commit, and skips a commit that already passed in full. Start
+it by hand after a risky merge. A full pass is its `full-pass` check, which nothing else writes. It is the backstop for
+whatever a subset missed. When it fails, one issue named "The nightly full run of main failed" holds the failures, and
+each pull request's `ci` job warns while it is open, or when the last full pass is overdue. Whoever lands the fix, or
+the entry in `spec/flaky-tests.md`, closes the issue. A push to `main` runs no tests. It only saves the caches that pull
+requests read.
+
+The required `ci` check passes only when every job the plan named passed, and every other one was skipped. So a green
+`ci` check on a pull request does not mean every test passed.
 
 GitHub sometimes has no free Mac for a job. The `rerun-unstarted` workflow then reruns that job for free. On a PR whose
 author can write to this repo, attempt 5 uses GetMac's paid Macs instead, apart from `ghostty-offline`. Later attempts
 go back to GitHub's. Two labels change that for such a PR: `ci/no-fallback` never uses GetMac, and
 `ci/force-fallback` uses it from the first attempt. `ci/no-fallback` wins when a PR has both. Adding or removing any
-label starts CI again from the beginning, since a rerun does not see new labels.
-
-CI skips the macOS jobs when all changed files are root-level Markdown, Markdown under `spec/`, or the few CI files that
-`scripts/ci-changes.sh` names, which `make test-ci` covers on Linux. The lightweight `ci` check still reports a result.
-Markdown shipped in the app, such as files under `Licenses/`, still triggers the full build. Manual workflow runs always
-build fully. Missing comparison history also falls back to the full build.
+label starts CI again from the beginning, since a rerun does not see new labels. A nightly run's jobs are rerun even
+after `main` moves on, one at a time beside a job that failed.
 
 `ghostty.pin` records the Ghostty commit and the toolchain that built it. The build fails when the downloaded Zig does
 not match `ZIG_SHA256`, or when Xcode or the SDK differ from the pin. It also fails when the extracted Ghostty source does not
@@ -92,8 +121,22 @@ cache exists. `GHOSTTY_CACHE_DIR` names another cache.
 
 ### Testing while iterating
 
-The full UI suite takes about 60 minutes, and the package tests about 2. While iterating on a feature or a fix, run
-only the tests the change touches:
+The full UI suite takes about 60 minutes. While iterating on a feature or a fix, run only the tests the change
+touches. `make test-changed` chooses them the way CI does:
+
+```sh
+make test-changed DRY_RUN=1
+make test-changed
+make test-changed BASE=origin/main
+```
+
+It covers the uncommitted and untracked files, and `BASE` widens it to every change since its merge base with `HEAD`.
+It prints its range, what it leaves out, and the rule behind each test first. `test-package-changed` and
+`test-app-changed` run one kind. A plan that holds the full UI suite stops until `FULL_UI=1` asks for it. A change to
+app or package source plans that suite, so for one, name the UI classes yourself and run `make test-package-changed`.
+On a machine without Xcode, the package tests run in the VM.
+
+To name tests yourself:
 
 ```sh
 make test-app-select UI_TESTS='TabsUITests PaneTreeUITests/testCommandZLeavesAClosedPaneClosed'
@@ -104,8 +147,8 @@ make test-package-select PACKAGE_TESTS='LayoutStoreTests'
 filters. Each name becomes its own `--filter`. Both targets fail when their list is empty, so a partial run never
 stands in for a full one.
 
-Pick the classes from what the diff touches, plus any new test. Run the full `make test-app` and `make test-package`
-before calling the work done. Run them earlier when a change touches shared UI test helpers or app-wide code.
+Once the `nightly` workflow is on `main`, it is the backstop for what a selection misses. Until then, run what a
+subset skips yourself.
 
 ### Where UI tests run
 

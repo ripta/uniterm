@@ -475,8 +475,11 @@ let package = Package(
         "MapViewerApplet", "CanvasApplet", "FileExplorerApplet",
         "ImageViewerApplet", "TextViewerApplet", "QuestionsApplet", "DefaultsTestSupport",
         "TerminalSurface", "Theme", "RoutingTestSupport",
-        "SourceAccess", "ControllerPackage",
+        "SourceAccess", "ControllerPackage", "RepoFiles",
       ]),
+    // How a package test reaches a file of the repo. CI reads the paths passed to it, to choose the
+    // tests a change to one of those files runs.
+    .target(name: "RepoFiles", path: "Tests/RepoFiles"),
     // Ends a test process whose `swift test` is gone, so a hung test cannot outlive a cancelled
     // run. Every test target links into one bundle, so one test target's dependency guards all.
     .target(name: "TestProcessGuard", path: "Tests/TestProcessGuard"),
@@ -537,7 +540,9 @@ let package = Package(
     // the environment a terminal's child saw.
     .target(
       name: "TerminalTestSupport",
-      dependencies: ["ChildGuardWire", "DirectoryTestSupport", "TerminalSurface", "Theme"],
+      dependencies: [
+        "ChildGuardWire", "DirectoryTestSupport", "TerminalSurface", "Theme", "RepoFiles",
+      ],
       path: "Tests/TerminalTestSupport"),
     // Reads this test process's own entries back from the unified log. Only the `*LogStoreTests`
     // classes use it, and `make test-package` runs them in a test process of their own.
@@ -644,7 +649,7 @@ let package = Package(
     .testTarget(name: "BrowserModelTests", dependencies: ["BrowserModel", "LogTestSupport"]),
     .testTarget(
       name: "EasyListConversionTests",
-      dependencies: ["EasyListConversion", "BrowserModel", "ListWire"]),
+      dependencies: ["EasyListConversion", "BrowserModel", "ListWire", "RepoFiles"]),
     .testTarget(name: "ListWireTests", dependencies: ["ListWire", "TableTestSupport"]),
     .testTarget(
       name: "ListConvertingTests",
@@ -681,10 +686,11 @@ let package = Package(
         "DirectoryTestSupport", "Preferences", "ProcessInspection", "ProcessTestSupport",
         "StatusKit", "Theme", "HelperHost", "ListWire", "ListConverterHelper", "EasyListConversion",
         "BrowserTestSupport", "AppletTestSupport", "LogTestSupport", "LookupWire", "SourceAccess",
+        "RepoFiles",
       ]),
     .testTarget(
       name: "BrowserInspectorTests",
-      dependencies: ["BrowserInspector", "BrowserModel", "BrowserTestSupport"]),
+      dependencies: ["BrowserInspector", "BrowserModel", "BrowserTestSupport", "RepoFiles"]),
     // The behavioral drivers that record a passing build in the compatibility record. They run real
     // web views against the private module, so `make test-package` skips them and
     // `make test-webkit-smoke` runs them. Only that run writes the record.
@@ -711,7 +717,7 @@ let package = Package(
         "HelperHost", "SourceAccess", "FileWatching", "FileWatchingTestSupport",
         "BrowserApplet", "AppletKit", "StatusKit", "Theme", "AppletTestSupport",
         "DocumentTestSupport", "TableTestSupport", "BrowserTestSupport", "ProcessTestSupport",
-        "LookupWire",
+        "LookupWire", "RepoFiles",
       ]),
     .testTarget(name: "ScriptWireTests", dependencies: ["ScriptWire", "TableTestSupport"]),
     // Holds the shim's reply reader against crafted bytes, so it reaches the Janet C target. The
@@ -721,7 +727,7 @@ let package = Package(
       dependencies: [
         "ScriptRuntime", "ScriptWire", "CJanet", "ControllerPackage", "ControllerTestSupport",
         "SourceAccess", "AppletKit", "TextViewerModel", "TextViewerApplet", "CanvasApplet",
-        "CanvasModel",
+        "CanvasModel", "RepoFiles",
       ]),
     .testTarget(
       name: "ScriptHostTests",
@@ -730,6 +736,7 @@ let package = Package(
         "FileRouting", "Preferences", "ProcessInspection", "ProcessTestSupport", "ScriptHost",
         "ScriptWire", "ScriptHelper", "ScriptTestSupport", "SourceAccess", "StatusKit",
         "DefaultsTestSupport", "LogTestSupport", "DocumentWire", "SourceTestSupport", "LookupWire",
+        "RepoFiles",
       ],
       resources: [.copy("Fixtures")]),
     .testTarget(
@@ -750,14 +757,14 @@ let package = Package(
       name: "AppletKitTests",
       dependencies: [
         "DirectoryTestSupport", "AppletKit", "AppletTestSupport", "AppletFixtures", "SourceAccess",
-        "SourceTestSupport",
+        "SourceTestSupport", "RepoFiles",
       ]),
     .testTarget(
       name: "ExecDriverTests",
       dependencies: [
         "ExecDriver", "AppletKit", "AppletFixtures", "ChildGuardWire", "ControllerPackage",
         "SourceAccess", "StatusKit", "TableTestSupport", "ExecTestSupport", "ProcessInspection",
-        "ProcessTestSupport", "SourceTestSupport",
+        "ProcessTestSupport", "SourceTestSupport", "RepoFiles",
       ]),
     .testTarget(
       name: "LayoutKitTests", dependencies: ["LayoutKit", "AppletKit", "PaneModel", "SourceAccess"]),
@@ -778,7 +785,7 @@ let package = Package(
       name: "TerminalSurfaceTests",
       dependencies: [
         "ChildGuardWire", "DirectoryTestSupport", "FileCallProbe", "TerminalSurface", "Theme",
-        "ProcessInspection", "ProcessTestSupport", "TerminalTestSupport",
+        "ProcessInspection", "ProcessTestSupport", "TerminalTestSupport", "RepoFiles",
       ]),
     .testTarget(
       name: "WindowKitTests",
@@ -795,11 +802,11 @@ let package = Package(
         "MapViewerApplet", "ImageViewerApplet", "BrowserApplet", "BrowserModel",
         "BrowserTestSupport", "DataViewerApplet",
         // An exec driver's image pane decodes through the unsandboxed helper built beside the tests.
-        "HelperHost", "ImageTestSupport", "ImageDecoderHelper", "ImageViewerModel",
+        "ImageTestSupport", "ImageDecoderHelper",
         "QuestionForm",
         "QuestionsApplet", "DefaultsTestSupport", "ProcessTestSupport", "ProcessInspection",
         "AppletTestSupport", "ControllerTestSupport", "ExecNativeFixture", "ExecInterpreterFixture",
-        "CanvasApplet", "FileExplorerApplet",
+        "CanvasApplet", "FileExplorerApplet", "RepoFiles",
       ]),
   ],
   swiftLanguageModes: [.v6],

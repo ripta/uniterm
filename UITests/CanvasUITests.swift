@@ -694,8 +694,7 @@ final class CanvasUITests: UnitermUITestCase {
 /// save panel an export asks through.
 extension UnitermUITestCase {
   private static var canvasDriverScript: String {
-    URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Packages/UnitermKit/Tests/ExecTestSupport/Fixtures/driver.pl").path
+    RepoFile.file("Packages/UnitermKit/Tests/ExecTestSupport/Fixtures/driver.pl").path
   }
 
   /// Plants one window whose first pane is an empty canvas with a driver that sends `messages`,

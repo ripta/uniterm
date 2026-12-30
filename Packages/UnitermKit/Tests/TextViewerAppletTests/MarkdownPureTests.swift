@@ -1,5 +1,6 @@
 import CryptoKit
 import DocumentWire
+import RepoFiles
 import XCTest
 
 @testable import TextViewerApplet
@@ -145,15 +146,9 @@ final class MarkdownPureTests: XCTestCase {
 
   // MARK: Pins
 
-  private var repositoryRoot: URL {
-    URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-  }
-
   private func pin() throws -> [String: String] {
     let text = try String(
-      contentsOf: repositoryRoot.appendingPathComponent("web-assets.pin"), encoding: .utf8)
+      contentsOf: RepoFile.file("web-assets.pin"), encoding: .utf8)
     var values: [String: String] = [:]
 
     for line in text.split(separator: "\n") where !line.hasPrefix("#") {
@@ -166,8 +161,8 @@ final class MarkdownPureTests: XCTestCase {
   }
 
   private func hash(of file: String) throws -> String {
-    let url = repositoryRoot.appendingPathComponent(
-      "Packages/UnitermKit/Sources/TextViewerApplet/Resources/web/\(file)")
+    let url = RepoFile.folder("Packages/UnitermKit/Sources/TextViewerApplet/Resources/web")
+      .appendingPathComponent(file)
     let data = try Data(contentsOf: url)
 
     return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()

@@ -1,0 +1,63 @@
+name: nightly
+
+# A pull request runs a subset of the tests, so this runs all of them on main's newest commit. It is
+# also run by hand, such as after a risky merge. It has a concurrency group of its own, so a push
+# never cancels it. rerun-unstarted.yml reruns its jobs that no runner took, and reports a failure in
+# one issue once the reruns stop.
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  # A commit that already passed in full needs no second run.
+  decide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: read
+      contents: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look for an earlier full pass of this commit
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+          HEAD_REF: ${{ github.ref }}
+        run: make ci-nightly-decide
+
+  # Every job of the ci workflow, with no selection.
+  full:
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+
+  # The record of a full pass. Only this workflow has this job, so a run of a subset never writes it,
+  # and neither does a full run of a pull request. The job's own check run on the commit is the record.
+  full-pass:
+    needs: [decide, full]
+    # A status function keeps a job skipped inside the called workflow from skipping this one.
+    if: ${{ !cancelled() && needs.full.result == 'success' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo "Every test and check passed on this commit."

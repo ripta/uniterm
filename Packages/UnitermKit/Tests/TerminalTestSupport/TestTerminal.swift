@@ -1,5 +1,6 @@
 import AppKit
 import ChildGuardWire
+import RepoFiles
 import TerminalSurface
 import Theme
 
@@ -14,16 +15,13 @@ import Theme
 /// own starts libghostty itself, with the options it checks, so nothing here runs before it.
 @MainActor
 public enum TestTerminal {
-  /// The package's root folder.
-  public static let package = URL(fileURLWithPath: #filePath)
-    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-
   /// Ghostty's resources, which `make build` puts beside the GhosttyKit framework.
-  public static let resources = package.appending(path: "Frameworks/GhosttyResources/ghostty")
+  public static let resources = RepoFile.generated(
+    "Packages/UnitermKit/Frameworks/GhosttyResources/ghostty",
+    from: ["ghostty.pin", "scripts/build-ghostty.sh", "ThirdParty/ghostty-patches"])
 
   /// The folder that holds uniterm's `ghostty` helper.
-  public static let helper = package.deletingLastPathComponent().deletingLastPathComponent()
-    .appending(path: "Support/ghostty-bin", directoryHint: .isDirectory)
+  public static let helper = RepoFile.folder("Support/ghostty-bin")
 
   /// libghostty's start for this test process.
   public static func start() throws -> TerminalEngineStart {

@@ -5,7 +5,8 @@
 
 It reads the latest attempt of each app shard job in the run with gh, and takes each class's time
 from XCTest's "Test Suite 'Class' passed at" line and the "Executed" line after it. It refuses a run
-whose app jobs did not all pass, since a failed or cut-off shard under-reports its classes.
+whose app jobs did not all pass, since a failed or cut-off shard under-reports its classes, and a run
+of a subset, which names only the classes a change reached.
 """
 
 import argparse
@@ -31,10 +32,18 @@ def main():
     jobs = json.loads(
         gh("api", f"repos/{options.repo}/actions/runs/{options.run}/jobs?filter=latest&per_page=100")
     )["jobs"]
-    shards = [job for job in jobs if job["name"].startswith("app")]
+    # The nightly run calls the ci workflow, so its jobs are named "full / app (0)". A skipped job
+    # ran nothing.
+    shards = [
+        job for job in jobs if job["name"].split(" / ")[-1].startswith("app") and job["conclusion"] != "skipped"
+    ]
 
     if not shards:
         sys.exit(f"error: run {options.run} has no app jobs")
+
+    # The CI plan marks every test job of a run that is not a full one.
+    if any("subset" in job["name"] for job in jobs):
+        sys.exit(f"error: run {options.run} ran a subset of the tests, so it does not time every class")
 
     unfinished = [job["name"] for job in shards if job["conclusion"] != "success"]
     if unfinished:

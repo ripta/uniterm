@@ -1,65 +1,647 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Real Git history exercises classification and the final status gate, not GitHub's scheduler.
+# Real Git history exercises the test selection and the final status gate, not GitHub's scheduler.
 root="$(cd "$(dirname "$0")/.." && pwd)"
 scratch="$(mktemp -d)"
 trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
-repo="$scratch/repo"
 
 # The UI runner's fixtures keep their record of reached apps here, so the user's real record neither
 # refuses them nor takes their entries.
 export UNITERM_UI_RECORD_DIR="$scratch/ui-run-record"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-git init --quiet "$repo"
-git -C "$repo" config user.name "CI fixture"
-git -C "$repo" config user.email "ci-fixture@example.invalid"
-git -C "$repo" config commit.gpgsign false
-mkdir -p "$repo/spec/proposals" "$repo/App" "$repo/Licenses"
 
-commit_fixture() {
-  local path
-  for path in "$@"; do
-    if [[ -e "$repo/$path" ]]; then
-      git -C "$repo" add -- "$path" || return
-    fi
-  done
-  git -C "$repo" -c core.hooksPath=/dev/null commit --quiet -m "Fixture" -- "$@" || return
-  git -C "$repo" rev-parse HEAD
+# CI runs this from make with variables on its command line, which the fixtures' own make runs must not
+# take as theirs.
+unset MAKEFLAGS MFLAGS MAKELEVEL MAKEOVERRIDES
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+
+# The test selection runs against a copy of this tree, so each case changes real files and reads the
+# real targets, classes, and recipes. Every case selects the change twice, as `make test-changed` does
+# from the working tree and as CI does from a commit, and holds the two to the same answer.
+sel="$scratch/select"
+mkdir -p "$sel"
+(cd "$root" && git ls-files -coz --exclude-standard | while IFS= read -r -d '' path; do
+  if [[ "$path" != .claude/* && (-e "$path" || -L "$path") ]]; then
+    printf '%s\0' "$path"
+  fi
+done | xargs -0 tar -cf -) | tar -xf - -C "$sel"
+git init --quiet "$sel"
+git -C "$sel" config user.name "CI fixture"
+git -C "$sel" config user.email "ci-fixture@example.invalid"
+git -C "$sel" config commit.gpgsign false
+git -C "$sel" add -A
+git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Base"
+sel_base="$(git -C "$sel" rev-parse HEAD)"
+
+# What a plan selects, as {package, ui}: "all", or the sorted names.
+ci_selected='
+  def names: [.[] | split(" ")[] | select(. != "")] | unique;
+  { package: (((if $plan.package then $package.include else [] end) + (if $plan.app then $app.include else [] end)) as $jobs
+      | if ($plan.package or $plan.app) | not then []
+        elif any($jobs[]; .tests == "shard") then "all"
+        else [$jobs[] | .targets] | names end),
+    ui: (if $plan.app | not then []
+      elif any($app.include[]; .classes == "") then "all"
+      else [$app.include[].classes] | names end),
+    checks: ([((if $plan.package then $package.include else [] end) + (if $plan.app then $app.include else [] end))[]
+        | .checks_before, .checks_after] + $elsewhere | names) }'
+local_selected='{ package: (if .package_all then "all" else .package end), ui: (if .ui_all then "all" else .ui end),
+  checks: (.checks | unique) }'
+
+sel_reset() {
+  git -C "$sel" reset --quiet --hard "$sel_base"
+  git -C "$sel" clean --quiet -fd
 }
 
-expect_changes() {
-  local name="$1" event="$2" base="$3" head="$4" expected="$5" actual
-  : >"$scratch/output"
-  (
-    cd "$repo"
-    GITHUB_EVENT_NAME="$event" BASE_SHA="$base" HEAD_SHA="$head" \
-      GITHUB_OUTPUT="$scratch/output" bash "$root/scripts/ci-changes.sh" >"$scratch/log" 2>&1
-  )
-  IFS= read -r actual <"$scratch/output"
-  if [[ "$actual" != "build_required=$expected" ]]; then
-    echo "FAIL: $name: expected $expected, got $actual" >&2
-    cat "$scratch/log" >&2
-    exit 1
+output_of() {
+  sed -n "s/^$1=//p" "$sel.output"
+}
+
+# Plans a CI run of the commit at HEAD. Arguments override the pull request's environment.
+ci_plan() {
+  : >"$sel.output"
+  env -u GITHUB_STEP_SUMMARY CI_SELECT_ROOT="$sel" GITHUB_EVENT_NAME=pull_request BASE_SHA="$sel_base" \
+    HEAD_SHA="$(git -C "$sel" rev-parse HEAD)" PR_NUMBER= PR_LABELS= SWIFTPM_HIT=true GHOSTTY_HIT=true \
+    GITHUB_OUTPUT="$sel.output" "$@" python3 "$root/scripts/ci-select.py" ci >"$sel.log" 2>&1
+}
+
+select_fail() {
+  echo "FAIL: $1" >&2
+  cat "$sel.log" "$sel.local" 2>/dev/null >&2
+  exit 1
+}
+
+# Arguments: a name, a shell command that changes the copy, and a jq filter that must hold of the local
+# selection.
+select_case() {
+  local name="$1" change="$2" filter="$3" from_local from_ci
+  sel_reset
+  (cd "$sel" && eval "$change")
+  CI_SELECT_ROOT="$sel" python3 "$root/scripts/ci-select.py" local --dry-run --json "$sel.json" \
+    >"$sel.local" 2>&1 || select_fail "$name: the local plan failed"
+  jq -e "$filter" "$sel.json" >/dev/null || select_fail "$name: the selection does not satisfy $filter: $(cat "$sel.json")"
+
+  git -C "$sel" add -A
+  git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Change"
+  ci_plan || select_fail "$name: the CI plan failed"
+  from_local="$(jq -cS "$local_selected" "$sel.json")"
+  from_ci="$(jq -ncS --argjson plan "$(output_of plan)" --argjson package "$(output_of package_matrix)" \
+    --argjson app "$(output_of app_matrix)" \
+    --argjson elsewhere "$(sed -nE 's/^(ghostty|swiftpm)_checks_[a-z]*=//p' "$sel.output" | jq -Rsc 'split("\n")')" \
+    "$ci_selected")"
+  [[ "$from_local" == "$from_ci" ]] || select_fail "$name: locally $from_local, and in CI $from_ci"
+  echo "PASS: $name"
+}
+
+# Holds a jq filter to the outputs of the CI plan select_case just made.
+expect_plan() {
+  local name="$1" filter="$2"
+  jq -ne --argjson plan "$(output_of plan)" --argjson package "$(output_of package_matrix)" \
+    --argjson app "$(output_of app_matrix)" --arg ghostty_before "$(output_of ghostty_checks_before)" "$filter" \
+    >/dev/null || select_fail "$name: the plan does not satisfy $filter: $(cat "$sel.output")"
+  echo "PASS: $name"
+}
+
+swift_change() {
+  printf '\n// changed\n' >>"$1"
+}
+
+other_change() {
+  printf '\n# changed\n' >>"$1"
+}
+
+nothing='.package == [] and .ui == [] and (.package_all | not) and (.ui_all | not)'
+all='.package_all and .ui_all'
+tests=Packages/UnitermKit/Tests
+
+# The kinds of change that the last merged pull requests made.
+select_case "Markdown under spec/ or at the root runs nothing" \
+  'other_change README.md; other_change spec/proposals/queue.md' "$nothing and .checks == []"
+expect_plan "a documentation change starts no macOS job" \
+  '$plan.package == false and $plan.app == false and $plan.swiftpm == false and $plan.ghostty_offline == false'
+
+select_case "package tests alone run their dependents and no UI job" \
+  "swift_change \$(ls $tests/AtomicFileTests/*.swift | head -1); other_change README.md" \
+  '.package == ["AtomicFileTests"] and .ui == [] and (.ui_all | not)'
+expect_plan "a package test change starts one package job, marked as a subset" \
+  '$plan.app == false and ($package.include | length) == 1 and $package.include[0].label == "0, subset"
+    and $package.include[0].tests == "planned" and ($plan.full | not)'
+
+select_case "a test support target runs every test target that depends on it" \
+  "swift_change \$(ls $tests/TerminalTestSupport/*.swift | head -1)" \
+  '.package == ["ReplAppletTests","TerminalSurfaceTests"] and .ui == []'
+
+select_case "UI test class files alone run those classes and no package test" \
+  'swift_change UITests/TabsUITests.swift' '.ui == ["TabsUITests"] and .package == [] and (.package_all | not)'
+expect_plan "a UI class change starts one UI job" \
+  '$plan.package == false and ($app.include | length) == 1 and $app.include[0].classes == "TabsUITests"'
+
+select_case "a CI script that runs no test adds none" \
+  'other_change scripts/ci-result.sh; other_change scripts/check-ui-wheel.sh; other_change scripts/test-ci.sh' \
+  "$nothing and (.checks | index(\"test-ci\"))"
+expect_plan "a due macOS check with no test job gets a job of its own" \
+  '$plan.package and ($package.include | length) == 1 and $package.include[0].tests == ""
+    and ($package.include[0].checks_before | contains("test-ci")) and ($plan.app | not)'
+
+select_case "tests and CI files together run a subset" \
+  "other_change scripts/ci-result.sh; swift_change \$(ls $tests/ThemeTests/*.swift | head -1); swift_change UITests/TabsUITests.swift" \
+  '.package == ["ThemeTests"] and .ui == ["TabsUITests"]'
+expect_plan "a small package and UI selection shares one UI job" \
+  '($plan.package | not) and ($app.include | length) == 1 and $app.include[0].targets == "ThemeTests"
+    and $app.include[0].label == "0, package, subset" and ($app.include[0].checks_before | contains("fmt-check"))'
+
+select_case "app source runs everything" 'swift_change App/AppDelegate.swift; other_change README.md' "$all"
+expect_plan "a full selection starts two package jobs and three shards, with no subset mark" \
+  '$plan.full and ([$package.include[].label] == ["0","1"]) and ([$app.include[].label] == ["0","1","2"])
+    and $plan.ghostty_offline == false'
+select_case "package source runs everything" \
+  "swift_change \$(ls Packages/UnitermKit/Sources/WindowKit/*.swift | head -1)" "$all"
+
+select_case "a wide package test change runs most test targets" \
+  "for support in AppletTestSupport SourceTestSupport TableTestSupport FileWatchingTestSupport; do swift_change \$(ls $tests/\$support/*.swift | head -1); done" \
+  '(.package | length) * 2 > 55 and .ui == []'
+expect_plan "a selection of more than half the test targets takes two package jobs" \
+  '($package.include | length) == 2 and ([$package.include[].label] == ["0, subset", "1, subset"])
+    and all($package.include[]; .tests == "planned" and .targets != "")'
+expect_plan "the log store tests run in one job of a split selection" \
+  '[$package.include[].log_store] == ["1", ""]'
+select_case "a helper many classes use takes more than one UI job by their recorded times" \
+  'swift_change UITests/BrowserFixtureServer.swift' '(.ui | length) > 3 and (.ui_all | not)'
+expect_plan "the UI jobs of a selection split its classes, and never outnumber three" \
+  '($app.include | length) <= 3 and ([$app.include[].shards] | unique) == [$app.include | length]'
+
+select_case "a change to a constructor every test process runs, runs every package test" \
+  "other_change $tests/TestProcessGuard/TestProcessGuard.c" '.package_all and .ui == []'
+select_case "a change to a constructor in an Objective-C support target runs every package test" \
+  "other_change $tests/TestWindowAnimations/TestWindowAnimations.m" '.package_all and .ui == []'
+select_case "a change to the smoke tests builds the test bundle" \
+  "swift_change \$(ls $tests/BrowserInspectorSmokeTests/*.swift | head -1)" \
+  '.package == ["BrowserInspectorTests"] and .ui == []'
+
+# The helper sandbox check follows each helper's imports, in any form, and the tests it runs.
+select_case "a deleted helper sandbox test runs the helper sandbox check" \
+  "rm $tests/LookupServingTests/LookupHelperSandboxTests.swift" '.checks | index("test-helper-sandbox")'
+
+# Each case below starts from a changed base, so the change under test is the only one.
+rebase_sel() {
+  sel_reset
+  (cd "$sel" && eval "$1")
+  git -C "$sel" add -A
+  git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Another base"
+  sel_base="$(git -C "$sel" rev-parse HEAD)"
+}
+true_base="$sel_base"
+
+rebase_sel 'python3 - <<\PY
+import re
+path = "Helpers/ImageDecoder/main.swift"
+text = open(path).read()
+changed = re.sub(r"^import ImageDecoding$", "@preconcurrency internal import ImageDecoding", text, flags=re.M)
+assert changed != text
+open(path, "w").write(changed)
+PY'
+select_case "a helper's import with an attribute and an access level still counts" \
+  "swift_change \$(ls Packages/UnitermKit/Sources/ImageDecoding/*.swift | head -1)" '.checks | index("test-helper-sandbox")'
+sel_base="$true_base"
+rebase_sel 'printf "import\n  Foundation\n" >>Helpers/ImageDecoder/main.swift'
+select_case "a helper import that cannot be read makes the sandbox check due" \
+  'other_change README.md' '.checks | index("test-helper-sandbox")'
+sel_base="$true_base"
+
+rebase_sel 'printf "}\n" >>UITests/TabsUITests.swift'
+select_case "an unreadable UITests file that did not change still runs every class" \
+  "other_change $tests/ExecTestSupport/Fixtures/driver.pl" '.ui_all'
+sel_base="$true_base"
+
+# A changed UITests file that declares what the plan cannot name runs every class. Each form is added
+# to a helper that one class then calls.
+helper=UITests/ZzHelper.swift
+rebase_sel "printf 'import XCTest\n\nfinal class AaaUITests: UnitermUITestCase {\n  func testA() {\n    zzHelper()\n    _ = zzSecond + 1 <~> 2\n    zzTwo()\n    zzAttribute()\n    _ = app.zzCenter\n  }\n}\n' >UITests/AaaUITests.swift; printf 'import XCTest\n\nlet zzUnused = 0\n' >$helper"
+declares() {
+  printf 'import XCTest\n\n%s\n' "$1" >"$helper"
+}
+select_case "a leaf class extended in another file selects it" \
+  "declares 'extension AaaUITests {
+  func zzHelper() {}
+}'" '.ui == ["AaaUITests"]'
+select_case "a one-line extension selects its users" \
+  "declares 'extension XCUIElement { var zzCenter: Int { 1 } }'" '.ui == ["AaaUITests"]'
+select_case "a second name of one declaration selects its users" \
+  "declares 'let zzFirst = 1, zzSecond = 2'" '.ui == ["AaaUITests"]'
+select_case "a declaration after an attribute with parentheses selects its users" \
+  "declares '@available(*, deprecated, message: String(\"x\")) func zzAttribute() {}'" '.ui == ["AaaUITests"]'
+select_case "two functions on one line select their users" \
+  "declares 'func zzOne() {}; func zzTwo() {}'" '.ui == ["AaaUITests"]'
+select_case "a regex literal holding a brace is read, and does not run every class" \
+  "declares 'let zzSecond = /\\{/'" '.ui == ["AaaUITests"]'
+select_case "an operator function runs every class" \
+  "declares 'func <~> (a: Int, b: Int) -> Int { a }'" '.ui_all'
+select_case "a declaration the plan cannot name runs every class" \
+  "declares 'extension XCUIElement: @retroactive Error {}'" '.ui_all'
+sel_base="$true_base"
+
+# UI tests follow the names a changed file declares.
+select_case "a class runs with every class that uses a name its file declares" \
+  'swift_change UITests/CanvasUITests.swift' '.ui == ["CanvasUITests","CommandPaletteUITests"]'
+select_case "a change to appears runs every UI class" \
+  'sed -i.bak "s/func appears(/func appears(_ unused: Int = 0, /" UITests/UITestWaiting.swift; rm UITests/UITestWaiting.swift.bak' \
+  '.ui_all'
+select_case "a name removed from a helper still selects the classes that used it" \
+  'printf "import XCTest\nlet nothingUsesThis = 0\n" >UITests/CommandStripeLabels.swift' \
+  '.ui == ["CommandMarksUITests","LayoutUITests","TabsUITests"]'
+select_case "a deleted helper still selects the classes that used it" \
+  'rm UITests/CommandStripeLabels.swift' '.ui == ["CommandMarksUITests","LayoutUITests","TabsUITests"]'
+select_case "a class file whose names no other file can use runs that class alone" \
+  'swift_change UITests/FormLayoutUITests.swift' '.ui == ["FormLayoutUITests"]'
+select_case "InputRecordingProofTest runs its class" \
+  'swift_change UITests/InputRecordingProofTest.swift' '.ui == ["InputRecordingProofTest"]'
+select_case "a UITests file that cannot be read runs every class" \
+  'printf "}\n" >>UITests/TabsUITests.swift' '.ui_all'
+select_case "a UITests file that is not Swift runs every class" \
+  'echo x >UITests/fixture.json' '.ui_all'
+
+# Declared reads.
+select_case "the exec driver runs the UI classes and the package tests that run it" \
+  "other_change $tests/ExecTestSupport/Fixtures/driver.pl" \
+  '.ui == ["CanvasUITests","CommandPaletteUITests","ExecPaneUITests","MapViewerUITests"]
+    and (.package | index("ExecDriverTests") and index("WindowKitTests"))'
+select_case "a UI test file that a package test reads runs that test" \
+  'swift_change UITests/TextViewerUITests.swift' '.ui == ["TextViewerUITests"] and .package == ["WindowKitTests"]'
+select_case "a declared read wins over the files known to reach no test" \
+  'other_change docs/scripting.md' '.package == ["ExecDriverTests","WindowKitTests"] and .ui == []'
+select_case "a folder a test declares runs it for a new file in it" \
+  'echo x >examples/presenter/new.txt' '.package == ["ScriptRuntimeTests"] and .ui == []'
+select_case "a generated read is declared by its inputs" \
+  'other_change starter-list.pin' '.package == ["BrowserAppletTests","EasyListConversionTests"]'
+
+select_case "a test support target the app links runs the UI suite" \
+  "swift_change \$(ls $tests/AppletFixtures/*.swift | head -1)" '.ui_all and (.package_all | not)'
+select_case "a path the selection does not recognize runs everything" 'echo x >mystery.txt' "$all"
+select_case "a change to the selection itself runs everything" 'other_change scripts/ci-select.py' "$all"
+select_case "a change to the class times runs everything" 'other_change scripts/ui-test-class-times.txt' "$all"
+select_case "a script that runs the tests runs everything" 'other_change scripts/run-swift-tests.sh' "$all"
+select_case "the package manifest runs everything" 'swift_change Packages/UnitermKit/Package.swift' "$all"
+select_case "a Ghostty patch runs everything" \
+  'other_change $(ls ThirdParty/ghostty-patches/*.patch | head -1)' "$all"
+expect_plan "a changed proof input starts the offline Ghostty job" '$plan.ghostty_offline'
+select_case "the files known to reach no test run none" \
+  'other_change tart.pin; other_change .gitignore; other_change .rumdl.toml; other_change docs/glossary.md; echo x >Support/Branding/new.txt' \
+  "$nothing"
+
+# The Makefile and the workflows are compared by what each kind of job runs.
+edit() {
+  local file="$1" from="$2" to="$3"
+  python3 - "$file" "$from" "$to" <<'PY'
+import sys
+path, old, new = sys.argv[1:4]
+text = open(path).read()
+assert old in text, (path, old)
+open(path, "w").write(text.replace(old, new, 1))
+PY
+}
+
+select_case "a Makefile edit that changes neither test job adds no tests" \
+  'edit Makefile "## Show this help" "## Show the help"' "$nothing"
+select_case "a Makefile edit of the UI job adds only UI tests" \
+  'edit Makefile "-collect-test-diagnostics never" "-collect-test-diagnostics on-failure"' \
+  '.ui_all and .package == [] and (.package_all | not)'
+select_case "a Makefile edit of the package job adds only package tests" \
+  'edit Makefile "TEST_TIME_LIMIT ?= 120" "TEST_TIME_LIMIT ?= 121"' '.package_all and .ui == [] and (.ui_all | not)'
+select_case "a change to SHELL counts as a difference" \
+  'edit Makefile "SHELL := bash -o pipefail" "SHELL := bash -eo pipefail"' "$all"
+select_case "a new export counts as a difference" \
+  'printf "export UNITERM_FIXTURE := 1\n" >>Makefile' "$all"
+select_case "a change to a macOS check's recipe runs that check" \
+  'edit Makefile "swift format lint --strict" "swift format lint"' "$nothing and .checks == [\"fmt-check\",\"test-ci\"]"
+select_case "a change to the top-level env of ci.yml counts as a difference" \
+  'edit .github/workflows/ci.yml "permissions:" "env:
+  UNITERM_FIXTURE: 1
+
+permissions:"' "$all"
+select_case "a comment in ci.yml adds no tests" 'other_change .github/workflows/ci.yml' "$nothing"
+expect_plan "a ci.yml change starts the offline job, and the macOS checks have a job" \
+  '$plan.ghostty_offline and ($plan.package | not) and ($ghostty_before | contains("test-ci"))'
+select_case "a change to the app job's steps runs only the UI suite" \
+  'edit .github/workflows/ci.yml "- name: Mark the shard start for crash reports" "- name: Mark the start"' \
+  '.ui_all and .package == [] and (.package_all | not)'
+select_case "a change to a setup action runs both kinds of test" \
+  'edit .github/actions/macos-setup/action.yml "xcodebuild -downloadComponent MetalToolchain" "xcodebuild -downloadComponent Metal"' \
+  "$all"
+select_case "the rerun and nightly workflows run no test" \
+  'other_change .github/workflows/nightly.yml; other_change .github/workflows/rerun-unstarted.yml' "$nothing"
+
+# A dry run of make strips what says whether a failed line fails.
+select_case "a recipe line that starts ignoring its failure counts as a difference" \
+  'edit Makefile "@shard_classes=" "-@shard_classes="' '.ui_all and (.package_all | not)'
+select_case "a package recipe line that starts ignoring its failure counts too" \
+  'edit Makefile "	if [[ -n \"\$(PACKAGE_LOG_STORE)\" ]]" "	-if [[ -n \"\$(PACKAGE_LOG_STORE)\" ]]"' \
+  '.package_all and (.ui_all | not)'
+for special in .IGNORE: .SILENT: .POSIX: .ONESHELL:; do
+  select_case "$special counts as a difference" "printf '$special\n' >>Makefile" "$all"
+done
+
+# The macOS checks run when their inputs change.
+select_case "a Swift change runs the format check" 'swift_change UITests/TabsUITests.swift' '.checks == ["fmt-check"]'
+select_case "a scan that must run under macOS's bash runs when it changes" \
+  'other_change scripts/check-private-webkit.sh' '.checks == ["check-private-webkit","test-ci"]'
+select_case "a project edit that drops a helper's entitlement runs the helper sandbox check" \
+  'other_change Helpers/ImageDecoder/ImageDecoder.entitlements' '.checks | index("test-helper-sandbox")'
+select_case "a project edit runs the helper sandbox check" \
+  'swift_change uniterm.xcodeproj/project.pbxproj' '.checks | index("test-helper-sandbox")'
+select_case "an edit to a helper sandbox test runs the helper sandbox check" \
+  "swift_change $tests/TextViewerAppletTests/HelperSandboxTests.swift" '.checks | index("test-helper-sandbox")'
+
+# A due check joins a macOS job that already starts, the SwiftPM preparation among them, and gets a
+# job of its own only when none does.
+sel_reset
+other_change "$sel/scripts/ci-result.sh"
+git -C "$sel" add -A
+git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Change"
+ci_plan SWIFTPM_HIT=false || select_fail "a SwiftPM miss with only checks: the plan failed"
+expect_plan "a due check runs in the SwiftPM job when no other job starts" \
+  '$plan.swiftpm and ($plan.package | not) and ($plan.app | not)'
+if ! grep -q '^swiftpm_checks_before=test-ci$' "$sel.output"; then
+  select_fail "a due check runs in the SwiftPM job: the plan gives it no checks"
+fi
+echo "PASS: the SwiftPM job is given the due checks"
+sel_reset
+swift_change "$sel/UITests/TabsUITests.swift"
+git -C "$sel" add -A
+git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Change"
+ci_plan SWIFTPM_HIT=false || select_fail "a SwiftPM miss with a UI job: the plan failed"
+if ! grep -q '^swiftpm_checks_before=$' "$sel.output"; then
+  select_fail "a due check joins the UI job over the SwiftPM job: $(cat "$sel.output")"
+fi
+echo "PASS: a due check joins a test job before the SwiftPM job"
+if ! sed -n '/^  swiftpm:$/,/^  package:$/p' "$root/.github/workflows/ci.yml" |
+  grep -qF 'make ci-package-job CHECKS_BEFORE="$CHECKS_BEFORE" CHECKS_AFTER="$CHECKS_AFTER"'; then
+  echo "FAIL: the SwiftPM job does not run the checks the plan gives it" >&2
+  exit 1
+fi
+echo "PASS: the SwiftPM job runs the checks the plan gives it"
+
+# The offline Ghostty job starts whenever main's Ghostty cache is gone, on a pull request too.
+sel_reset
+other_change "$sel/README.md"
+git -C "$sel" add -A
+git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Change"
+ci_plan GHOSTTY_HIT=false || select_fail "a pull request with no Ghostty cache: the plan failed"
+expect_plan "a lost Ghostty cache starts the offline job on a pull request too" \
+  '$plan.ghostty_offline and ($plan.package | not) and ($plan.app | not)'
+
+# Whatever the selection, a label asks for everything.
+sel_reset
+other_change "$sel/README.md"
+git -C "$sel" add -A
+git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Change"
+ci_plan PR_LABELS="bug ci/full" || select_fail "the ci/full label: the plan failed"
+expect_plan "the ci/full label runs everything" '$plan.full and $plan.app and $plan.package'
+ci_plan PR_LABELS="ci/full-ish" || select_fail "a label that only contains ci/full: the plan failed"
+expect_plan "a label that only contains ci/full does nothing" '$plan.app == false and $plan.package == false'
+
+# The labels are read from GitHub, so a rerun sees the current ones, and a failed read runs everything.
+cat >"$scratch/label-gh" <<'FAKE'
+#!/usr/bin/env bash
+[[ "$*" == "api repos/o/r/issues/9/labels?per_page=100 --jq .[].name" ]] || exit 2
+[[ "$FAKE_LABELS" != fail ]] || exit 1
+printf '%s\n' "$FAKE_LABELS"
+FAKE
+chmod +x "$scratch/label-gh"
+ci_plan PR_NUMBER=9 GITHUB_REPOSITORY=o/r CI_SELECT_GH="$scratch/label-gh" FAKE_LABELS=ci/full ||
+  select_fail "current labels: the plan failed"
+expect_plan "the current labels are read from GitHub, not the event" '$plan.full'
+
+# A later push's event may name no label, so the label holds because GitHub is asked again.
+other_change "$sel/README.md"
+git -C "$sel" add -A
+git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "A later push"
+ci_plan PR_NUMBER=9 GITHUB_REPOSITORY=o/r CI_SELECT_GH="$scratch/label-gh" FAKE_LABELS=ci/full ||
+  select_fail "a later push: the plan failed"
+expect_plan "the ci/full label holds across a later push" '$plan.full'
+ci_plan PR_NUMBER=9 GITHUB_REPOSITORY=o/r CI_SELECT_GH="$scratch/label-gh" FAKE_LABELS=bug ||
+  select_fail "a removed label: the plan failed"
+expect_plan "a removed ci/full label stops applying" '$plan.full | not'
+ci_plan PR_NUMBER=9 GITHUB_REPOSITORY=o/r CI_SELECT_GH="$scratch/label-gh" FAKE_LABELS=fail ||
+  select_fail "unreadable labels: the plan failed"
+expect_plan "labels that cannot be read run everything" '$plan.full'
+
+# Events other than a pull request. A push to main runs no tests, and seeds what pull requests read.
+ci_plan GITHUB_EVENT_NAME=push || select_fail "a push: the plan failed"
+expect_plan "a push to main starts no test job" '$plan.package == false and $plan.app == false'
+expect_plan "a push with both caches present starts no macOS job" \
+  '$plan.swiftpm == false and $plan.ghostty_offline == false'
+ci_plan GITHUB_EVENT_NAME=push GHOSTTY_HIT=false || select_fail "a push with no Ghostty cache: the plan failed"
+expect_plan "a push rebuilds main's Ghostty cache when GitHub evicted it, and runs no tests" \
+  '$plan.ghostty_offline and $plan.package == false and $plan.app == false'
+ci_plan GITHUB_EVENT_NAME=push SWIFTPM_HIT=false || select_fail "a push with no SwiftPM cache: the plan failed"
+expect_plan "a SwiftPM miss on a push starts the macOS job that saves the cache" '$plan.swiftpm'
+for event in workflow_dispatch schedule merge_group; do
+  ci_plan GITHUB_EVENT_NAME="$event" BASE_SHA= HEAD_SHA= || select_fail "a $event run: the plan failed"
+  expect_plan "a $event run runs everything" '$plan.full and $plan.ghostty_offline'
+done
+ci_plan BASE_SHA=0000000000000000000000000000000000000000 || select_fail "no base: the plan failed"
+expect_plan "a pull request with no readable base runs everything" '$plan.full'
+ci_plan BASE_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa || select_fail "unavailable history: the plan failed"
+expect_plan "unavailable history runs everything" '$plan.full'
+ci_plan BASE_SHA="$(git -C "$sel" rev-parse HEAD)" || select_fail "an empty diff: the plan failed"
+expect_plan "an empty diff runs everything" '$plan.full'
+
+# A rename is a deletion and an addition, and a pull request is compared from its merge base.
+sel_reset
+git -C "$sel" mv App/AppDelegate.swift Notes.md
+git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Rename"
+ci_plan || select_fail "a rename: the plan failed"
+expect_plan "code renamed to Markdown runs everything" '$plan.full'
+sel_reset
+other_change "$sel/README.md"
+git -C "$sel" add -A
+git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Docs"
+docs_head="$(git -C "$sel" rev-parse HEAD)"
+git -C "$sel" checkout --quiet --detach "$sel_base"
+swift_change "$sel/App/AppDelegate.swift"
+git -C "$sel" add -A
+git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Base moved"
+moved_base="$(git -C "$sel" rev-parse HEAD)"
+git -C "$sel" checkout --quiet --detach "$docs_head"
+ci_plan BASE_SHA="$moved_base" || select_fail "a moved base: the plan failed"
+expect_plan "a pull request is compared from its merge base" '$plan.app == false and $plan.package == false'
+
+# The plan names each job by what it runs, and the reports that read CI's runs match on the names.
+if ! grep -qF 'name: package (${{ matrix.label }})' "$root/.github/workflows/ci.yml" ||
+  ! grep -qF 'name: app (${{ matrix.label }})' "$root/.github/workflows/ci.yml"; then
+  echo "FAIL: ci.yml's test jobs are not named by their matrix label" >&2
+  exit 1
+fi
+echo "PASS: ci.yml names each test job by its plan's label"
+
+# A local run prints its range, what it leaves out, and the rule behind each test, then runs them. The
+# runners are stand-ins committed to the copy, so their calls are all a run leaves.
+sel_reset
+cat >"$sel/scripts/ui-test-runner.sh" <<'FAKE'
+#!/usr/bin/env bash
+echo "ui-test-runner $*" >>"$FAKE_CALLS"
+FAKE
+cat >"$sel/scripts/run-ui-tests-in-vm.sh" <<'FAKE'
+#!/usr/bin/env bash
+echo "vm $*" >>"$FAKE_CALLS"
+FAKE
+git -C "$sel" add -A
+git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Stand-in runners"
+sel_base="$(git -C "$sel" rev-parse HEAD)"
+xcode_bin="$scratch/no-xcode-bin"
+mkdir -p "$xcode_bin"
+printf '#!/bin/sh\nexit 1\n' >"$xcode_bin/xcodebuild"
+printf '#!/bin/sh\necho "make $*" >>"$FAKE_CALLS"\n' >"$xcode_bin/fake-make"
+chmod +x "$xcode_bin/xcodebuild" "$xcode_bin/fake-make"
+
+# Arguments: a name, the expected exit status, the expected calls, then the command's arguments.
+local_run() {
+  local name="$1" want="$2" calls="$3" status=0
+  shift 3
+  : >"$scratch/calls"
+  PATH="$xcode_bin:$PATH" FAKE_CALLS="$scratch/calls" UI_TEST_RUNNER=vm CI_SELECT_ROOT="$sel" \
+    python3 "$root/scripts/ci-select.py" local "$@" >"$sel.local" 2>&1 || status=$?
+  if [[ "$status" != "$want" || "$(cat "$scratch/calls")" != "$calls" ]]; then
+    select_fail "$name: expected exit $want and calls \"$calls\", got exit $status and \"$(cat "$scratch/calls")\""
   fi
   echo "PASS: $name"
 }
 
+expect_local_text() {
+  local name="$1" text="$2"
+  grep -qF -- "$text" "$sel.local" || select_fail "$name: the output lacks: $text"
+  echo "PASS: $name"
+}
+
+swift_change "$sel/UITests/TabsUITests.swift"
+local_run "a UI selection runs through the saved runner" 0 \
+  "ui-test-runner test-app-shard SHARD=0 SHARDS=1 UI_CLASSES=TabsUITests"
+expect_local_text "a local run prints its range" "Range: uncommitted changes against HEAD"
+expect_local_text "a local run says what it leaves out" "Left out: every commit"
+expect_local_text "a local run names the rule behind each test" "TabsUITests: UITests/TabsUITests.swift changed"
+local_run "a dry run runs nothing" 0 "" --dry-run
+
+# A range that cannot be read must not read as no change.
+broken_git_bin="$scratch/broken-git-bin"
+mkdir -p "$broken_git_bin"
+cat >"$broken_git_bin/git" <<FAKE
+#!/usr/bin/env bash
+[[ " \$* " != *" diff "* ]] || exit 128
+exec "$(command -v git)" "\$@"
+FAKE
+chmod +x "$broken_git_bin/git"
+real_xcode_bin="$xcode_bin"
+xcode_bin="$broken_git_bin:$real_xcode_bin"
+local_run "a range git cannot list fails the run" 1 ""
+expect_local_text "the failure says the range could not be read" "could not list the changes"
+xcode_bin="$real_xcode_bin"
+
+swift_change "$sel/$(cd "$sel" && ls $tests/ThemeTests/*.swift | head -1)"
+local_run "without Xcode, package and UI tests share one VM run" 0 \
+  "vm test-planned-here PACKAGE_STEP=test-package-planned UI_STEP=test-app-shard-here PACKAGE_TARGETS=ThemeTests PACKAGE_LOG_STORE=1 SHARD=0 SHARDS=1 UI_CLASSES=TabsUITests"
+local_run "the package kind alone runs no UI test" 0 \
+  "vm test-package-planned PACKAGE_TARGETS=ThemeTests PACKAGE_LOG_STORE=1" --kind package
+
+git -C "$sel" add -A
+git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Change"
+local_run "uncommitted files alone leave commits out" 0 ""
+local_run "a named base widens the range to its merge base" 0 \
+  "vm test-package-planned PACKAGE_TARGETS=ThemeTests PACKAGE_LOG_STORE=1" --kind package --base "$sel_base"
+expect_local_text "a widened range names its merge base" "the merge base of $sel_base and HEAD"
+
+swift_change "$sel/App/AppDelegate.swift"
+local_run "the full UI suite stops the run until it is asked for by name" 1 ""
+expect_local_text "the stop says how to ask" "FULL_UI=1"
+local_run "FULL_UI runs the full suite" 0 "ui-test-runner test-app" --kind app --full-ui
+local_run "the package kind never stops for the UI suite" 0 "vm test-package" --kind package
+
+flags="$(make -C "$root" -n test-changed BASE=main DRY_RUN=1 FULL_UI=1 2>/dev/null)"
+if [[ "$flags" != *'ci-select.py local --base "main" --dry-run --full-ui'* ]]; then
+  echo "FAIL: make test-changed does not pass its variables: $flags" >&2
+  exit 1
+fi
+echo "PASS: make test-changed passes BASE, DRY_RUN, and FULL_UI"
+
+# The plan's names are held to the built bundle's list before a shard is split.
+printf 'ATests 2\nBTests 3\nCTests 1\n' >"$scratch/bundle.txt"
+printf 'ATests 10\nBTests 10\nCTests 1000\n' >"$scratch/bundle-times.txt"
+split_shards() {
+  "$root/scripts/shard-ui-tests.sh" "$1" "$2" "$scratch/bundle.txt" "$scratch/split-count" \
+    "$scratch/bundle-times.txt" "$3" 2>&1 | tr '\n' ' '
+}
+if "$root/scripts/shard-ui-tests.sh" 0 1 "$scratch/bundle.txt" "$scratch/split-count" "" "ATests DTests" \
+  >"$scratch/split-out" 2>&1 || ! grep -qF "the bundle lacks: DTests" "$scratch/split-out"; then
+  echo "FAIL: a selection that names a test the bundle lacks did not fail" >&2
+  exit 1
+fi
+echo "PASS: a selection that names a test the bundle lacks fails"
+if [[ "$(split_shards 0 1 "ATests CTests")" != "ATests CTests " || "$(cat "$scratch/split-count")" != 3 ]]; then
+  echo "FAIL: a shard does not split the selected classes alone" >&2
+  exit 1
+fi
+echo "PASS: a shard splits only the selected classes"
+if [[ "$(split_shards 0 3 "ATests BTests CTests")$(split_shards 1 3 "ATests BTests CTests")$(split_shards 2 3 "ATests BTests CTests")" != "ATests BTests CTests " ]]; then
+  echo "FAIL: one slow class leaves a shard of a small selection empty" >&2
+  exit 1
+fi
+echo "PASS: no shard of a small selection is left empty"
+
+# The plan's lists that another file owns.
+proof_listed="$(python3 -c 'import importlib.util, sys
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location("s", sys.argv[1] + "/ci-select.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print("\n".join(sorted(module.PROOF_INPUTS)))' "$root/scripts")"
+proof_owned="$(sed -n '/^inputs=(/,/^)/p' "$root/scripts/ghostty-proof-key.sh" | sed '1d;$d' | tr -d ' ' | LC_ALL=C sort)"
+if [[ "$(LC_ALL=C sort <<<"$proof_listed")" != "$proof_owned" ]]; then
+  echo "FAIL: the plan's proof inputs differ from the proof key's: $proof_listed" >&2
+  exit 1
+fi
+echo "PASS: the plan starts the offline job for the proof key's own inputs"
+
+# The check that holds every repo read to the helper is part of make check.
+check_recipes="$(make -C "$root" -n check 2>/dev/null)"
+if ! grep -qx 'scripts/check-repo-reads.py' <<<"$check_recipes"; then
+  echo "FAIL: make check does not run the repo read check" >&2
+  exit 1
+fi
+echo "PASS: make check runs the repo read check"
+"$root/scripts/check-repo-reads.py" --self-test
+echo "PASS: the repo read check refuses every other way to a repo path"
+
+# The Linux job looks up the macOS runners' caches, so its keys name their architecture.
+if ! grep -qF 'echo "key=swiftpm-v1-ARM64-${xcode_build}-${PINS_HASH}" >>"$GITHUB_OUTPUT"' "$root/.github/workflows/ci.yml" ||
+  ! grep -qF 'echo "key=swiftpm-v1-${RUNNER_ARCH}-${xcode_build}-${PINS_HASH}" >>"$GITHUB_OUTPUT"' "$root/.github/workflows/ci.yml" ||
+  [[ "$(grep -c "key: ghostty-ARM64-\${{ hashFiles('ghostty.pin', 'scripts/build-ghostty.sh', 'ThirdParty/ghostty-patches/\*.patch') }}" "$root/.github/workflows/ci.yml")" != 2 ]]; then
+  echo "FAIL: the Linux cache lookups do not name the macOS runners' keys" >&2
+  exit 1
+fi
+echo "PASS: the Linux cache lookups name the ARM64 keys the macOS jobs save"
+
+# make check holds the ADR's static boundaries, and the Linux checks job is where CI runs it. The
+# required check needs that job.
+checks_job="$(sed -n '/^  checks:$/,/^  [a-z-]*:$/p' "$root/.github/workflows/ci.yml")"
+ci_job_block="$(sed -n '/^  ci:$/,$p' "$root/.github/workflows/ci.yml")"
+if ! grep -qx '        run: make lint check test-ci' <<<"$checks_job" || ! grep -qF 'needs: [changes, checks,' <<<"$ci_job_block" ||
+  ! grep -qF 'CHECKS_RESULT: ${{ needs.checks.result }}' <<<"$ci_job_block"; then
+  echo "FAIL: the required check does not wait for a job that runs make check" >&2
+  exit 1
+fi
+echo "PASS: CI runs make check, and the required check waits for it"
+
+# The one required check holds each job to the plan.
+plan_json() {
+  printf '{"package":%s,"app":%s,"swiftpm":%s,"ghostty_offline":%s,"full":%s}' "$@"
+}
+
 expect_result() {
-  local name="$1" changes="$2" required="$3" package="$4" app="$5" ghostty="$6" expected="$7" actual
-  local tested="${8:-}"
-  local swiftpm="${9-skipped}"
-  if [[ $# -lt 9 && "$required" == true ]]; then
-    swiftpm=success
-  fi
-  if CHANGES_RESULT="$changes" BUILD_REQUIRED="$required" TESTED="$tested" PACKAGE_RESULT="$package" \
-    APP_RESULT="$app" GHOSTTY_OFFLINE_RESULT="$ghostty" SWIFTPM_RESULT="$swiftpm" \
-    bash "$root/scripts/ci-result.sh" >"$scratch/log" 2>&1; then
-    actual=0
-  else
-    actual=$?
-  fi
+  local name="$1" expected="$2" plan="$3" swiftpm="$4" package="$5" app="$6" ghostty="$7" actual=0
+  local changes="${8:-success}" checks="${9-success}"
+  env -u GITHUB_STEP_SUMMARY CHANGES_RESULT="$changes" CHECKS_RESULT="$checks" PLAN="$plan" \
+    SWIFTPM_RESULT="$swiftpm" PACKAGE_RESULT="$package" APP_RESULT="$app" GHOSTTY_OFFLINE_RESULT="$ghostty" \
+    bash "$root/scripts/ci-result.sh" >"$scratch/log" 2>&1 || actual=$?
   if [[ "$actual" != "$expected" ]]; then
     echo "FAIL: $name: expected exit $expected, got $actual" >&2
     cat "$scratch/log" >&2
@@ -68,214 +650,30 @@ expect_result() {
   echo "PASS: $name"
 }
 
-printf 'Initial\n' >"$repo/README.md"
-printf 'Initial\n' >"$repo/spec/proposals/plan.md"
-printf 'Initial\n' >"$repo/App/Main.swift"
-printf 'Initial\n' >"$repo/Licenses/LICENSE.md"
-initial="$(commit_fixture README.md spec/proposals/plan.md App/Main.swift Licenses/LICENSE.md)"
-
-printf 'Root docs\n' >>"$repo/README.md"
-root_docs="$(commit_fixture README.md)"
-expect_changes "root Markdown skips on push" push "$initial" "$root_docs" false
-expect_changes "root Markdown skips on PR" pull_request "$initial" "$root_docs" false
-
-printf 'Proposal\n' >>"$repo/spec/proposals/plan.md"
-spec_docs="$(commit_fixture spec/proposals/plan.md)"
-expect_changes "nested spec Markdown skips" pull_request "$root_docs" "$spec_docs" false
-
-printf 'Code\n' >>"$repo/App/Main.swift"
-code="$(commit_fixture App/Main.swift)"
-expect_changes "code builds" push "$spec_docs" "$code" true
-
-printf 'Later docs\n' >>"$repo/README.md"
-later_docs="$(commit_fixture README.md)"
-expect_changes "PR includes earlier code commits" pull_request "$initial" "$later_docs" true
-expect_changes "push uses before rather than PR history" push "$code" "$later_docs" false
-
-printf 'Mixed\n' >>"$repo/README.md"
-printf 'Mixed\n' >>"$repo/App/Main.swift"
-mixed="$(commit_fixture README.md App/Main.swift)"
-expect_changes "mixed changes build" push "$later_docs" "$mixed" true
-
-printf 'License\n' >>"$repo/Licenses/LICENSE.md"
-license="$(commit_fixture Licenses/LICENSE.md)"
-expect_changes "bundled Markdown builds" push "$mixed" "$license" true
-
-git -C "$repo" mv App/Main.swift Notes.md
-renamed="$(commit_fixture App/Main.swift Notes.md)"
-expect_changes "code renamed to Markdown builds" push "$license" "$renamed" true
-
-git -C "$repo" rm --quiet README.md
-deleted_docs="$(commit_fixture README.md)"
-expect_changes "deleted documentation skips" push "$renamed" "$deleted_docs" false
-
-git -C "$repo" mv Notes.md App/New.swift
-renamed_back="$(commit_fixture Notes.md App/New.swift)"
-expect_changes "Markdown renamed to code builds" push "$deleted_docs" "$renamed_back" true
-
-printf 'Workflow\n' >"$repo/spec/workflow.yml"
-non_markdown="$(commit_fixture spec/workflow.yml)"
-expect_changes "non-Markdown spec files build" push "$renamed_back" "$non_markdown" true
-
-odd_path=$'spec/proposals/line\nbreak.md'
-printf 'Odd name\n' >"$repo/$odd_path"
-odd_doc="$(commit_fixture "$odd_path")"
-expect_changes "newline in documentation path is safe" push "$non_markdown" "$odd_doc" false
-
-# A PR compares against the merge base, not changes made only on its base branch.
-git -C "$repo" checkout --quiet --detach "$non_markdown"
-printf 'Base-only code\n' >>"$repo/App/New.swift"
-advanced_base="$(commit_fixture App/New.swift)"
-expect_changes "PR uses merge-base comparison" pull_request "$advanced_base" "$odd_doc" false
-
-mkdir -p "$repo/scripts" "$repo/.github/workflows"
-rerun_paths=(scripts/ci-rerun-unstarted.sh .github/workflows/rerun-unstarted.yml scripts/test-ci.sh)
-for path in "${rerun_paths[@]}"; do
-  printf 'Rerun\n' >"$repo/$path"
-done
-rerun_only="$(commit_fixture "${rerun_paths[@]}")"
-expect_changes "the rerun workflow and the CI fixtures skip" pull_request "$advanced_base" "$rerun_only" false
-
-printf 'Gate\n' >"$repo/scripts/ci-changes.sh"
-printf 'Rerun\n' >>"$repo/scripts/test-ci.sh"
-gate="$(commit_fixture scripts/ci-changes.sh scripts/test-ci.sh)"
-expect_changes "a change to the build decision itself builds" pull_request "$rerun_only" "$gate" true
-
-expect_changes "manual dispatch always builds" workflow_dispatch "$initial" "$root_docs" true
-expect_changes "unknown events build" schedule "$initial" "$root_docs" true
-expect_changes "initial push builds" push 0000000000000000000000000000000000000000 "$root_docs" true
-expect_changes "missing revisions build" push "" "$root_docs" true
-expect_changes "unavailable history builds" push aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$root_docs" true
-expect_changes "empty diff builds conservatively" push "$root_docs" "$root_docs" true
-
-expect_result "intentional docs skip passes" success false skipped skipped skipped 0
-expect_result "successful full build passes" success true success success success 0
-expect_result "detector failure fails" failure false skipped skipped skipped 1
-expect_result "package failure fails" success true failure success success 1
-expect_result "app failure fails" success true success failure success 1
-expect_result "Ghostty offline failure fails" success true success success failure 1
-expect_result "cancelled job fails" success true success cancelled success 1
-expect_result "unexpected skipped job fails" success true success success skipped 1
-expect_result "missing job result fails" success true success "" success 1
-expect_result "missing decision fails" success "" skipped skipped skipped 1
-expect_result "malformed decision fails" success maybe skipped skipped skipped 1
-expect_result "unexpected work on docs path fails" success false skipped failure skipped 1
-expect_result "unexpected success on docs path fails" success false success skipped skipped 1
-expect_result "a tested tree passes with dependency preparation and the offline check" success true skipped skipped success 0 true
-expect_result "a tested tree still needs dependency preparation" success true skipped skipped success 1 true failure
-expect_result "missing dependency preparation fails" success true success success success 1 false ""
-expect_result "a tested tree still needs the offline check" success true skipped skipped failure 1 true
-expect_result "a tested tree with a skipped offline check fails" success true skipped skipped skipped 1 true
-expect_result "a tested tree that ran the app job fails" success true skipped success success 1 true
-expect_result "an untested tree needs every job" success true skipped skipped success 1 false
-expect_result "a docs skip cannot carry a tested tree" success false skipped skipped skipped 1 true
-expect_result "a malformed tested answer fails" success true skipped skipped success 1 maybe
-
-# GitHub's API is the one outside input to the tested-tree check. The fake answers with JSON shaped
-# like GitHub's and applies the script's own --jq filter with jq, so the filters are proved too.
-fake_gh="$scratch/fake-gh"
-cat >"$fake_gh" <<'FAKE'
-#!/usr/bin/env bash
-set -euo pipefail
-[[ "$1" == api && "$3" == --jq ]] || exit 2
-case "$2" in
-  */commits/*/pulls) body="$FAKE_PULLS" ;;
-  */git/commits/*) body="$FAKE_COMMIT" ;;
-  */check-runs\?check_name=ci\&filter=latest) body="$FAKE_CHECKS" ;;
-  *) exit 2 ;;
-esac
-[[ "$body" != fail ]] || exit 1
-printf '%s' "$body" | jq -r "$4"
-FAKE
-chmod +x "$fake_gh"
-
-# A PR branch off main, and GitHub's merge commit for it. The head holds main's previous commit,
-# so the merge keeps the head's tree.
-git -C "$repo" checkout --quiet --detach "$odd_doc"
-printf 'PR\n' >"$repo/App/PR.swift"
-pr_head="$(commit_fixture App/PR.swift)"
-merged="$(git -C "$repo" commit-tree "$pr_head^{tree}" -p "$odd_doc" -p "$pr_head" -m Merge)"
-
-# Main gains a change and reverts it while the PR is open. The merge's tree still equals the head's,
-# but a PR run made between the two tested a merge that held the change.
-git -C "$repo" checkout --quiet --detach "$odd_doc"
-printf 'Gone\n' >"$repo/App/Gone.swift"
-commit_fixture App/Gone.swift >/dev/null
-git -C "$repo" rm --quiet App/Gone.swift
-reverted="$(commit_fixture App/Gone.swift)"
-remerged="$(git -C "$repo" commit-tree "$pr_head^{tree}" -p "$reverted" -p "$pr_head" -m Merge)"
-
-merge_tree="$(git -C "$repo" rev-parse "$pr_head^{tree}")"
-other_tree="$(git -C "$repo" rev-parse "$license^{tree}")"
-
-pulls_json() {
-  local merge_sha="$1" merged_at="${2:-2026-11-21T00:00:00Z}"
-  printf '[{"number":82,"merged_at":"%s","merge_commit_sha":"%s","head":{"sha":"%s"}}]' \
-    "$merged_at" "$merge_sha" "$pr_head"
-}
-
-checks_json() {
-  local conclusions="$1" runs="" conclusion
-  for conclusion in $conclusions; do
-    runs+="${runs:+,}{\"name\":\"ci\",\"conclusion\":\"$conclusion\"}"
-  done
-  printf '{"total_count":%s,"check_runs":[%s]}' "$(wc -w <<<"$conclusions")" "$runs"
-}
-
-expect_tested() {
-  local name="$1" event="$2" head="$3" pulls="$4" commit="$5" checks="$6" expected="$7" actual
-  : >"$scratch/output"
-  (
-    cd "$repo"
-    GITHUB_EVENT_NAME="$event" HEAD_SHA="$head" GITHUB_REPOSITORY=example/repo \
-      CI_TESTED_TREE_GH="$fake_gh" FAKE_PULLS="$pulls" FAKE_COMMIT="$commit" FAKE_CHECKS="$checks" \
-      GITHUB_OUTPUT="$scratch/output" bash "$root/scripts/ci-tested-tree.sh" >"$scratch/log" 2>&1
-  )
-  IFS= read -r actual <"$scratch/output"
-  if [[ "$actual" != "tested=$expected" ]]; then
-    echo "FAIL: $name: expected $expected, got $actual" >&2
-    cat "$scratch/log" >&2
-    exit 1
-  fi
-  echo "PASS: $name"
-}
-
-same_tree="{\"sha\":\"$pr_head\",\"tree\":{\"sha\":\"$merge_tree\"}}"
-passed="$(checks_json success)"
-
-expect_tested "a merge of a passing PR's exact tree is tested" push "$merged" \
-  "$(pulls_json "$merged")" "$same_tree" "$passed" true
-expect_tested "a PR head with another tree is untested" push "$merged" \
-  "$(pulls_json "$merged")" "{\"tree\":{\"sha\":\"$other_tree\"}}" "$passed" false
-expect_tested "a failed ci check is untested" push "$merged" \
-  "$(pulls_json "$merged")" "$same_tree" "$(checks_json failure)" false
-expect_tested "a ci check still running is untested" push "$merged" \
-  "$(pulls_json "$merged")" "$same_tree" '{"total_count":1,"check_runs":[{"name":"ci","conclusion":null}]}' false
-expect_tested "no ci check is untested" push "$merged" \
-  "$(pulls_json "$merged")" "$same_tree" "$(checks_json "")" false
-expect_tested "two ci checks are untested" push "$merged" \
-  "$(pulls_json "$merged")" "$same_tree" "$(checks_json "success success")" false
-expect_tested "an unmerged PR is untested" push "$merged" \
-  "$(pulls_json "$merged" null | sed 's/"null"/null/')" "$same_tree" "$passed" false
-expect_tested "a PR that only contains the commit is untested" push "$merged" \
-  "$(pulls_json "$license")" "$same_tree" "$passed" false
-expect_tested "two merged PRs naming the commit are untested" push "$merged" \
-  "[$(pulls_json "$merged" | tr -d '[]'),$(pulls_json "$merged" | tr -d '[]')]" "$same_tree" "$passed" false
-expect_tested "an unreadable PR list is untested" push "$merged" fail "$same_tree" "$passed" false
-expect_tested "an unreadable PR head is untested" push "$merged" "$(pulls_json "$merged")" fail "$passed" false
-expect_tested "an unreadable ci check is untested" push "$merged" "$(pulls_json "$merged")" "$same_tree" fail false
-expect_tested "a PR event is never tested" pull_request "$merged" \
-  "$(pulls_json "$merged")" "$same_tree" "$passed" false
-expect_tested "a manual run is never tested" workflow_dispatch "$merged" \
-  "$(pulls_json "$merged")" "$same_tree" "$passed" false
-expect_tested "a malformed head is untested" push "not-a-sha" \
-  "$(pulls_json "$merged")" "$same_tree" "$passed" false
-expect_tested "a merge after main changed and changed back is untested" push "$remerged" \
-  "$(pulls_json "$remerged")" "$same_tree" "$passed" false
-expect_tested "a squash merge whose head is not in the clone is untested" push "$merged" \
-  "$(pulls_json "$merged" | sed "s/$pr_head/2222222222222222222222222222222222222222/")" "$same_tree" "$passed" false
-expect_tested "a head missing locally is untested" push aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
-  "$(pulls_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)" "$same_tree" "$passed" false
+none="$(plan_json false false false false false)"
+full="$(plan_json true true true true true)"
+ui_only="$(plan_json false true false false false)"
+expect_result "a plan with no job passes with every macOS job skipped" 0 "$none" skipped skipped skipped skipped
+expect_result "a full run passes with every job passed" 0 "$full" success success success success
+expect_result "a UI-only plan passes with its one job" 0 "$ui_only" skipped skipped success skipped
+expect_result "a job the plan left out that ran fails" 1 "$ui_only" skipped success success skipped
+expect_result "a planned job that was skipped fails" 1 "$ui_only" skipped skipped skipped skipped
+expect_result "a planned job that failed fails" 1 "$full" success failure success success
+expect_result "a cancelled job fails" 1 "$full" success success cancelled success
+expect_result "a missing result fails" 1 "$full" success success success ""
+expect_result "a failed detector fails" 1 "$full" success success success success failure
+expect_result "a failed checks job fails" 1 "$full" success success success success success failure
+expect_result "a missing checks job fails" 1 "$none" skipped skipped skipped skipped success ""
+expect_result "a missing plan fails" 1 "" skipped skipped skipped skipped
+expect_result "a malformed plan fails" 1 '{"package":"yes"}' skipped skipped skipped skipped
+env CHANGES_RESULT=success CHECKS_RESULT=success PLAN="$ui_only" APP_RESULT=success PACKAGE_RESULT=skipped \
+  SWIFTPM_RESULT=skipped GHOSTTY_OFFLINE_RESULT=skipped GITHUB_STEP_SUMMARY="$scratch/summary" \
+  bash "$root/scripts/ci-result.sh" >/dev/null
+if ! grep -qF "a subset of the tests" "$scratch/summary"; then
+  echo "FAIL: the ci check's summary does not say which set ran" >&2
+  exit 1
+fi
+echo "PASS: the ci check's summary says which set ran"
 
 # Only an author who can write to the repo may spend money on GetMac, and the label that spends nothing
 # wins. The answer must never reach the log, since the repo's membership is private.
@@ -452,6 +850,376 @@ expect_rerun "an unreadable PR is not rerun" no 1 "$pr_run" fail fail "$unstarte
 expect_rerun "an unreadable branch is not rerun" no 1 "$push_run" fail fail "$unstarted_jobs" "$no_runner"
 expect_rerun "an unreadable job list is not rerun" no 1 "$pr_run" "$open_pr" fail fail "$no_runner"
 expect_rerun "an unreadable cancellation is not rerun" no 1 "$pr_run" "$open_pr" fail "$unstarted_jobs" fail
+
+# The nightly run keeps going after main moves on, and reruns a job no runner took beside a failed job,
+# one job at a time, leaving the failed one alone. This fake answers for the run, each attempt's jobs,
+# and the one job whose first listing carries the message.
+nightly_gh="$scratch/nightly-rerun-gh"
+cat >"$nightly_gh" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1 $2" == "run rerun" ]]; then
+  echo "$*" >>"$FAKE_RERUNS"
+  exit 0
+fi
+[[ "$1" == api && "$3" == --jq ]] || exit 2
+case "$2" in
+  */actions/runs/7) body="$FAKE_RUN" ;;
+  */actions/runs/7/attempts/"$RUN_ATTEMPT"/jobs\?per_page=100) body="$FAKE_JOBS" ;;
+  */actions/runs/7/attempts/*/jobs\?per_page=100) body="$FAKE_FIRST" ;;
+  */pulls\?state=open\&per_page=100) body='[]' ;;
+  */commits/main) body='{"sha":"def"}' ;;
+  */check-runs/*/annotations)
+    id="${2%/annotations}"
+    body='[]'
+    [[ "${id##*/}" != "$FAKE_NOTED" ]] || body='[{"message":"The job was not acquired by Runner of type hosted even after multiple attempts"}]'
+    ;;
+  *) exit 2 ;;
+esac
+printf '%s' "$body" | jq -r "$4"
+FAKE
+chmod +x "$nightly_gh"
+
+nightly_run() {
+  local event="${2:-schedule}" repository="${3:-example/repo}"
+  printf '{"status":"completed","run_attempt":%s,"event":"%s","head_sha":"abc","head_branch":"main","path":".github/workflows/nightly.yml","head_repository":{"full_name":"%s"}}' \
+    "$1" "$event" "$repository"
+}
+
+nightly_job() {
+  printf '{"id":%s,"name":"%s","conclusion":"%s","runner_id":%s,"steps":%s,"started_at":"2026-12-01T00:00:00Z","completed_at":"2026-12-01T00:15:00Z"}' "$1" "$2" "$3" "$4" "$5"
+}
+
+expect_nightly_rerun() {
+  local name="$1" expected="$2" settled="$3" attempt="$4" first="$5" jobs="$6" noted="$7"
+  : >"$scratch/reruns"
+  : >"$scratch/settled"
+  if ! GITHUB_REPOSITORY=example/repo RUN_ID=7 RUN_ATTEMPT="$attempt" CI_RERUN_GH="$nightly_gh" \
+    GITHUB_OUTPUT="$scratch/settled" FAKE_RERUNS="$scratch/reruns" FAKE_RUN="$(nightly_run "$attempt")" \
+    FAKE_FIRST="$first" FAKE_JOBS="$jobs" FAKE_NOTED="$noted" \
+    bash "$root/scripts/ci-rerun-unstarted.sh" >"$scratch/log" 2>&1 ||
+    [[ "$(cat "$scratch/reruns")" != "$expected" || "$(cat "$scratch/settled")" != "settled=$settled" ]]; then
+    echo "FAIL: $name: expected rerun \"$expected\" and settled=$settled, got \"$(cat "$scratch/reruns")\" and $(cat "$scratch/settled")" >&2
+    cat "$scratch/log" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+gathering="$(nightly_job 2 'full / ci' failure 6 '[{}]')"
+failed_full="$(nightly_job 5 'full / package (0)' failure 9 '[{}]')"
+unstarted_full="$(nightly_job 6 'full / app (1)' cancelled 0 '[]')"
+
+expect_nightly_rerun "a nightly run's unstarted jobs are rerun after main moved on" \
+  "run rerun 7 --failed --repo example/repo" false 1 "" "{\"jobs\":[$unstarted_full,$gathering]}" 6
+expect_nightly_rerun "a nightly run reruns one unstarted job beside a failed one, and not the failed one" \
+  "run rerun --job 6 --repo example/repo" false 1 "" "{\"jobs\":[$failed_full,$unstarted_full,$gathering]}" 6
+expect_nightly_rerun "a job a rerun carried over is judged by its first listing's message" \
+  "run rerun --job 16 --repo example/repo" false 2 "{\"jobs\":[$unstarted_full]}" \
+  "{\"jobs\":[$failed_full,$(nightly_job 16 'full / app (1)' cancelled 0 '[]')]}" 6
+expect_nightly_rerun "a nightly run with only a failed job is settled" "" true 1 "" \
+  "{\"jobs\":[$failed_full,$gathering,$(nightly_job 9 full-pass skipped 0 '[]')]}" 6
+expect_nightly_rerun "a nightly run at its limit of attempts is settled, so its report shows the jobs" "" true 30 "" \
+  "{\"jobs\":[$unstarted_full]}" 6
+
+# A run that only claims to be the nightly one is not rerun as one. A pull request can add a workflow
+# of that name, from a fork or from a branch of this repository, and name its branch main.
+expect_untrusted_nightly() {
+  local name="$1" event="$2" repository="$3"
+  : >"$scratch/reruns"
+  GITHUB_REPOSITORY=example/repo RUN_ID=7 RUN_ATTEMPT=1 CI_RERUN_GH="$nightly_gh" GITHUB_OUTPUT=/dev/null \
+    FAKE_RERUNS="$scratch/reruns" FAKE_RUN="$(nightly_run 1 "$event" "$repository")" FAKE_FIRST="" \
+    FAKE_JOBS="{\"jobs\":[$failed_full,$unstarted_full,$gathering]}" FAKE_NOTED=6 \
+    bash "$root/scripts/ci-rerun-unstarted.sh" >"$scratch/log" 2>&1 || true
+  if [[ -s "$scratch/reruns" ]]; then
+    echo "FAIL: $name: it was rerun: $(cat "$scratch/reruns")" >&2
+    cat "$scratch/log" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+expect_untrusted_nightly "a fork's run named nightly is not rerun as the nightly run" pull_request stranger/repo
+expect_untrusted_nightly "a fork's scheduled run is not rerun as the nightly run" schedule stranger/repo
+expect_untrusted_nightly "a pull request's run of the nightly file is not rerun as the nightly run" pull_request example/repo
+
+# A rerun that gh refuses still ends in a report.
+refusing_gh="$scratch/refusing-gh"
+sed 's/^  exit 0$/  exit 1/' "$nightly_gh" >"$refusing_gh"
+chmod +x "$refusing_gh"
+: >"$scratch/settled"
+: >"$scratch/reruns"
+if ! GITHUB_REPOSITORY=example/repo RUN_ID=7 RUN_ATTEMPT=1 CI_RERUN_GH="$refusing_gh" \
+  GITHUB_OUTPUT="$scratch/settled" FAKE_RERUNS="$scratch/reruns" FAKE_RUN="$(nightly_run 1)" FAKE_FIRST="" \
+  FAKE_JOBS="{\"jobs\":[$unstarted_full]}" FAKE_NOTED=6 \
+  bash "$root/scripts/ci-rerun-unstarted.sh" >"$scratch/log" 2>&1 ||
+  [[ "$(cat "$scratch/settled")" != "settled=true" ]]; then
+  echo "FAIL: a refused rerun of the nightly run leaves it unreported" >&2
+  cat "$scratch/log" "$scratch/settled" >&2
+  exit 1
+fi
+echo "PASS: a refused rerun of the nightly run is still reported"
+
+# Only the job that reports may write an issue, and only for a run of this repository's own schedule or
+# hand start.
+rerun_yml="$root/.github/workflows/rerun-unstarted.yml"
+report_block="$(awk '/^  report:$/ { on = 1; next } on && /^  [^ ]/ { exit } on' "$rerun_yml")"
+if [[ "$(grep -c 'issues: write' "$rerun_yml")" != 1 ]] || ! grep -qF 'issues: write' <<<"$report_block" ||
+  ! grep -qF "github.event.workflow_run.path == '.github/workflows/nightly.yml'" <<<"$report_block" ||
+  ! grep -qF "github.event.workflow_run.head_repository.full_name == github.repository" <<<"$report_block" ||
+  ! grep -qF "github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch'" <<<"$report_block" ||
+  grep -qF 'actions: write' <<<"$report_block"; then
+  echo "FAIL: a job that handles an untrusted run can write an issue" >&2
+  exit 1
+fi
+echo "PASS: only the report of a trusted nightly run holds the permission to write an issue"
+
+# A pull request's run keeps its rule: a failure beside an unstarted job leaves the run alone.
+if ! grep -qF 'workflows: [ci, nightly]' "$root/.github/workflows/rerun-unstarted.yml" ||
+  ! grep -qF "needs.rerun.outputs.settled == 'true'" "$root/.github/workflows/rerun-unstarted.yml"; then
+  echo "FAIL: the rerun workflow does not report the nightly run once its reruns stop" >&2
+  exit 1
+fi
+echo "PASS: the nightly run is reported once its reruns stop"
+
+# The nightly workflow's own guarantees: a schedule and a hand-started run, a concurrency group a push
+# does not share, and a full-pass job that needs every job of the ci workflow.
+nightly_yml="$root/.github/workflows/nightly.yml"
+if ! grep -qF -- '- cron:' "$nightly_yml" || ! grep -qF 'workflow_dispatch:' "$nightly_yml" ||
+  ! grep -qF 'group: nightly' "$nightly_yml" || ! grep -qF 'uses: ./.github/workflows/ci.yml' "$nightly_yml" ||
+  ! grep -qF "if: \${{ !cancelled() && needs.full.result == 'success' && github.ref == 'refs/heads/main' }}" "$nightly_yml" ||
+  ! grep -qF 'group: ${{ github.workflow }}-${{ github.ref }}' "$root/.github/workflows/ci.yml" ||
+  grep -qF 'full-pass' "$root/.github/workflows/ci.yml"; then
+  echo "FAIL: the nightly workflow lacks its schedule, its manual start, its group, or its full-pass record" >&2
+  exit 1
+fi
+echo "PASS: the nightly run starts on a schedule or by hand, apart from pushes, and alone records a full pass"
+
+# The nightly run's decision, report, and warning read GitHub through a fake that serves one file per
+# endpoint and records each write.
+nightly="$scratch/nightly"
+mkdir -p "$nightly"
+cat >"$scratch/nightly-gh" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == api ]] || exit 2
+[[ "$2" != --help ]] || exit 0
+path="${2#repos/example/repo/}"
+case "$*" in
+  *" -X "*)
+    echo "$path ${*:3}" >>"$FAKE_NIGHTLY/writes"
+    exit 0
+    ;;
+esac
+case "$path" in
+  commits/main) file=main.json ;;
+  commits/*/check-runs\?*) sha="${path#commits/}"; file="checks-${sha%%/*}.json" ;;
+  actions/workflows/nightly.yml/runs\?*) file=runs.json ;;
+  issues\?*) file=issues.json ;;
+  actions/runs/*/attempts/*/jobs\?*) file=jobs.json ;;
+  actions/runs/*) file=run.json ;;
+  actions/jobs/*/logs) file=log.txt ;;
+  compare/*) file=compare.json ;;
+  *) exit 2 ;;
+esac
+[[ -f "$FAKE_NIGHTLY/$file" ]] || exit 1
+cat "$FAKE_NIGHTLY/$file"
+FAKE
+chmod +x "$scratch/nightly-gh"
+
+nightly_script() {
+  env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT CI_NIGHTLY_GH="$scratch/nightly-gh" FAKE_NIGHTLY="$nightly" \
+    GITHUB_REPOSITORY=example/repo "$@" >"$scratch/log" 2>&1
+}
+
+check_runs() {
+  local conclusion="$1" completed="${2:-2026-12-01T00:00:00Z}"
+  printf '{"check_runs":[{"conclusion":"%s","completed_at":"%s"}]}' "$conclusion" "$completed"
+}
+
+expect_log() {
+  local name="$1" text="$2" absent="${3:-}"
+  if ! grep -qF -- "$text" "$scratch/log" || { [[ -n "$absent" ]] && grep -qF -- "$absent" "$scratch/log"; }; then
+    echo "FAIL: $name: expected \"$text\"${absent:+ and no \"$absent\"}" >&2
+    cat "$scratch/log" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+decide_is() {
+  local name="$1" expected="$2" ref="$3"
+  nightly_script HEAD_SHA=abc HEAD_REF="$ref" python3 "$root/scripts/ci-nightly.py" decide
+  expect_log "$name" "run=$expected"
+}
+
+check_runs success >"$nightly/checks-abc.json"
+decide_is "the nightly run skips a commit that already passed in full" false refs/heads/main
+decide_is "a run of another branch is not skipped by main's record" true refs/heads/topic
+check_runs skipped >"$nightly/checks-abc.json"
+decide_is "a commit whose full pass was skipped runs" true refs/heads/main
+rm "$nightly/checks-abc.json"
+decide_is "an unreadable record runs the tests" true refs/heads/main
+
+report_nightly() {
+  : >"$nightly/writes"
+  nightly_script RUN_ID=7 RUN_ATTEMPT=2 python3 "$root/scripts/ci-nightly.py" report || {
+    echo "FAIL: the nightly report exited with an error" >&2
+    cat "$scratch/log" >&2
+    exit 1
+  }
+}
+
+expect_writes() {
+  local name="$1" text="$2" absent="${3:-}"
+  if ! grep -qF -- "$text" "$nightly/writes" || { [[ -n "$absent" ]] && grep -qF -- "$absent" "$nightly/writes"; }; then
+    echo "FAIL: $name: expected a write with \"$text\"${absent:+ and none with \"$absent\"}" >&2
+    cat "$nightly/writes" "$scratch/log" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+expect_no_write() {
+  local name="$1"
+  if [[ -s "$nightly/writes" ]]; then
+    echo "FAIL: $name: it wrote to GitHub" >&2
+    cat "$nightly/writes" "$scratch/log" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+run_json() {
+  local event="${1:-schedule}" repository="${2:-example/repo}" path="${3:-.github/workflows/nightly.yml}"
+  printf '{"status":"completed","run_attempt":2,"head_branch":"main","head_sha":"abc","html_url":"https://example.invalid/runs/7","event":"%s","path":"%s","head_repository":{"full_name":"%s"}}' \
+    "$event" "$path" "$repository"
+}
+
+# The nightly workflow's successful runs of main, newest first. Each argument is a head commit, or a
+# head commit and the repository it came from.
+runs_json() {
+  local separator="" head repository
+  printf '{"workflow_runs":['
+  for head in "$@"; do
+    repository=example/repo
+    [[ "$head" != *:* ]] || repository="${head#*:}"
+    printf '%s{"head_sha":"%s","event":"schedule","path":".github/workflows/nightly.yml","head_repository":{"full_name":"%s"}}' \
+      "$separator" "${head%%:*}" "$repository"
+    separator=,
+  done
+  printf ']}'
+}
+
+report_job() {
+  printf '{"id":%s,"name":"%s","conclusion":"%s","runner_id":%s,"steps":%s}' "$1" "$2" "$3" "$4" "$5"
+}
+
+run_json >"$nightly/run.json"
+printf '[]' >"$nightly/issues.json"
+runs_json old >"$nightly/runs.json"
+check_runs success 2026-11-30T00:00:00Z >"$nightly/checks-old.json"
+printf '{"commits":[{"commit":{"message":"Merge the fixture change (#12)\\n\\nBody."}}]}' >"$nightly/compare.json"
+printf "2026-12-01T00:00:00Z Test Case '-[FooModule.FooTests testA]' failed (1.000 seconds).\n" >"$nightly/log.txt"
+printf '{"jobs":[%s,%s,%s,%s]}' \
+  "$(report_job 1 'full / package (0)' failure 9 '[{}]')" "$(report_job 2 'full / app (1)' cancelled 0 '[]')" \
+  "$(report_job 3 'full / ci' failure 9 '[{}]')" "$(report_job 4 full-pass skipped 0 '[]')" >"$nightly/jobs.json"
+
+report_nightly
+expect_writes "a failed full run opens one issue" "issues -X POST -f title=The nightly full run of main failed"
+expect_writes "the issue names the failing test" "FooTests/testA"
+expect_writes "the issue names the job that never ran" "Jobs that never ran"
+expect_writes "the issue names the merges since the last full pass" "Merge the fixture change (#12)"
+
+issue_with() {
+  printf '[{"number":5,"title":"The nightly full run of main failed","html_url":"https://example.invalid/issues/5","body":"%s<!-- nightly-state %s -->"}]' \
+    "${2:-}" "$1"
+}
+
+issue_with '{\"tests\":[\"BarTests/testB\"],\"jobs\":[],\"never_ran\":[]}' >"$nightly/issues.json"
+report_nightly
+expect_writes "a later failure updates the same issue" "issues/5 -X PATCH" "issues -X POST"
+expect_writes "the update keeps the earlier failing test" "BarTests/testB"
+
+printf '{"jobs":[%s,%s]}' "$(report_job 1 'full / package (0)' success 9 '[{}]')" \
+  "$(report_job 4 full-pass success 9 '[{}]')" >"$nightly/jobs.json"
+failed_body='The newest nightly full run of main did not pass: https://example.invalid/runs/3 at bad.\n\n## Jobs that never ran\n\n- `full / app (1)`\n\n## Merges since the last full pass\n\nThe culprit merge (#11)\n\n'
+issue_with '{\"tests\":[\"BarTests/testB\"],\"jobs\":[],\"never_ran\":[\"full / app (1)\"]}' "$failed_body" \
+  >"$nightly/issues.json"
+report_nightly
+expect_writes "a later pass keeps an issue that holds a failed test open" "issues/5 -X PATCH" "state=closed"
+expect_writes "a later pass clears the jobs that never ran" '"never_ran": []' "Jobs that never ran"
+expect_writes "a later pass keeps the failing run's link" "did not pass: https://example.invalid/runs/3 at bad."
+expect_writes "a later pass keeps the merges that failed" "The culprit merge (#11)" "did not pass: https://example.invalid/runs/7"
+
+printf '[{"number":5,"title":"The nightly full run of main failed","html_url":"https://example.invalid/issues/5","body":"Edited by hand."}]' \
+  >"$nightly/issues.json"
+report_nightly
+expect_writes "a later pass leaves an issue it cannot read open" "issues/5/comments" "state=closed"
+
+issue_with '{\"tests\":[],\"jobs\":[],\"never_ran\":[\"full / app (1)\"]}' >"$nightly/issues.json"
+report_nightly
+expect_writes "a later pass closes an issue that held only jobs that never ran" "issues/5 -X PATCH -f state=closed"
+
+printf '[]' >"$nightly/issues.json"
+report_nightly
+expect_no_write "a passing run with no issue writes nothing"
+
+printf '{"jobs":[%s]}' "$(report_job 1 decide success 9 '[{}]')" >"$nightly/jobs.json"
+report_nightly
+expect_no_write "a run that skipped a passed commit writes nothing"
+
+printf '{"jobs":[%s]}' "$(report_job 1 decide failure 9 '[{}]')" >"$nightly/jobs.json"
+report_nightly
+expect_writes "a run whose decision failed opens the issue" "issues -X POST"
+expect_writes "the issue says how to run it again" "Start the \`nightly\` workflow by hand"
+
+printf '{"jobs":[%s,%s]}' "$(report_job 1 'full / package (0)' failure 9 '[{}]')" \
+  "$(report_job 4 full-pass success 9 '[{}]')" >"$nightly/jobs.json"
+issue_with '{\"tests\":[],\"jobs\":[],\"never_ran\":[\"full / app (1)\"]}' >"$nightly/issues.json"
+for untrusted in "pull_request stranger/repo" "schedule stranger/repo" "pull_request example/repo" \
+  "schedule example/repo .github/workflows/other.yml"; do
+  # shellcheck disable=SC2086
+  run_json $untrusted >"$nightly/run.json"
+  report_nightly
+  expect_no_write "an untrusted run ($untrusted) writes and clears nothing"
+done
+run_json >"$nightly/run.json"
+printf '[]' >"$nightly/issues.json"
+
+warn_nightly() {
+  nightly_script python3 "$root/scripts/ci-nightly.py" warn || {
+    echo "FAIL: the warning exited with an error, so it could block a pull request" >&2
+    exit 1
+  }
+}
+
+printf '{"sha":"abc"}' >"$nightly/main.json"
+issue_with '{}' >"$nightly/issues.json"
+warn_nightly
+expect_log "a pull request warns while the issue is open" "::warning title=Nightly full run::The nightly full run of main is failing"
+printf '[]' >"$nightly/issues.json"
+check_runs success 2020-01-01T00:00:00Z >"$nightly/checks-abc.json"
+warn_nightly
+expect_log "no warning while main's newest commit has a full pass, however old" "in order" "::warning"
+rm "$nightly/checks-abc.json"
+printf '{"check_runs":[]}' >"$nightly/checks-abc.json"
+check_runs success 2020-01-01T00:00:00Z >"$nightly/checks-old.json"
+warn_nightly
+expect_log "an overdue full pass warns" "The nightly run is overdue"
+check_runs success "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$nightly/checks-old.json"
+warn_nightly
+expect_log "a recent full pass warns of nothing" "in order" "::warning"
+runs_json forged:stranger/repo >"$nightly/runs.json"
+check_runs success "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$nightly/checks-forged.json"
+warn_nightly
+expect_log "a fork's run never counts as a full pass" "No full run of main has passed yet"
+runs_json >"$nightly/runs.json"
+warn_nightly
+expect_log "no full pass yet warns" "No full run of main has passed yet"
+rm "$nightly/issues.json"
+warn_nightly
+expect_log "an unreadable state never blocks" "::notice"
 
 # The offline job looks up main's Ghostty cache by the setup action's key. A key that drifted would
 # miss on every tested push, and each one would rebuild Ghostty.
@@ -1104,8 +1872,8 @@ if [[ "$ci_run" != *"--fail-on-app-crash"* ]]; then
 fi
 echo "PASS: the CI shard fails when uniterm crashed"
 
-# The swift test watchdog samples with macOS's `sample`, so it is proved only on macOS. The changes
-# job runs these checks on Linux, and half 0 of the package jobs runs them again on macOS.
+# The swift test watchdog samples with macOS's `sample`, so it is proved only on macOS. CI's checks job
+# runs the cases above on Linux, and a macOS job runs all of them when the inputs of this script change.
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "SKIP: the package test time limit runs only on macOS"
   exit 0
@@ -2047,7 +2815,7 @@ followup_script() {
     body && /^$/ { print; next }
     body && /^          / { sub(/^          /, ""); print; next }
     body { exit }
-  ' "$root/.github/workflows/ci.yml" | sed 's/\${{ strategy.job-index }}/0/g'
+  ' "$root/.github/workflows/ci.yml" | sed 's/\${{ matrix.shard }}/0/g'
 }
 
 expect_followup() {
@@ -2142,10 +2910,10 @@ awk '/^  # The offline rebuild proves/ && !done { print "      - uses: actions/u
 expect_budget "an unnamed app step after setup with no limit is caught" "$scratch/ci-unnamed.yml" \
   'the step "actions/upload-artifact@v0" has no timeout-minutes'
 
-awk '/^  app:$/ { job = 1 } job && /^    timeout-minutes:/ { print "    timeout-minutes: 86"; job = 0; next } { print }' \
+awk '/^  app:$/ { job = 1 } job && /^    timeout-minutes:/ { print "    timeout-minutes: 121"; job = 0; next } { print }' \
   "$root/.github/workflows/ci.yml" >"$scratch/ci-over.yml"
 expect_budget "a job limit that is not the step limits plus setup is caught" "$scratch/ci-over.yml" \
-  "setup 5 plus the step limits 80 is not the job limit 86"
+  "setup 5 plus the step limits 115 is not the job limit 121"
 
 # gh 2.108 refuses to print a response that holds a terminal escape sequence unless it gets
 # --allow-escape-sequences, and CI job logs hold such sequences. The fake gh programs source this guard
@@ -2249,7 +3017,10 @@ printf '# Flaky Tests\n\n## Potential\n\n### An entry with no Count line\n\n- Se
 
 # Run 1 failed the shortcut test. Run 2 failed a shard and reran it. Run 3's first shard was
 # cancelled, and its log is gone. Only run 5 counts toward the second first-try measurement:
-# run 2 is too early, run 6 is a push, run 7 was cancelled, and run 8 ran no app job.
+# run 2 is too early, run 6 is a push, run 7 was cancelled, run 8 ran no app job, and run 9 ran a
+# subset of the tests. Run 10 changed only documents and run 11 ran only package tests, and GitHub lists
+# each job they skipped under the workflow's unexpanded name. Run 12 is a nightly run, whose shard
+# failed the shortcut test.
 cat >"$evidence/runs.json" <<'RUNS'
 {"workflow_runs":[
   {"id":1,"name":"ci","run_attempt":1,"created_at":"2026-11-27T09:00:00Z"},
@@ -2259,8 +3030,21 @@ cat >"$evidence/runs.json" <<'RUNS'
   {"id":5,"name":"ci","run_attempt":1,"event":"pull_request","conclusion":"success","created_at":"2026-12-06T09:00:00Z"},
   {"id":6,"name":"ci","run_attempt":1,"event":"push","conclusion":"success","created_at":"2026-12-06T10:00:00Z"},
   {"id":7,"name":"ci","run_attempt":1,"event":"pull_request","conclusion":"cancelled","created_at":"2026-12-06T11:00:00Z"},
-  {"id":8,"name":"ci","run_attempt":1,"event":"pull_request","conclusion":"success","created_at":"2026-12-06T12:00:00Z"}]}
+  {"id":8,"name":"ci","run_attempt":1,"event":"pull_request","conclusion":"success","created_at":"2026-12-06T12:00:00Z"},
+  {"id":9,"name":"ci","run_attempt":1,"event":"pull_request","conclusion":"success","created_at":"2026-12-06T13:00:00Z"},
+  {"id":10,"name":"ci","run_attempt":1,"event":"pull_request","conclusion":"success","created_at":"2026-12-06T14:00:00Z"},
+  {"id":11,"name":"ci","run_attempt":1,"event":"pull_request","conclusion":"success","created_at":"2026-12-06T15:00:00Z"},
+  {"id":12,"name":"nightly","run_attempt":1,"event":"schedule","conclusion":"failure","created_at":"2026-12-06T16:00:00Z"}]}
 RUNS
+skipped_app='{"id":0,"name":"app (${{ matrix.label }})","conclusion":"skipped","started_at":"2026-12-06T14:00:00Z","completed_at":"2026-12-06T14:00:00Z"}'
+printf '{"jobs":[%s,{"id":0,"name":"package (${{ matrix.label }})","conclusion":"skipped","started_at":"2026-12-06T14:00:00Z","completed_at":"2026-12-06T14:00:00Z"}]}' \
+  "$skipped_app" >"$evidence/jobs-10-1.json"
+printf '{"jobs":[{"id":110,"name":"package (0, subset)","conclusion":"success","started_at":"2026-12-06T15:00:00Z","completed_at":"2026-12-06T15:10:00Z"},%s]}' \
+  "$skipped_app" >"$evidence/jobs-11-1.json"
+printf '{"jobs":[{"id":120,"name":"full / app (0)","conclusion":"failure","started_at":"2026-12-06T16:00:00Z","completed_at":"2026-12-06T16:10:00Z"}]}' \
+  >"$evidence/jobs-12-1.json"
+printf '{"jobs":[{"id":90,"name":"app (0, subset)","conclusion":"success","started_at":"2026-12-06T13:00:00Z","completed_at":"2026-12-06T13:10:00Z"}]}' \
+  >"$evidence/jobs-9-1.json"
 printf '{"jobs":[{"id":9,"name":"package","conclusion":"success","started_at":"2026-11-27T09:00:00Z","completed_at":"2026-11-27T09:20:00Z"},%s]}' \
   "$(evidence_job 10 0 failure 2026-11-27T09:00:00Z 2026-11-27T09:12:00Z)" >"$evidence/jobs-1-1.json"
 printf '{"jobs":[%s,%s]}' \
@@ -2286,6 +3070,7 @@ evidence_log 21 "$other" failed
 evidence_log 22 "$other" failed
 evidence_log 23 "$other" passed
 evidence_log 31 "$other" passed
+evidence_log 120 "$shortcut" failed
 
 expect_evidence() {
   local name="$1" expected="$2"
@@ -2311,6 +3096,13 @@ if [[ "$(grep -A1 -F "FIRED: read each failed" "$scratch/evidence-out" | tail -n
   cat "$scratch/evidence-out" >&2
   exit 1
 fi
+expect_evidence "a nightly run's shortcut test failure fires too" "  run 12 attempt 1, full / app (0)"
+if grep -qF 'matrix.label' "$scratch/evidence-out"; then
+  echo "FAIL: a skipped job is listed as one whose log GitHub would not serve" >&2
+  cat "$scratch/evidence-out" >&2
+  exit 1
+fi
+echo "PASS: a skipped job is not read"
 expect_evidence "a job with no log is listed apart, not judged" \
   "Logs GitHub would not serve, so these jobs are not read above:"
 FAKE_GH_FLAG=unknown expect_evidence "a gh that does not know the escape flag still reads the logs" \
@@ -3439,6 +4231,7 @@ case "$path" in
   commits\?*) file=commits.json ;;
   compare/*) file="compare-${path##*...}.json" ;;
   actions/workflows/ci.yml/runs\?*) file=runs.json ;;
+  actions/workflows/nightly.yml/runs\?*) file=nightly-runs.json ;;
   actions/runs/*/attempts/*/jobs\?*)
     run="${path#actions/runs/}"
     file="jobs-${run%%/*}-$(sed -E 's|.*/attempts/([0-9]+)/.*|\1|' <<<"$path").json"
@@ -3566,6 +4359,17 @@ grep -qF "run 7 attempt 2" "$counter/out" && {
   exit 1
 }
 
+# The nightly run's attempts count beside the ci workflow's, under its called jobs' names.
+for night in 11 12 13; do
+  printf '{"jobs":[%s]}' "$(counter_job "${night}01" "full / package (1)" 1 "$night")" >"$counter/jobs-$night-1.json"
+  counter_log "${night}01" "FooTests testA passed" "FooTests testB passed"
+done
+printf '{"workflow_runs":[%s,%s,%s]}' "$(counter_run 11 1 new)" "$(counter_run 12 1 new)" "$(counter_run 13 1 new)" \
+  >"$counter/nightly-runs.json"
+counter_runs "3:1:new"
+expect_counter "nightly runs count toward a streak" "FIRED: 3 of 3 consecutive clean runs"
+rm "$counter/nightly-runs.json"
+
 counter_runs "2:1:new 3:1:new 4:1:new 6:1:new 8:1:new 9:1:new"
 expect_counter "a test cut off breaks the streak" "WAITING: 0 of 3 consecutive clean runs"
 expect_counter "a cut-off test is listed" "run 9 attempt 1: a test started and never finished"
@@ -3638,7 +4442,8 @@ report_pull() {
     "$number" "$created" "$closed" "$branch" "$repository"
 }
 
-printf '{"workflow_runs":[%s,%s,%s,%s]}' \
+printf '{"workflow_runs":[%s,%s,%s,%s,%s]}' \
+  "$(report_run 5 success 2026-12-14T00:00:00Z subset example/repo)" \
   "$(report_run 1 failure 2026-12-10T00:00:00Z topic example/repo)" \
   "$(report_run 2 'failure\\u001b[2J' 2026-12-11T00:00:00Z other example/repo)" \
   "$(report_run 3 success 2026-12-12T00:00:00Z patch fork/repo)" \
@@ -3656,6 +4461,7 @@ printf '{"jobs":[{"id":11,"name":"app (0)","conclusion":"failure","started_at":"
 sed 's/"id":11/"id":21/' "$report/jobs-1.json" >"$report/jobs-2.json"
 sed 's/"id":11/"id":31/; s/"failure"/"success"/' "$report/jobs-1.json" >"$report/jobs-3.json"
 sed 's/"id":11/"id":41/; s/"failure"/"success"/' "$report/jobs-1.json" >"$report/jobs-4.json"
+sed 's/"id":11/"id":51/; s/"failure"/"success"/; s/app (0)/app (0, subset)/' "$report/jobs-1.json" >"$report/jobs-5.json"
 printf "\033[36;1m2026-12-10T00:05:00.0Z Test Case '-[FooModule.FooTests testA]' failed (1.000 seconds).\033[0m\n" >"$report/log.txt"
 printf "2026-12-10T00:05:01.0Z Test Case '-[FooModule.BarTests ev\033[2Jil]' failed (1.000 seconds).\n" >>"$report/log.txt"
 
@@ -3672,7 +4478,8 @@ expect_report() {
   local expected
   for expected in "Failed jobs: 2, of which 0 have a log GitHub no longer serves" "Distinct failing tests: 2" \
     "FooTests/testA" "BarTests/ev" "by the target graph, over 3 pull requests:" \
-    "pull request runs that match no pull request: 1"; do
+    "pull request runs that match no pull request: 1" "Pull request runs that ran the test jobs: 4" \
+    "left out, since they ran a subset of the tests: 1"; do
     if ! grep -qF -- "$expected" "$report/out"; then
       echo "FAIL: report: $name: expected \"$expected\"" >&2
       cat "$report/out" >&2
@@ -3690,6 +4497,59 @@ expect_report() {
 expect_report "a failed job's log holding an escape sequence is read"
 FAKE_GH_FLAG=unknown expect_report "a gh that does not know the escape flag still reads the logs"
 FAKE_GH_FLAG=nohelp expect_report "a gh whose help query fails still reads the logs"
+
+# The class times and the flaky-test counts read the jobs' names. A run of a subset names only the
+# classes a change reached, and a shared job runs package tests under an app job's name.
+times_bin="$scratch/times-bin"
+mkdir -p "$times_bin"
+cat >"$times_bin/gh" <<'FAKE'
+#!/usr/bin/env bash
+if [[ "$1" == api ]]; then
+  printf '{"jobs":[{"id":1,"name":"%s","conclusion":"success"}]}' "$FAKE_JOB"
+else
+  printf "Test Suite 'FooUITests' passed at 2026-12-01.\n Executed 1 test, with 0 failures in 2.5 (2.6) seconds\n"
+fi
+FAKE
+chmod +x "$times_bin/gh"
+if ! PATH="$times_bin:$PATH" FAKE_JOB="app (0)" "$root/scripts/ui-test-class-times.py" 1 >"$scratch/log" 2>&1 ||
+  ! grep -qx "FooUITests 2.5" "$scratch/log"; then
+  echo "FAIL: the class times do not read a full run" >&2
+  cat "$scratch/log" >&2
+  exit 1
+fi
+echo "PASS: the class times read a full run"
+if ! PATH="$times_bin:$PATH" FAKE_JOB="full / app (0)" "$root/scripts/ui-test-class-times.py" 1 >"$scratch/log" 2>&1 ||
+  ! grep -qx "FooUITests 2.5" "$scratch/log"; then
+  echo "FAIL: the class times do not read a nightly run" >&2
+  cat "$scratch/log" >&2
+  exit 1
+fi
+echo "PASS: the class times read a nightly run"
+if PATH="$times_bin:$PATH" FAKE_JOB="app (0, subset)" "$root/scripts/ui-test-class-times.py" 1 >"$scratch/log" 2>&1 ||
+  ! grep -qF "ran a subset" "$scratch/log"; then
+  echo "FAIL: the class times read a run of a subset" >&2
+  cat "$scratch/log" >&2
+  exit 1
+fi
+echo "PASS: the class times refuse a run of a subset"
+
+if ! python3 -B - "$root/scripts/flaky-clean-runs.py" <<'PY'; then
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("flaky", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules["flaky"] = module
+spec.loader.exec_module(module)
+package, ui = [("FooTests", "testA")], [("FooUITests", "testA")]
+for name, tests, expected in (
+    ("package (0)", package, True), ("full / package (0)", package, True), ("app (0, package, subset)", package, True),
+    ("app (0)", package, False), ("full / app (1)", ui, True), ("package (0)", ui, False),
+):
+    assert module.wants({"name": name}, tests) == expected, (name, tests)
+PY
+  echo "FAIL: the flaky-test counts read the wrong jobs" >&2
+  exit 1
+fi
+echo "PASS: the flaky-test counts read shared and nightly jobs"
 
 # The signature report must say so when a Mac's WebKit differs from the table. This copy of the script
 # expects another signature for one method, and names a method and a class WebKit does not have. The

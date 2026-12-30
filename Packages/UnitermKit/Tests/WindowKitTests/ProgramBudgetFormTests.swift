@@ -3,6 +3,7 @@ import AppletKit
 import Foundation
 import PaneModel
 import QuestionsApplet
+import RepoFiles
 import ScriptHost
 import ScriptTestSupport
 import ScriptWire
@@ -101,9 +102,7 @@ final class ProgramBudgetFormTests: XCTestCase {
 
   /// The shipped fixture, read from the sibling test target so no copy can drift.
   private var askAll: URL {
-    URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("ScriptHostTests/Fixtures/ask-all.janet")
+    RepoFile.file("Packages/UnitermKit/Tests/ScriptHostTests/Fixtures/ask-all.janet")
   }
 
   /// Catches a wizard that the questions budget refuses, and a credit that is not given. The

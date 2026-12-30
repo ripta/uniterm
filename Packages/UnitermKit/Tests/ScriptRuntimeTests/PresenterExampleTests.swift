@@ -2,6 +2,7 @@ import CJanet
 import ControllerPackage
 import Darwin
 import Foundation
+import RepoFiles
 import ScriptWire
 import TextViewerModel
 import XCTest
@@ -226,10 +227,7 @@ final class PresenterExampleTests: XCTestCase {
   private static let folder = "/Users/synthetic/talk"
 
   private static var exampleURL: URL {
-    URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("examples/presenter")
+    RepoFile.folder("examples/presenter")
   }
 
   private static func example() throws -> Data {

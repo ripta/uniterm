@@ -152,12 +152,8 @@ final class PresentationUITests: UnitermUITestCase {
   /// The repo's example file, which the app does not bundle.
   private var presenterExample: String {
     get throws {
-      let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        .deletingLastPathComponent()
-
-      return try String(
-        contentsOf: root.appendingPathComponent("examples/presenter/presenter.janet"),
-        encoding: .utf8)
+      try String(
+        contentsOf: RepoFile.file("examples/presenter/presenter.janet"), encoding: .utf8)
     }
   }
 

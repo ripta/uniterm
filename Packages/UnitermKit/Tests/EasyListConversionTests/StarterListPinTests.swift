@@ -1,4 +1,5 @@
 import CryptoKit
+import RepoFiles
 import XCTest
 
 @testable import BrowserModel
@@ -9,19 +10,13 @@ import XCTest
 /// pin and to the files together, so a file edited by hand, or a pin edited with no new file behind
 /// it, fails here.
 final class StarterListPinTests: XCTestCase {
-  private var repositoryRoot: URL {
-    URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-  }
-
   private var resources: URL {
-    repositoryRoot.appendingPathComponent("Packages/UnitermKit/Sources/BrowserApplet/Resources")
+    RepoFile.folder("Packages/UnitermKit/Sources/BrowserApplet/Resources")
   }
 
   private func pin() throws -> [String: String] {
     let text = try String(
-      contentsOf: repositoryRoot.appendingPathComponent("starter-list.pin"), encoding: .utf8)
+      contentsOf: RepoFile.file("starter-list.pin"), encoding: .utf8)
     var values: [String: String] = [:]
 
     for line in text.split(separator: "\n") where !line.hasPrefix("#") {
@@ -153,7 +148,7 @@ final class StarterListPinTests: XCTestCase {
   /// Catches a licence file that was edited or swapped, and a build that ships no attribution.
   func testTheLicenceTermsAndAttributionMatchTheirPin() throws {
     let pins = try pin()
-    let folder = repositoryRoot.appendingPathComponent("ThirdParty/easylist")
+    let folder = RepoFile.folder("ThirdParty/easylist")
     let license = try Data(contentsOf: folder.appendingPathComponent("LICENSE"))
     let notice = try String(
       contentsOf: folder.appendingPathComponent("NOTICE"), encoding: .utf8)

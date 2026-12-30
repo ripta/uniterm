@@ -75,8 +75,12 @@ uniterm is UI-heavy, so the user's hands-on reviews produce a steady stream of t
 The full UI suite takes about 60 minutes, and outside a VM it needs the screen left alone. That is about 8 seconds per
 test, measured over 485 tests on 2026-12-17. Run it only when the change calls for it.
 
-- For a small or local fix, run the regression test and the UI test classes the change reaches, with
-  `make test-app-select UI_TESTS='...'`. Run the package tests with `make test-package-select` or `make test-package`.
+- For a small or local fix, run the regression test and the tests the change reaches. For a change to tests alone,
+  `make test-changed` chooses and runs them as CI does. `DRY_RUN=1` shows the plan first, and `BASE=<ref>` widens it to
+  a range. `make test-app-select` and `make test-package-select` run named tests.
+- For a source change, `make test-changed` plans the full UI suite, stops, and runs nothing, until the map from source
+  to UI classes lands. Pick the UI classes by what the diff touches and run them with
+  `make test-app-select UI_TESTS='...'`, and run `make test-package-changed` for the package tests.
 - Do not rerun the full `make test-app` suite after every fix.
 - Before pushing a branch, run the UI classes its change reaches on the final tree. An owed class holds the push, not
   the commit.
@@ -92,8 +96,12 @@ test, measured over 485 tests on 2026-12-17. Run it only when the change calls f
   a reason for a full run either.
 - A `/work-queue` plan names the UI classes for each milestone and review. It names the full suite only under the
   bullet above.
-- CI runs the full UI suite on every pull request that needs a build, so landing still covers what a scoped check
-  skips.
+- `ci.yml` selects a pull request's tests with `scripts/ci-select.py`. See "What CI runs" in `README.md`. Once the
+  `nightly` workflow is on `main`, its full run is the backstop for what a scoped check or a subset skips. Until then,
+  run what a subset skips yourself.
+- When a pull request's CI warns about the nightly full run, read the issue it names before going on. A failure there
+  is a defect. When your change fixes it, or adds its entry to `spec/flaky-tests.md`, close the issue once that change
+  is on `main`.
 - When `TerminalSessionIntegrationTests` fail with `surfaceCreateFailed`, check whether the display was off during the
   run, with `pmset -g log`. On 2026-11-06 every failing run fell in a window when the display was off, and the tests
   passed outside it. That is a correlation. The cause is not confirmed.
@@ -226,9 +234,9 @@ pays for itself, so this project goes further than logging it.
 - No run repeats a test or reruns a CI job to make a row's trigger fire.
 - The command lists the jobs whose logs GitHub would not serve. It cannot judge those, so read them by hand.
 - When a waiting row finishes, remove its check from `scripts/ci-waiting-evidence.sh`.
-- The command also counts pull request runs toward the next first-try measurement. That check has no queue row and
-  holds nothing. When it says FIRED, run the command it names, and compare the result with the report the command
-  names. Then move the check's start, or remove the check.
+- The command also counts pull request runs toward the next first-try measurement, full runs only. That check has no
+  queue row and holds nothing. When it says FIRED, run the command it names, and compare the result with the report
+  the command names. Then move the check's start, or remove the check.
 - The command also reports each flaky-test entry that carries a Count line in `spec/flaky-tests.md`: its streak of
   clean CI runs since its fix, against a target of 3N. These checks have no queue row and hold nothing. When one says
   FIRED, read the failures it lists, then move the entry to Fixed by the rule in `spec/flaky-tests.md`. An entry that

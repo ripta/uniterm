@@ -4,6 +4,7 @@ import Foundation
 import HelperHost
 import ListWire
 import ProcessTestSupport
+import RepoFiles
 import XCTest
 import os
 
@@ -346,11 +347,7 @@ final class ListConverterJobTests: XCTestCase, ScaleMeasuring {
 
     var inputs: [(String, Data)] = []
 
-    let root = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-
-    let cache = root.appending(path: ".cache/starter-list")
+    let cache = RepoFile.generated(".cache/starter-list", from: ["starter-list.pin"])
 
     if let commit = try? FileManager.default.contentsOfDirectory(atPath: cache.path).first {
       let folder = cache.appending(path: "\(commit)/inputs")

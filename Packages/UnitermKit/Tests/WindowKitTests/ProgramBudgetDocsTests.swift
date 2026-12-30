@@ -1,4 +1,5 @@
 import Foundation
+import RepoFiles
 import ScriptWire
 import StatusKit
 import XCTest
@@ -9,11 +10,8 @@ import XCTest
 /// either side shows here. They cannot prove the docs' sentences are true, which a reviewer reads.
 final class ProgramBudgetDocsTests: XCTestCase {
   private func budgetDocs() throws -> String {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent()
     let whole = try String(
-      contentsOf: root.appendingPathComponent("docs/scripting.md"), encoding: .utf8)
+      contentsOf: RepoFile.file("docs/scripting.md"), encoding: .utf8)
     let start = try XCTUnwrap(whole.range(of: "\n## Budgets\n"), "the section is gone")
     let rest = whole[start.upperBound...]
 

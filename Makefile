@@ -10,7 +10,8 @@ MAKEFLAGS += --warn-undefined-variables
 #
 # The targets below only hand over to a script the system bash can run, so a machine that runs its UI
 # tests in a VM needs no newer bash. A direct run goes through a second make, which checks.
-ui_handover_goals := test-app test-app-select test-app-shard ci-app ui-test-setup
+ui_handover_goals := test-app test-app-select test-app-shard ci-app ui-test-setup test-changed \
+	test-package-changed test-app-changed
 BASH_MAJOR := $(shell bash -c 'echo $${BASH_VERSINFO[0]}')
 ifneq ($(if $(MAKECMDGOALS),$(filter-out $(ui_handover_goals),$(MAKECMDGOALS)),help),)
 ifneq ($(filter 0 1 2 3,$(BASH_MAJOR)),)
@@ -45,8 +46,14 @@ CANVAS_LAYOUT_COST_SCRATCH ?= .build/swiftpm-release-c
 FUZZ_ITERATIONS ?= 5000
 # Space-separated Swift paths, relative to the repo root, for fmt-select. Empty formats nothing.
 FILES ?=
-# Set to 1 to have clean-test-processes list what it would end, without ending it.
+# Set to 1 to have clean-test-processes list what it would end, without ending it, or to have the
+# test-changed targets print their plan and run nothing.
 DRY_RUN ?=
+# A git ref that widens the test-changed targets to every change since its merge base with HEAD. Empty
+# covers only the uncommitted and untracked files.
+BASE ?=
+# Set to 1 to let test-changed or test-app-changed run the full UI suite when their plan holds it.
+FULL_UI ?=
 # Seconds one package test may run before it is sampled and aborted. It sits above the longest wait
 # a failing test makes, so a failing test still reports its own assertion.
 TEST_TIME_LIMIT ?= 120
@@ -66,10 +73,25 @@ UI_TESTS ?=
 # count differs. When empty, only zero tests fail.
 EXPECTED_TESTS ?=
 # 0-based shard index for test-app-shard, from 0 to SHARDS-1, and for test-package-shard and
-# ci-package-shard, 0 or 1.
+# ci-package-job, 0 or 1.
 SHARD ?=
 # Total number of shards for test-app-shard. Must be at least 1.
 SHARDS ?=
+# Space-separated UI test classes that test-app-shard splits. Empty splits every class in the bundle,
+# and a name the bundle lacks fails.
+UI_CLASSES ?=
+# Space-separated package test targets, for test-package-planned.
+PACKAGE_TARGETS ?=
+# Set to 1 to have test-package-planned run the log store tests, in a process of their own.
+PACKAGE_LOG_STORE ?=
+# What ci-package-job runs as its tests: shard, planned, or empty for none.
+TESTS ?=
+# Space-separated targets that ci-package-job runs before and after its tests.
+CHECKS_BEFORE ?=
+CHECKS_AFTER ?=
+# The targets test-planned-here runs for the package and UI tests.
+PACKAGE_STEP ?=
+UI_STEP ?=
 # Space-separated swift test filters, for test-package-select. Each is a regular expression, and
 # reaches swift test as typed.
 PACKAGE_TESTS ?=
@@ -86,6 +108,8 @@ UNTIL ?=
 WEBKIT_RECORD ?= $(abspath Packages/UnitermKit/Sources/BrowserInspector/Resources/webkit-compatibility.json)
 
 PACKAGE_DIR := Packages/UnitermKit
+empty :=
+space := $(empty) $(empty)
 SWIFT_DIRS := App Helpers UITestFixtures UITests $(PACKAGE_DIR)/Sources $(PACKAGE_DIR)/Tests $(PACKAGE_DIR)/Package.swift
 swiftpm_ci_flags = $(if $(SWIFTPM_PREPARED_CACHE),--cache-path "$(abspath $(SWIFTPM_PREPARED_CACHE))" --only-use-versions-from-resolved-file)
 xcode_swiftpm_ci_flags = $(if $(SWIFTPM_PREPARED_CACHE),-packageCachePath "$(abspath $(SWIFTPM_PREPARED_CACHE))" -scmProvider system -onlyUsePackageVersionsFromResolvedFile)
@@ -166,8 +190,8 @@ test-package: ghostty ## Run the package tests with swift test, each test under 
 # CI runs the package tests as two jobs on two runners, split by test target. Half 0 runs the targets
 # this pattern names. Half 1 skips the same pattern, so it runs every other target, including any
 # target added later. The split weighs the targets by run 48735698981's serial test times: the four
-# targets here took 14.6 minutes, and the rest 20.4. Half 0 also runs the other checks, about 7
-# minutes. Half 1 runs the log store tests in a process of their own, the same way test-package does.
+# targets here took 14.6 minutes, and the rest 20.4. In a full CI run, half 0's job also takes the
+# macOS checks. Half 1 runs the log store tests in a process of their own, the same way test-package does.
 package_shard_0_targets := ^(BrowserAppletTests|BrowserInspectorTests|ExecDriverTests|TerminalSurfaceTests)\.
 
 .PHONY: test-package-shard
@@ -200,6 +224,20 @@ test-package-select: ghostty ## Run only the named package tests, e.g. make test
 test-webkit-smoke: ghostty ## Run the WebKit smoke tests against real web views and rewrite this build's entry in the compatibility record (commit the result)
 	cd $(PACKAGE_DIR) && UNITERM_WEBKIT_RECORD="$(WEBKIT_RECORD)" $(keep_test_hangs) ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter BrowserInspectorSmokeTests
+
+# The targets that CI's subsets name. It is the package tests' second split: the plan picks whole test
+# targets, and they run as test-package runs them.
+planned_filter = ^($(subst $(space),|,$(strip $(PACKAGE_TARGETS))))\.
+
+.PHONY: test-package-planned
+test-package-planned: ghostty ## Run the named package test targets as CI runs them, e.g. make test-package-planned PACKAGE_TARGETS='AtomicFileTests ThemeTests'
+	$(if $(strip $(PACKAGE_TARGETS)),,$(error PACKAGE_TARGETS is empty. Name the test targets to run, or use make test-package for all of them))
+	cd $(PACKAGE_DIR) && $(keep_test_hangs) ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
+		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter '$(planned_filter)' --skip LogStoreTests --skip BrowserInspectorSmokeTests
+	if [[ -n "$(PACKAGE_LOG_STORE)" ]]; then \
+		cd $(PACKAGE_DIR) && $(keep_test_hangs) ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
+			swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter LogStoreTests; \
+	fi
 
 # A helper's sandbox cannot be proved from a package build. This runs the probe and the samples
 # against each helper inside the built app, and it fails when a helper is missing, so a lost copy
@@ -321,7 +359,7 @@ test-app-select: ## Run only the named UI test classes or methods, e.g. make tes
 
 .PHONY: test-app-shard
 test-app-shard: ## Run one shard of the UI tests, e.g. make test-app-shard SHARD=0 SHARDS=3. They run where ui-test-setup chose, and a run outside the VM needs the pointer and keyboard left alone. A failed shard keeps XCTest's event log in .build/DerivedData-test/ui-test-kept-log-shard-SHARD.txt.gz
-	$(ui_runner) test-app-shard CONFIGURATION="$(CONFIGURATION)" SHARD="$(SHARD)" SHARDS="$(SHARDS)"
+	$(ui_runner) test-app-shard CONFIGURATION="$(CONFIGURATION)" SHARD="$(SHARD)" SHARDS="$(SHARDS)" UI_CLASSES=$(call shell_quote,$(value UI_CLASSES))
 
 # A failing UI test would otherwise attach a recording of the whole screen, with whatever else is
 # on it. The tests keep screenshots of uniterm's own elements instead. The scheme also keeps no
@@ -352,7 +390,7 @@ test-app-shard-here: ghostty
 	@echo "Enumerating test classes under screen lock..."
 	@UNITERM_UI_RECORD_DIR= $(ui_products) scripts/run-ui-tests.sh scripts/list-ui-test-classes.sh $(XCODEBUILD_TEST) >$(TEST_DERIVED_DATA)/class-list.txt
 	@echo "Splitting into $(SHARDS) shards..."
-	@scripts/shard-ui-tests.sh $(SHARD) $(SHARDS) $(TEST_DERIVED_DATA)/class-list.txt $(TEST_DERIVED_DATA)/shard-$(SHARD)-count.txt scripts/ui-test-class-times.txt >$(TEST_DERIVED_DATA)/shard-$(SHARD).txt
+	@scripts/shard-ui-tests.sh $(SHARD) $(SHARDS) $(TEST_DERIVED_DATA)/class-list.txt $(TEST_DERIVED_DATA)/shard-$(SHARD)-count.txt scripts/ui-test-class-times.txt '$(UI_CLASSES)' >$(TEST_DERIVED_DATA)/shard-$(SHARD).txt
 	@if [[ ! -s $(TEST_DERIVED_DATA)/shard-$(SHARD).txt ]]; then \
 		echo "Error: shard $(SHARD) is empty" >&2; exit 1; \
 	fi
@@ -386,6 +424,28 @@ swiftpm-offline-check: ## Resolve and build the Swift packages with the network 
 swiftpm-prepare-cache: ghostty ## Fill the shared SwiftPM cache and verify both resolvers can use it offline
 	scripts/swiftpm-offline-check.sh --prepare
 
+##@ Changed files
+
+changed_flags = $(if $(BASE),--base "$(BASE)") $(if $(DRY_RUN),--dry-run) $(if $(FULL_UI),--full-ui)
+
+.PHONY: test-changed
+test-changed: ## Run the package and UI tests the uncommitted and untracked changes need, as CI chooses them. BASE=<ref> widens the range, and DRY_RUN=1 prints only the plan
+	python3 scripts/ci-select.py local $(changed_flags)
+
+.PHONY: test-package-changed
+test-package-changed: ## Run only the package tests that test-changed would run
+	python3 scripts/ci-select.py local --kind package $(changed_flags)
+
+.PHONY: test-app-changed
+test-app-changed: ## Run only the UI tests that test-changed would run
+	python3 scripts/ci-select.py local --kind app $(changed_flags)
+
+# How test-changed runs both kinds of test in one VM run.
+.PHONY: test-planned-here
+test-planned-here:
+	make $(PACKAGE_STEP) PACKAGE_TARGETS='$(PACKAGE_TARGETS)' PACKAGE_LOG_STORE='$(PACKAGE_LOG_STORE)'
+	make $(UI_STEP) SHARD=$(SHARD) SHARDS=$(SHARDS) UI_CLASSES='$(UI_CLASSES)'
+
 ##@ Lint
 
 .PHONY: fmt
@@ -401,12 +461,17 @@ fmt-select: ## Format only the named files, e.g. make fmt-select FILES='App/AppD
 	$(if $(filter %.swift,$(FILES)),swift format --configuration .swift-format --in-place $(filter %.swift,$(FILES)))
 
 .PHONY: lint
-lint: fmt-check ## Lint Swift sources and check the scripts parse
+lint: ## Check the scripts parse. make fmt-check checks the Swift formatting
 	for script in scripts/*.sh; do bash -n "$$script" || exit 1; done
 	sh -n Support/ghostty-bin/ghostty
 
+.PHONY: check-repo-reads
+check-repo-reads: ## Fail when a test builds a repo path other than through RepoFile, which the test selection reads
+	scripts/check-repo-reads.py --self-test
+	scripts/check-repo-reads.py
+
 .PHONY: check
-check: check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory check-file-url-kind check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions check-no-setenv check-async-continue-after-failure check-path-names ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, that no raw path reaches a terminal start, that file URLs say their kind, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, that nothing edits the process environment, that no async test sits beside continueAfterFailure = false, that no path is split or tested at a slash by characters, and that the sandbox is off
+check: check-repo-reads check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory check-file-url-kind check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions check-no-setenv check-async-continue-after-failure check-path-names ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, that no raw path reaches a terminal start, that file URLs say their kind, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, that nothing edits the process environment, that no async test sits beside continueAfterFailure = false, that no path is split or tested at a slash by characters, that tests read repo files only through RepoFile, and that the sandbox is off
 	scripts/check-swift-mode.sh
 	scripts/check-sandbox-off.sh --self-test
 	scripts/check-sandbox-off.sh
@@ -503,37 +568,50 @@ record-starter-list: ghostty ## Generate the starter list and write its hashes i
 web-assets: ## Fetch the pinned Markdown parser and sanitizer, verify them, and copy them in. Needs the network
 	scripts/fetch-web-assets.sh
 
-# CI runs two package jobs and three app shards side by side, then ghostty-offline-check and
+# A full CI run has two package jobs and three app shards side by side, and ghostty-offline-check and
 # test-ghostty-patches. Those two run only when no earlier run proved the same Ghostty inputs on the
-# same runner image. The job targets let a failed job be rerun locally on its own. A CI run calls
-# ci-package-shard and test-app-shard, not ci-package and ci-app, so those two cover everything for a
-# local full run.
+# same runner image. A pull request runs only the jobs its changed files need. The job targets let a
+# failed job be rerun locally on its own. A CI run calls ci-package-job and test-app-shard, not
+# ci-package and ci-app, so those two cover everything for a local full run.
 .PHONY: ci
 ci: ci-package ci-app ghostty-offline-check test-ghostty-patches ## Run every CI job. Includes the 4-minute offline Ghostty rebuild
 
 .PHONY: ci-package
 ci-package: fmt-check lint check test-ci test-package test-helper-sandbox swiftpm-offline-check ## Run what CI's two package jobs run: checks, package tests, helper sandbox tests, and the SwiftPM offline check
 
-# Half 0 runs the checks besides the package tests, since its tests take less time. Its helper run
-# follows its package tests, so it reuses their build, the same way ci-package orders them.
-package_shard_steps_0 := fmt-check lint check test-ci test-package-shard test-helper-sandbox swiftpm-offline-check
-package_shard_steps_1 := test-package-shard
-
-.PHONY: ci-package-shard
-ci-package-shard: ## Run one of CI's two package jobs, e.g. make ci-package-shard SHARD=0. Together they run what ci-package runs
-	if [[ "$(SHARD)" != 0 && "$(SHARD)" != 1 ]]; then echo "Error: SHARD must be 0 or 1" >&2; exit 1; fi
-	for step in $(package_shard_steps_$(SHARD)); do $(MAKE) "$$step" SHARD=$(SHARD) || exit 1; done
+# What one of CI's macOS jobs runs besides its UI tests: the macOS checks the change needs, around the
+# package tests it needs. The plan from scripts/ci-select.py names them. The steps call make by name,
+# since a $(MAKE) here would run them under make -n, which the plan reads to compare recipes.
+.PHONY: ci-package-job
+ci-package-job: ## Run what one CI package job runs, e.g. make ci-package-job SHARD=0 TESTS=shard CHECKS_AFTER=test-helper-sandbox
+	case "$(TESTS)" in \
+		shard) tests=test-package-shard ;; \
+		planned) tests=test-package-planned ;; \
+		"") tests= ;; \
+		*) echo "Error: TESTS must be shard, planned, or empty" >&2; exit 1 ;; \
+	esac; \
+	for step in $(CHECKS_BEFORE) $$tests $(CHECKS_AFTER); do \
+		make "$$step" SHARD=$(SHARD) PACKAGE_TARGETS='$(PACKAGE_TARGETS)' PACKAGE_LOG_STORE='$(PACKAGE_LOG_STORE)' || exit 1; \
+	done
 
 .PHONY: ci-app
 ci-app: test-app ## Run the UI tests locally. CI runs test-app-shard for each of three shards instead
 
-.PHONY: ci-changes
-ci-changes:
-	bash scripts/ci-changes.sh
+.PHONY: ci-select
+ci-select:
+	python3 scripts/ci-select.py ci
 
-.PHONY: ci-tested-tree
-ci-tested-tree:
-	bash scripts/ci-tested-tree.sh
+.PHONY: ci-nightly-decide
+ci-nightly-decide:
+	python3 scripts/ci-nightly.py decide
+
+.PHONY: ci-nightly-report
+ci-nightly-report:
+	python3 scripts/ci-nightly.py report
+
+.PHONY: ci-full-run-warning
+ci-full-run-warning:
+	python3 scripts/ci-nightly.py warn
 
 .PHONY: ci-mac-choice
 ci-mac-choice:

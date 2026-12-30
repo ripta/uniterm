@@ -1,6 +1,7 @@
 import AppletKit
 import ControllerPackage
 import Foundation
+import RepoFiles
 import XCTest
 
 @testable import ExecDriver
@@ -224,11 +225,8 @@ final class ExecCommandFramesTests: XCTestCase {
   /// "Driver commands" section counts, so a name that another section uses never covers for it. It
   /// cannot prove the documentation's sentences are true. A reviewer reads those.
   func testTheDocumentationNamesEveryFrameFieldAndRefusalCodeOfTheCommandFrames() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent()
     let whole = try String(
-      contentsOf: root.appendingPathComponent("docs/scripting.md"), encoding: .utf8)
+      contentsOf: RepoFile.file("docs/scripting.md"), encoding: .utf8)
     let start = try XCTUnwrap(whole.range(of: "\n### Driver commands\n"), "the section is gone")
     let rest = whole[start.upperBound...]
     let docs = String(rest[..<(rest.range(of: "\n## ")?.lowerBound ?? rest.endIndex)])
