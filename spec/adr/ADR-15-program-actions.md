@@ -25,6 +25,10 @@ action it takes traces back to that choice.
 - **C1** (relaxes P1): uniterm's own work when a program's permission ends is not the program's action, so P1 does not
   govern how that work behaves. It still treats what the program left as it treats what the user left.
 - **C2** (relaxes P1): an action a program performs that has no user counterpart has no user behavior to match.
+- **C3** (relaxes P1 and P2): while the user is asked what to do with unsaved work, a program's change to that work is
+  refused, and the program is told to try again. The user's own change is not refused. A change made there brings the
+  question back, so a program that kept changing the work would hold the user at the question without limit, which
+  ADR-14 P15 forbids. The refusal lasts as long as the question and the saves the user chose from it.
 
 ## Consequences
 
@@ -78,6 +82,9 @@ action it takes traces back to that choice.
   and "- **Treat a program's change as unchosen, and keep it inert or out of the way.** Each guard covered one case and
   left its neighbors open. The result was an app that behaved differently depending on who acted, without being safe. -
   **Decide case by case.** Every feature would re-argue the same question, and the answers would drift apart."
+- 2026-12-29: Added C3, which relaxes P1 and P2 for a program's change to unsaved work while the user is asked about
+  that work. Such a change brings the question back, so P2 as written let a program hold the user's attention without
+  limit, against ADR-14 P15.
 
 ## References
 

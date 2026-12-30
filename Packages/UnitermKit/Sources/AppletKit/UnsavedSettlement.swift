@@ -8,11 +8,16 @@ public struct UnsavedParty {
   public var stopSaves: (Set<AppletTabID>) -> Void
   public var save: ([AppletUnsavedWork]) async -> Bool
 
+  /// Told true before the settlement's first question, and false once the settlement ends. It
+  /// covers everything the party acts on. See `Applet.setSettlingUnsavedWork`.
+  public var settling: (Bool) -> Void
+
   public init(
     id: ObjectIdentifier, unsaved: @escaping () -> [AppletUnsavedWork],
     saving: @escaping () -> [AppletUnsavedWork], untilSavesEnd: @escaping () async -> Void,
     stopSaves: @escaping (Set<AppletTabID>) -> Void,
-    save: @escaping ([AppletUnsavedWork]) async -> Bool
+    save: @escaping ([AppletUnsavedWork]) async -> Bool,
+    settling: @escaping (Bool) -> Void = { _ in }
   ) {
     self.id = id
     self.unsaved = unsaved
@@ -20,6 +25,7 @@ public struct UnsavedParty {
     self.untilSavesEnd = untilSavesEnd
     self.stopSaves = stopSaves
     self.save = save
+    self.settling = settling
   }
 
   /// The whole of an applet.
@@ -27,7 +33,8 @@ public struct UnsavedParty {
     self.init(
       id: ObjectIdentifier(applet), unsaved: { applet.unsavedWork },
       saving: { applet.savesUnderWay }, untilSavesEnd: { await applet.untilSavesEnd() },
-      stopSaves: { applet.stopSavesUnderWay(of: $0) }, save: { await applet.saveUnsavedWork($0) })
+      stopSaves: { applet.stopSavesUnderWay(of: $0) }, save: { await applet.saveUnsavedWork($0) },
+      settling: { applet.setSettlingUnsavedWork($0) })
   }
 }
 
@@ -37,6 +44,11 @@ public struct UnsavedParty {
 /// The user lets work go by name: with Don't Save, or by stopping its save. A named file whose save
 /// has not begun is then never started. A save no wait named is never stopped. An edit made after
 /// the user let a tab go is asked about again, as is one on a tab no question named.
+///
+/// Every party is settling from the first question until the run ends, and is told so, whether or
+/// not it holds unsaved work yet. A program's edits to what a party acts on are refused meanwhile,
+/// so a program cannot bring the question back by editing, in a listed tab or in a clean one. A
+/// party that appears during the run is told at the next question.
 @MainActor
 public final class UnsavedSettlement {
   private struct Entry: Hashable {
@@ -106,6 +118,9 @@ public final class UnsavedSettlement {
   private(set) var saveTask: Task<Void, Never>?
 
   private var letGo: Set<Entry> = []
+
+  /// The parties told they are settling, which the end of the run takes back.
+  private var settling: [UnsavedParty] = []
   private var stopped: [String] = []
   private var stops = 0
 
@@ -131,6 +146,8 @@ public final class UnsavedSettlement {
   /// True when the close may go ahead. It can run again after another question, and it remembers
   /// what the user let go.
   public func run() async -> Bool {
+    defer { endSettling() }
+
     while !lifetime.hasEnded {
       if !saving.isEmpty {
         guard await waitForSaves() else { return false }
@@ -143,6 +160,8 @@ public final class UnsavedSettlement {
       }.filter { !$0.1.isEmpty }
 
       guard !holding.isEmpty else { return true }
+
+      beginSettling()
 
       switch await ask(holding.flatMap(\.1), stopped) {
       case .cancel:
@@ -163,6 +182,22 @@ public final class UnsavedSettlement {
 
   private var saving: [Listed] {
     parties().flatMap { party in party.saving().map { (party, $0) } }
+  }
+
+  /// Tells every party not yet told that it is settling.
+  private func beginSettling() {
+    let told = Set(settling.map(\.id))
+
+    for party in parties() where !told.contains(party.id) {
+      party.settling(true)
+      settling.append(party)
+    }
+  }
+
+  private func endSettling() {
+    for party in settling { party.settling(false) }
+
+    settling = []
   }
 
   /// Shows one wait over the files `files` gives, and acts on the user's choice. A stop reaches the

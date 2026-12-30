@@ -442,6 +442,19 @@ public protocol Applet: AnyObject {
   /// still land, and the applet says so when it does. A stopped save reports no failure.
   func stopSavesUnderWay(of tabs: Set<AppletTabID>)
 
+  /// Tells the applet that a close or a quit is settling its unsaved work, or has stopped. The user
+  /// is being asked what to do with unsaved work, or the saves the user chose are running.
+  ///
+  /// Meanwhile the applet refuses a program's edit to any of its tabs, one opened meanwhile
+  /// included, with words that say to try again. That bounds the question. An edit made after the
+  /// question was asked is asked about again, so a program that kept editing would bring the
+  /// question back for as long as it went on. The user's own edits are not refused, and are asked
+  /// about again.
+  ///
+  /// Each true is followed by one false, however the settlement ends. Two settlements can cover
+  /// one applet, so an applet counts them.
+  func setSettlingUnsavedWork(_ settling: Bool)
+
   var host: (any AppletHost)? { get set }
 
   /// The directory the applet's current work is in, as an absolute path, as the applet holds it. A
@@ -680,6 +693,8 @@ extension Applet {
   public func untilSavesEnd() async {}
 
   public func stopSavesUnderWay(of tabs: Set<AppletTabID>) {}
+
+  public func setSettlingUnsavedWork(_ settling: Bool) {}
 
   /// An applet with one part running names itself by its title.
   public var runningLabels: [String] {

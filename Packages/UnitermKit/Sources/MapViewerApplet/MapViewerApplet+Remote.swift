@@ -80,6 +80,8 @@ extension MapTab {
       guard mayShow(record.path, to: command.access) else {
         throw ControlDispatcher.unreadable
       }
+
+      if holdsProgramEdits { throw Self.settlingRefusal() }
     }
 
     switch command.name {
@@ -272,6 +274,14 @@ extension MapTab {
     if outcome.addsPastLimit { reply["notice"] = .string(Self.pastTheLimit(limits.maxPoints)) }
 
     return .object(reply)
+  }
+
+  /// The error a program gets for an edit sent while the user is asked about the tab's unsaved
+  /// pins, or while a close's saves run. It says to retry, and names nothing the file holds. The
+  /// user's own edit is never refused for this.
+  static func settlingRefusal() -> AppletCommandError {
+    AppletCommandError(
+      .refused, "the map is settling its unsaved pins with the user. Try again once that ends")
   }
 
   /// Applies an edit for a program, and turns a refusal into the error it gets.

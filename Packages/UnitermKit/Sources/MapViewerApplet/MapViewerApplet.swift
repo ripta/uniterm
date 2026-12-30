@@ -289,6 +289,30 @@ final class MapTab: ViewerTab {
   /// file loads or a reopened tab takes back its pins.
   private(set) var edits = 0
 
+  /// How many questions about the tab's unsaved edits are up, counting a close of the tab from its
+  /// question until it ends. While any is, or while a close or a quit settles the whole pane, a
+  /// program's edit is refused and told to try again.
+  ///
+  /// Each of those questions is asked again after an edit it did not name. Without the refusal, a
+  /// program that edited while each one was up would hold the user there for as long as it went on.
+  private var settlements = 0
+
+  var holdsProgramEdits: Bool { settlements > 0 || (pane?.settlements ?? 0) > 0 }
+
+  func setSettling(_ settling: Bool) {
+    settlements = max(0, settlements + (settling ? 1 : -1))
+  }
+
+  /// Asks a question about the tab's unsaved edits, which a program's edit cannot bring back.
+  private func confirmSettling(_ request: AppletConfirmation, lifetime: LinkLifetime) async -> Bool
+  {
+    setSettling(true)
+
+    defer { setSettling(false) }
+
+    return await pane?.confirm(request, lifetime: lifetime) == true
+  }
+
   /// A question about unsaved edits, while it is open.
   private(set) var asking: Task<Void, Never>?
 
@@ -743,9 +767,8 @@ final class MapTab: ViewerTab {
 
     if !stale, hasUnsavedWork {
       let asked = edits
-      let confirmed =
-        await pane?.confirm(
-          discardQuestion(name: displayName, opening: file), lifetime: beginQuestion()) == true
+      let confirmed = await confirmSettling(
+        discardQuestion(name: displayName, opening: file), lifetime: beginQuestion())
 
       try requireCurrentAside(generation)
 
@@ -1249,7 +1272,7 @@ final class MapTab: ViewerTab {
         title: "Discard your changes to \u{201C}\(displayName)\u{201D}?",
         detail: detail, confirmTitle: confirmTitle, cancelTitle: "Cancel")
 
-      guard await pane?.confirm(request, lifetime: lifetime) == true, !closed else { return false }
+      guard await confirmSettling(request, lifetime: lifetime), !closed else { return false }
 
       if asked == edits, !isSaving { return true }
     }

@@ -744,6 +744,14 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
     await tab.saveForClose(origin: tab.userStartOrigin ?? startedOrigin)
   }
 
+  /// How many closes and quits are settling the pane's unsaved work now. A tab reads it, so one
+  /// opened meanwhile is covered too.
+  private(set) var settlements = 0
+
+  public func setSettlingUnsavedWork(_ settling: Bool) {
+    settlements = max(0, settlements + (settling ? 1 : -1))
+  }
+
   // MARK: Saves under way
 
   public var savesUnderWay: [AppletUnsavedWork] {

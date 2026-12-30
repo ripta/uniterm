@@ -272,7 +272,8 @@ extension MapViewerApplet {
       saving: { acted().compactMap(\.saveUnderWay) },
       untilSavesEnd: { for tab in acted() { await tab.untilSaveEnds() } },
       stopSaves: { ids in for tab in acted() where ids.contains(tab.id) { tab.stopSaves() } },
-      save: { [self] in await saveUnsavedWork($0) })
+      save: { [self] in await saveUnsavedWork($0) },
+      settling: { settling in for tab in acted() { tab.setSettling(settling) } })
 
     let settlement = UnsavedSettlement(
       parties: { [party] },

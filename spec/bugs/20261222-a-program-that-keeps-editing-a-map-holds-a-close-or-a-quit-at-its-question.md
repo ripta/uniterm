@@ -1,7 +1,8 @@
 # A program that keeps editing a map holds a close or a quit at its unsaved question
 
-**Status:** open
-**Estimate:** medium; one open design decision, what bounds the program
+**Status:** fixed 2026-12-29
+**Fixed:** 2026-12-29
+**Estimate:** medium; one design decision, settled by the user on 2026-12-29: a program's edits are refused meanwhile
 **Observed:** 2026-12-22
 
 ## Observed
@@ -77,3 +78,28 @@ The proposal that added the questions is implemented and frozen, so it lists no 
 behavior is kept, ADR-14 needs a carve-out, since closing this bug alone would leave the code and the ADR disagreeing.
 ADR-15 is accepted. Its P2 says of a program that may act: "its action is not weakened, delayed, or hidden." Refusing
 edits during a question conflicts with it unless a carve-out is added.
+
+## Fix, 2026-12-29
+
+The user chose, on 2026-12-29, to refuse a program's edits while the user is asked, and approved a carve-out for it,
+ADR-15 C3.
+
+- A close or a quit tells every applet it covers that it is settling, from its first question until it ends. A map then
+  refuses `add-pin`, `remove-pin`, `clear-pins`, and `set-pins` from a program, in every tab of the pane, with "the
+  map is settling its unsaved pins with the user. Try again once that ends". The saves a Save answer starts are covered
+  too.
+- A close of some tabs covers those tabs only.
+- Clear File Pins, Try Again, and opening another file refuse the same commands while their discard question is up.
+- The user's own edits are not refused, and are asked about again, as before.
+- The hold covers a clean tab and a tab opened meanwhile, not only the tabs a question listed. A first version held
+  the listed tabs alone, and a program's edit to a clean tab still brought the question back.
+
+Two things stay as they were. A window close or a quit asks its question about running programs between two
+settlements, and an edit a program makes while that question is up brings one more unsaved question. A program that
+opens a new pane during a window close or a quit, and edits there, is filed as
+[20261229-a-pane-a-program-opens-during-a-close-brings-the-unsaved-question-back](20261229-a-pane-a-program-opens-during-a-close-brings-the-unsaved-question-back.md).
+
+Files: `AppletKit/Applet.swift` (`setSettlingUnsavedWork`), `AppletKit/UnsavedSettlement.swift`,
+`MapViewerApplet.swift`, `MapViewerApplet+Remote.swift`, `MapViewerApplet+Tabs.swift`, `MapViewerPane.swift`, and
+`spec/adr/ADR-15-program-actions.md`. Tests: `MapEditCommandTests` and `UnsavedSettlementTests`.
+`testAProgramsEditWhileACloseAsksIsRefusedAndTheQuestionComesOnce` failed before the fix with 26 questions.

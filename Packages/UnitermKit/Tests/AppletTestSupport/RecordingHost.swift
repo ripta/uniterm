@@ -156,12 +156,17 @@ public final class RecordingHost: AppletHost {
   /// Signals each question about unsaved work as it is asked.
   public let unsavedAsked = AsyncStream.makeStream(of: Void.self)
 
+  /// Runs while each question about unsaved work is up, before its answer, with the count of
+  /// questions so far. A test acts here as a program does while the user reads the question.
+  public var whileUnsavedAsked: ((Int) -> Void)?
+
   public func applet(
     _ applet: any Applet, askUnsaved question: AppletUnsavedQuestion, lifetime: LinkLifetime
   ) async -> AppletUnsavedAnswer {
     unsavedQuestions.append(question)
     unsavedLifetimes.append(lifetime)
     unsavedAsked.continuation.yield()
+    whileUnsavedAsked?(unsavedQuestions.count)
 
     return unsavedAnswer
   }

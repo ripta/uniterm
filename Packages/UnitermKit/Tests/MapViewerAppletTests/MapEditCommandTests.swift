@@ -848,6 +848,170 @@ final class MapEditCommandTests: XCTestCase {
   func testClearProgramPinsIsGoneFromTheMenu() {
     XCTAssertFalse(MapViewerApplet.commandSet.commands.map(\.name).contains("clear-program-pins"))
   }
+
+  // MARK: Edits while the user is asked
+
+  private static let settlingRefusal =
+    "the map is settling its unsaved pins with the user. Try again once that ends"
+
+  /// A file with one stored pin, shown in a pane, with one more pin the user has not saved.
+  private func unsavedPane(_ scratch: GeoScratch) async throws -> (MapViewerApplet, RecordingHost) {
+    let (applet, _) = try await loaded(scratch, [stored("trucks/1", "One", 3, 4)])
+
+    applet.addPin(at: GeoCoordinate(latitude: 5, longitude: 5))
+    await settle(applet)
+
+    return (applet, try XCTUnwrap(hosts.last))
+  }
+
+  /// Catches a program that holds a close or a quit at its unsaved question, by editing the map
+  /// while each question is up, which brought the question back for as long as it went on. The
+  /// program's edit is refused with words that say to try again, the question comes once, and the
+  /// program edits again once the close has its answer.
+  ///
+  /// The settlement is the one a pane close, a window close, and a quit build over the whole applet.
+  func testAProgramsEditWhileACloseAsksIsRefusedAndTheQuestionComesOnce() async throws {
+    let scratch = try GeoScratch(self)
+    let (applet, _) = try await unsavedPane(scratch)
+    var questions = 0
+    var calls: [Call] = []
+
+    let settlement = UnsavedSettlement(
+      parties: { [UnsavedParty(applet)] }, waitDetail: { "" }, stopTitle: "Stop",
+      lifetime: LinkLifetime(), awaitSaves: { _, _ in .ended },
+      ask: { [self] _, _ in
+        questions += 1
+
+        if questions <= 25 { calls.append(add("trucks/q\(questions)", to: applet)) }
+
+        return .discard
+      })
+
+    let went = await settlement.run()
+
+    XCTAssertTrue(went)
+    XCTAssertEqual(questions, 1, "the program's edits brought the question back")
+    XCTAssertEqual(calls.map(\.code), [.refused])
+    XCTAssertEqual(calls.first?.message, Self.settlingRefusal)
+    XCTAssertNil(add("trucks/2", to: applet).code, "the program stayed refused after the answer")
+  }
+
+  /// Catches a hold that covers only the tabs a question listed, where a program's edit to a clean
+  /// tab of the pane brings the question back. The edit to the clean tab is refused too.
+  func testAProgramsEditToACleanTabWhileACloseAsksIsRefused() async throws {
+    let scratch = try GeoScratch(self)
+    let (applet, _) = try await unsavedPane(scratch)
+    let other = try scratch.write(
+      "other.geojson", GeoFixtures.collection([stored("b/1", "B", 1, 1)]))
+
+    applet.addTab(opening: other, startDirectory: scratch.url.path, for: nil)
+    await applet.selected.untilSettled()
+
+    var questions = 0
+    var calls: [Call] = []
+
+    let settlement = UnsavedSettlement(
+      parties: { [UnsavedParty(applet)] }, waitDetail: { "" }, stopTitle: "Stop",
+      lifetime: LinkLifetime(), awaitSaves: { _, _ in .ended },
+      ask: { [self] _, _ in
+        questions += 1
+
+        if questions <= 25 { calls.append(add("b/q\(questions)", to: applet)) }
+
+        return .discard
+      })
+
+    let went = await settlement.run()
+
+    XCTAssertTrue(went)
+    XCTAssertEqual(questions, 1, "the program's edits to a clean tab brought the question back")
+    XCTAssertEqual(calls.map(\.code), [.refused])
+    XCTAssertEqual(calls.first?.message, Self.settlingRefusal)
+  }
+
+  /// Catches a tab close whose own settlement leaves the closing tab open to a program's edits,
+  /// since a close of some tabs builds its party apart from the pane's. The edit is refused, the
+  /// question comes once, and the tab closes.
+  func testAProgramsEditWhileATabCloseAsksIsRefusedAndTheTabCloses() async throws {
+    let scratch = try GeoScratch(self)
+    let (applet, host) = try await unsavedPane(scratch)
+    let edited = applet.selected
+    let other = try scratch.write(
+      "other.geojson", GeoFixtures.collection([stored("b/1", "B", 1, 1)]))
+
+    applet.addTab(opening: other, startDirectory: scratch.url.path, for: nil)
+    await applet.selected.untilSettled()
+    applet.select(edited)
+
+    var calls: [Call] = []
+
+    host.unsavedAnswer = .discard
+    host.whileUnsavedAsked = { [self] count in
+      if count <= 25 { calls.append(add("trucks/q\(count)", to: applet)) }
+    }
+
+    let result = await applet.closeTabs(ids: [edited.id])
+
+    XCTAssertEqual(result, .closed)
+    XCTAssertEqual(host.unsavedQuestions.count, 1, "the program's edits brought the question back")
+    XCTAssertEqual(calls.map(\.code), [.refused])
+    XCTAssertEqual(calls.first?.message, Self.settlingRefusal)
+  }
+
+  /// Catches a program that brings the Clear File Pins question back by editing while it is up. The
+  /// edit is refused, and one Discard clears the file's pins.
+  func testAProgramsEditWhileClearFilePinsAsksIsRefused() async throws {
+    let scratch = try GeoScratch(self)
+    let (applet, host) = try await unsavedPane(scratch)
+
+    host.holdsQuestions = true
+
+    var asked = host.questions.stream.makeAsyncIterator()
+
+    applet.clearFile()
+    await asked.next()
+
+    let call = add("trucks/2", to: applet)
+
+    XCTAssertEqual(call.code, .refused)
+    XCTAssertEqual(call.message, Self.settlingRefusal)
+
+    host.pendingAnswer?.resume(returning: true)
+    host.pendingAnswer = nil
+    await applet.asking?.value
+
+    XCTAssertEqual(host.confirmations.count, 1, "the question came back")
+    XCTAssertTrue(applet.unsavedWork.isEmpty)
+    XCTAssertNil(add("trucks/2", to: applet).code, "the program stayed refused after the answer")
+  }
+
+  /// Catches a program that brings back the discard question of opening another file by editing
+  /// while it is up. The edit is refused, and one Discard opens the file.
+  func testAProgramsEditWhileOpeningAnotherFileAsksIsRefused() async throws {
+    let scratch = try GeoScratch(self)
+    let (applet, host) = try await unsavedPane(scratch)
+    let next = try scratch.write("next.geojson", GeoFixtures.collection([stored("b/1", "B", 1, 1)]))
+
+    host.holdsQuestions = true
+
+    var asked = host.questions.stream.makeAsyncIterator()
+
+    let swap = applet.replaceSource(withDropped: next)
+
+    await asked.next()
+
+    let call = add("trucks/2", to: applet)
+
+    XCTAssertEqual(call.code, .refused)
+    XCTAssertEqual(call.message, Self.settlingRefusal)
+
+    host.pendingAnswer?.resume(returning: true)
+    host.pendingAnswer = nil
+    await swap.value
+
+    XCTAssertEqual(host.confirmations.count, 1, "the question came back")
+    XCTAssertEqual(try storedIDs(applet), ["b/1"])
+  }
 }
 
 private actor OpenGate {
