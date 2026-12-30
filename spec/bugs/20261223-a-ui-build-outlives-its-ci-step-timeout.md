@@ -1,7 +1,9 @@
 # A UI test build that reaches its CI step's timeout keeps running
 
-**Status:** open
-**Estimate:** small; one open design decision: is this a bug at all?
+**Status:** fixed 2026-12-29
+**Fixed:** 2026-12-29
+**Estimate:** small; no open design decisions. The build runs through `scripts/run-ui-tests.sh` in a mode that only
+applies the deadline, so one script owns it. Whether to fix it at all is the user's call.
 
 ## Observed
 
@@ -66,3 +68,16 @@ Is this a bug at all?
   second path that enforces the deadline.
 - End the build at `UNITERM_UI_DEADLINE`. The step would then fail with a message that names the deadline, and no
   build would compete with the later steps. The two shapes are the ones under "Fix".
+
+## Fix on 2026-12-29
+
+The user chose to end the build at the deadline.
+
+- `Makefile`: the `test-app-shard-here` recipe runs the build as `scripts/run-ui-tests.sh --build-only`.
+- `scripts/run-ui-tests.sh`: the `--build-only` mode ends its command at `UNITERM_UI_DEADLINE` or on a signal. It
+  takes no screen lock, needs no GUI session, and lists no reaches.
+- `scripts/test-ci.sh`: one check that the recipe's build runs under the runner, and one that a build past its
+  deadline is ended with what it started.
+
+A shard whose build reaches the deadline now fails with "error: the UI test build reached its deadline", and no build
+runs on under the later steps.

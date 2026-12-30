@@ -348,7 +348,7 @@ test-app-shard-here: ghostty
 	if [[ "$(SHARD)" -lt 0 ]] || [[ "$(SHARD)" -ge "$(SHARDS)" ]]; then echo "Error: SHARD $(SHARD) out of range 0..$$(( $(SHARDS) - 1 ))" >&2; exit 1; fi
 	@echo "Building test bundle..."
 	$(drop_test_modules)
-	$(XCODEBUILD_TEST) build-for-testing
+	UNITERM_UI_RECORD_DIR= scripts/run-ui-tests.sh --build-only $(XCODEBUILD_TEST) build-for-testing
 	@echo "Enumerating test classes under screen lock..."
 	@UNITERM_UI_RECORD_DIR= $(ui_products) scripts/run-ui-tests.sh scripts/list-ui-test-classes.sh $(XCODEBUILD_TEST) >$(TEST_DERIVED_DATA)/class-list.txt
 	@echo "Splitting into $(SHARDS) shards..."

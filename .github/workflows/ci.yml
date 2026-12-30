@@ -348,6 +348,7 @@ jobs:
           # The runner script ends the tests at this deadline, keeps the log, and fails. The step's
           # own timeout ends only its shell, and the tests would run on under the steps below. The 3
           # minutes between the two are for ending the run, the kept log, and the list of reaches.
+          # The shard's build goes through the runner script too, and ends at the same deadline.
           #
           # A slow runner has taken 42 minutes to pass a shard, so the deadline must sit well above that.
           export UNITERM_UI_DEADLINE=$(( $(date +%s) + 50 * 60 ))

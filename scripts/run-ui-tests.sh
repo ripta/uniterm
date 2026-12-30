@@ -11,8 +11,24 @@
 # ends only the step's shell, and the tests would run on under the steps that keep the log and the
 # results. A SIGINT or a SIGTERM to this script ends the run the same way. With no deadline named,
 # only a signal ends a run early.
+#
+# A build takes the same end: run-ui-tests.sh --build-only xcodebuild ... build-for-testing. A build
+# drives nothing, so that mode takes no screen lock, needs no GUI session, and lists no reaches. It only
+# ends the build at the deadline, or on a signal.
+#
+# The mode is an argument and not a variable, so nothing in the environment takes the lock and the list
+# of reaches away from a test run.
 
 set -euo pipefail
+
+build_only=""
+what="run"
+
+if [[ "${1:-}" == --build-only ]]; then
+  build_only=1
+  what="build"
+  shift
+fi
 
 # UI tests drive the one screen and keyboard. Two runs at once, from two sessions or worktrees, steal
 # each other's focus and keys, so a run waits for the screen. The lock is per user, outside every
@@ -20,7 +36,7 @@ set -euo pipefail
 lock="${UNITERM_UI_LOCK_FILE:-/tmp/uniterm-ui-tests-$(id -u).lock}"
 holder="$lock.holder"
 
-if [[ -z "${UNITERM_UI_LOCK_HELD:-}" ]]; then
+if [[ -z "$build_only" && -z "${UNITERM_UI_LOCK_HELD:-}" ]]; then
   if ! lockf -ks -t 0 "$lock" true; then
     echo "Another UI test run holds the screen: $(cat "$holder" 2>/dev/null || echo "unknown run")." >&2
     echo "Waiting for it to finish." >&2
@@ -38,52 +54,54 @@ fi
 # How long a test command may outlive the signal that ends it.
 grace="${UNITERM_UI_RUN_GRACE:-20}"
 
-printf 'pid %s, started %s, in %s\n' "$$" "$(date '+%H:%M:%S')" "$PWD" >"$holder"
+if [[ -z "$build_only" ]]; then
+  printf 'pid %s, started %s, in %s\n' "$$" "$(date '+%H:%M:%S')" "$PWD" >"$holder"
 
-if ! swift -e 'import CoreGraphics; exit(CGSessionCopyCurrentDictionary() == nil ? 1 : 0)' 2>/dev/null; then
-  echo "error: UI tests need a logged-in GUI session, and this shell has none." >&2
-  echo "Run make test-app from Terminal on the desktop." >&2
-  exit 1
-fi
+  if ! swift -e 'import CoreGraphics; exit(CGSessionCopyCurrentDictionary() == nil ? 1 : 0)' 2>/dev/null; then
+    echo "error: UI tests need a logged-in GUI session, and this shell has none." >&2
+    echo "Run make test-app from Terminal on the desktop." >&2
+    exit 1
+  fi
 
-# The after-run list and the record of reached apps both tell the build's own processes by this path.
-if [[ -z "${UNITERM_UI_PRODUCTS:-}" ]]; then
-  echo "error: UNITERM_UI_PRODUCTS does not name the build products, so this run's reaches would be unknown." >&2
-  echo "Run the UI tests through make, which sets it." >&2
-  rm -f "$holder"
-  exit 1
-fi
+  # The after-run list and the record of reached apps both tell the build's own processes by this path.
+  if [[ -z "${UNITERM_UI_PRODUCTS:-}" ]]; then
+    echo "error: UNITERM_UI_PRODUCTS does not name the build products, so this run's reaches would be unknown." >&2
+    echo "Run the UI tests through make, which sets it." >&2
+    rm -f "$holder"
+    exit 1
+  fi
 
-# Record the start time for log collection. The timestamp is taken after the lock, so another
-# run's lines never fall in the window.
-start_time=$(date +%s)
+  # Record the start time for log collection. The timestamp is taken after the lock, so another
+  # run's lines never fall in the window.
+  start_time=$(date +%s)
 
-# The record of apps outside the build that runs reached, per user and shared by every worktree,
-# like the screen lock. It lives outside /tmp, which the system purges nightly. make test-ci points
-# it at a scratch folder.
-record="${UNITERM_UI_RECORD_DIR:-$HOME/.local/state/uniterm/ui-run-record}"
-record_script="$(dirname "$0")/ui-run-record.py"
+  # The record of apps outside the build that runs reached, per user and shared by every worktree,
+  # like the screen lock. It lives outside /tmp, which the system purges nightly. make test-ci points
+  # it at a scratch folder.
+  record="${UNITERM_UI_RECORD_DIR:-$HOME/.local/state/uniterm/ui-run-record}"
+  record_script="$(dirname "$0")/ui-run-record.py"
 
-# The start warns about each app an earlier daemon reached that still runs, since this run could
-# crash it as the run ends. The run goes on. The start also records the reaches of any run that ended
-# before its exit trap could.
-#
-# The record never stops a run or changes its result. When it cannot be used, the run goes on with no
-# marker, and the exit trap records nothing.
-if ! marker="$(python3 "$record_script" start --record "$record" --products "$UNITERM_UI_PRODUCTS" --since "$start_time")"; then
-  echo "warning: this run goes on, and the apps it reaches are not recorded." >&2
-  marker=""
-fi
+  # The start warns about each app an earlier daemon reached that still runs, since this run could
+  # crash it as the run ends. The run goes on. The start also records the reaches of any run that ended
+  # before its exit trap could.
+  #
+  # The record never stops a run or changes its result. When it cannot be used, the run goes on with no
+  # marker, and the exit trap records nothing.
+  if ! marker="$(python3 "$record_script" start --record "$record" --products "$UNITERM_UI_PRODUCTS" --since "$start_time")"; then
+    echo "warning: this run goes on, and the apps it reaches are not recorded." >&2
+    marker=""
+  fi
 
-# Write the start time to a file for CI to pick up if the test step times out.
-if [[ -n "${UNITERM_UI_KEPT_LOG:-}" ]]; then
-  kept_dir="$(dirname "$UNITERM_UI_KEPT_LOG")"
-  start_time_file="$kept_dir/ui-test-start-time.txt"
-  mkdir -p "$kept_dir"
-  echo "$start_time" >"$start_time_file"
+  # Write the start time to a file for CI to pick up if the test step times out.
+  if [[ -n "${UNITERM_UI_KEPT_LOG:-}" ]]; then
+    kept_dir="$(dirname "$UNITERM_UI_KEPT_LOG")"
+    start_time_file="$kept_dir/ui-test-start-time.txt"
+    mkdir -p "$kept_dir"
+    echo "$start_time" >"$start_time_file"
 
-  # An earlier run's list must never pass for this run's, when this run's list cannot be read.
-  rm -f "$kept_dir/ui-run-reaches.json"
+    # An earlier run's list must never pass for this run's, when this run's list cannot be read.
+    rm -f "$kept_dir/ui-run-reaches.json"
+  fi
 fi
 
 log="$(mktemp "${TMPDIR:-/tmp}/uniterm-ui-tests.XXXXXX")"
@@ -115,17 +133,21 @@ on_exit() {
   trap - EXIT
   trap '' INT TERM
 
-  if ! list_reaches; then
-    echo "error: the after-run list of reached processes failed, so this run fails." >&2
-    if [[ "$status" -eq 0 ]]; then
-      status=1
+  if [[ -z "$build_only" ]]; then
+    if ! list_reaches; then
+      echo "error: the after-run list of reached processes failed, so this run fails." >&2
+      if [[ "$status" -eq 0 ]]; then
+        status=1
+      fi
     fi
-  fi
 
-  # A run whose reaches are not recorded leaves its marker, and the next run's start reads its window.
-  if [[ -n "$marker" ]] && ! python3 "$record_script" finish --record "$record" --products "$UNITERM_UI_PRODUCTS" \
-    --since "$start_time" --marker "$marker" >&2; then
-    echo "warning: this run's reaches could not be written to the record of reached apps." >&2
+    # A run whose reaches are not recorded leaves its marker, and the next run's start reads its window.
+    if [[ -n "$marker" ]] && ! python3 "$record_script" finish --record "$record" --products "$UNITERM_UI_PRODUCTS" \
+      --since "$start_time" --marker "$marker" >&2; then
+      echo "warning: this run's reaches could not be written to the record of reached apps." >&2
+    fi
+
+    rm -f "$holder"
   fi
 
   # A stop leaves before the reader has seen the pipe's end, and a process that still holds the pipe
@@ -134,7 +156,7 @@ on_exit() {
     kill "$reader" 2>/dev/null || true
   fi
 
-  rm -f "$log" "$pipe" "$family" "$holder"
+  rm -f "$log" "$pipe" "$family"
   exit "$status"
 }
 
@@ -170,7 +192,7 @@ end_run() {
     echo "$child $(started_at "$child")" >>"$family"
   done
 
-  echo "run-ui-tests: ending the test run, pid $run" >&2
+  echo "run-ui-tests: ending the test $what, pid $run" >&2
   kill -TERM "$run" 2>/dev/null || true
 
   while kill -0 "$run" 2>/dev/null && ((waited < grace * 5)); do
@@ -179,18 +201,21 @@ end_run() {
   done
 
   if kill -0 "$run" 2>/dev/null; then
-    echo "run-ui-tests: the test run outlived the signal by $grace s, so it is killed" >&2
+    echo "run-ui-tests: the test $what outlived the signal by $grace s, so it is killed" >&2
     kill -KILL "$run" 2>/dev/null || true
   fi
 
   while read -r child started; do
     [[ -n "$started" && "$(started_at "$child")" == "$started" ]] || continue
 
-    echo "run-ui-tests: ending process $child, which the test run left behind" >&2
+    echo "run-ui-tests: ending process $child, which the test $what left behind" >&2
     kill -KILL "$child" 2>/dev/null || true
   done <"$family"
 
-  end_build_processes
+  # A build starts nothing from the products folder, and is given no such folder.
+  if [[ -z "$build_only" ]]; then
+    end_build_processes
+  fi
 }
 
 # The system starts the UI test runner and the app under test, so neither is under the test command.
@@ -279,7 +304,12 @@ fi
 
 if [[ -n "$reached_deadline" ]]; then
   deadline_time="$(date -r "$deadline" '+%H:%M:%S' 2>/dev/null || echo "$deadline")"
-  echo "error: the UI test run reached its deadline, $deadline_time, so it was ended and fails." >&2
+  echo "error: the UI test $what reached its deadline, $deadline_time, so it was ended and fails." >&2
+fi
+
+# Only a test run has a permission to name and a log to keep.
+if [[ -n "$build_only" ]]; then
+  exit 1
 fi
 
 # A cancel or a timeout comes from the Touch ID prompt for Automation Mode, not from a missing
