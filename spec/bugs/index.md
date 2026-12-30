@@ -247,3 +247,4 @@
 | [20261230-the-filters-row-count-hides-typed-text-in-a-narrow-pane](20261230-the-filters-row-count-hides-typed-text-in-a-narrow-pane.md) | The filter's row count hides the typed text in a narrow pane | open |
 | [20261230-a-mark-after-the-dot-lists-a-dot-file-as-a-deck-image](20261230-a-mark-after-the-dot-lists-a-dot-file-as-a-deck-image.md) | A folder deck lists a dot file whose name has a combining mark after the dot | open |
 | [20261230-a-photos-library-whose-name-ends-in-u0600-is-not-protected](20261230-a-photos-library-whose-name-ends-in-u0600-is-not-protected.md) | A Photos library whose name ends in U+0600 is not treated as a protected place | open |
+| [20261230-an-rpath-spelling-the-check-misses-loads-an-unchecked-packaged-library](20261230-an-rpath-spelling-the-check-misses-loads-an-unchecked-packaged-library.md) | A respelled `@rpath` load lets a packaged library's own loads go unchecked | open |
