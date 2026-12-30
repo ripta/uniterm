@@ -508,6 +508,34 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     XCTAssertFalse(left.contains { $0.hasPrefix("replay-") }, "the replay file was kept: \(left)")
   }
 
+  /// Catches a shell that starts without its saved output and tells nobody. A plain file sits where
+  /// the replay folder goes, so the replay file cannot be written. The tab still opens, and the
+  /// session hands the output back for its owner to keep.
+  ///
+  /// Cost: only a real engine writes the replay file, so only it shows what a failed write leaves.
+  func testAReplayThatCannotBeWrittenIsHandedBackAndTheShellStillStarts() async throws {
+    let folder = engine.replayDirectory
+
+    try FileManager.default.createDirectory(
+      at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? FileManager.default.removeItem(at: folder)
+    try Data("in the way".utf8).write(to: URL(fileURLWithPath: folder.path))
+
+    let session = try startShell(replay: "EARLIER-OUTPUT\n")
+
+    XCTAssertEqual(session.undeliveredReplay?.text, "EARLIER-OUTPUT\n")
+
+    try await waitUntil("an idle prompt") {
+      !session.isRunningSomething && self.screen(session).contains("%")
+    }
+
+    XCTAssertFalse(screen(session).contains("EARLIER-OUTPUT"))
+
+    let shown = try startShell()
+
+    XCTAssertNil(shown.undeliveredReplay, "a launch with no replay handed one back")
+  }
+
   /// Catches a quit right after a launch that loses the saved output. The launcher has not printed it
   /// yet, so the screen holds nothing. A start-up file of the launcher waits on a pipe, which stands
   /// in for a slow start.

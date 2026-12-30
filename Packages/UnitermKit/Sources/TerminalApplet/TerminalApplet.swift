@@ -107,7 +107,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     var awaitingRun = false
 
     /// Earlier output the tab's next session shows above its first prompt. The session takes it as
-    /// it starts, so the text is not held for the tab's whole life.
+    /// it starts, so the text is not held for the tab's whole life. A session that could not show
+    /// it hands it back, and it stays here ahead of that session's own output.
     var pendingReplay: TerminalScrollback?
 
     /// The ID of the scrollback this tab saved as the app quit. The tab's description names it.
@@ -1047,9 +1048,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
   }
 
   /// What a quit saves and a close keeps: the session's scrollback, or what a tab whose session has
-  /// not started is going to show.
+  /// not started is going to show. Earlier output the session could not show comes first.
   private func scrollback(of tab: Tab) -> TerminalScrollback? {
-    tab.session?.scrollbackWithCommands() ?? tab.pendingReplay
+    guard let shown = tab.session?.scrollbackWithCommands() else { return tab.pendingReplay }
+
+    return tab.pendingReplay?.followed(by: shown) ?? shown
   }
 
   /// The saved description with the undo-only part. A pane close and the Pane Inspector call it.
@@ -1446,13 +1449,24 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
   /// Starts the tab's session from a resolved launch. The tab is ready afterward, and its directory
   /// is the one the shell starts in.
+  /// What the status bar says when a session started without the tab's earlier output.
+  static let undeliveredReplayNotice =
+    "A terminal tab's earlier output could not be shown. It is kept for the next launch."
+
   private func startSession(for tab: Tab, launch: TerminalLaunch) throws {
     var replaying = launch
     replaying.replay = tab.pendingReplay
 
     let session = try engine.makeSession(
       launch: replaying, clipboardPolicy: clipboardPolicy, area: startArea(for: tab))
-    tab.pendingReplay = nil
+
+    // The saved files are gone by now, so a replay the session could not show lives only here. A
+    // quit saves it again, and the tab's next session tries it again.
+    tab.pendingReplay = session.undeliveredReplay
+
+    if tab.pendingReplay != nil {
+      alerts.deliver(.warning, Self.undeliveredReplayNotice, from: self, to: host)
+    }
 
     let before = tab.workingDirectory
 

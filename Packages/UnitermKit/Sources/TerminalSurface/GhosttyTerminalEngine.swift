@@ -262,7 +262,8 @@ public final class GhosttyTerminalEngine: TerminalEngine {
       launch.environment, paneCommandDirectory: paneCommandDirectory, inheritedPath: basePath,
       scriptAddress: scriptAddress)
 
-    let replay = launch.program == nil ? launch.replay.flatMap(prepareReplay) : nil
+    let wanted = launch.program == nil ? launch.replay.flatMap { ScrollbackText.prepared($0) } : nil
+    let replay = wanted.flatMap(prepareReplay)
 
     if let replay {
       launch.environment.merge(replay.environment) { $1 }
@@ -282,6 +283,10 @@ public final class GhosttyTerminalEngine: TerminalEngine {
       throw error
     }
 
+    // The shell started without the output it was to show. The session says so, and the owner
+    // keeps the text.
+    if replay == nil { view.undeliveredReplay = wanted }
+
     sessions.add(view)
     return view
   }
@@ -297,15 +302,13 @@ public final class GhosttyTerminalEngine: TerminalEngine {
     (0..<16).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
   }
 
-  /// Writes the launch's saved output and picks the launcher that shows it. Nil when the output is
-  /// empty or the files cannot be written. The shell then starts without it, since saved output is
-  /// never worth a tab that fails to open.
+  /// Writes the launch's prepared output and picks the launcher that shows it. Nil when the files
+  /// cannot be written. The shell then starts without it, since saved output is never worth a tab
+  /// that fails to open.
   private func prepareReplay(_ scrollback: TerminalScrollback) -> (
     command: String, environment: [String: String], file: URL, nonce: String,
     scrollback: TerminalScrollback
   )? {
-    guard let scrollback = ScrollbackText.prepared(scrollback) else { return nil }
-
     let launcher = replayDirectory.appending(path: ScrollbackReplay.launcherName(forShell: shell))
 
     guard let command = ScrollbackReplay.command(launcher: launcher) else {

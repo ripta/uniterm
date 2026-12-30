@@ -1,8 +1,9 @@
 # A failed write of the replay file at a restore loses the tab's history at the next quit
 
-**Status:** open
+**Status:** fixed 2026-12-29
+**Fixed:** 2026-12-29
 **Observed:** 2026-12-23
-**Estimate:** medium; open design decisions on what the next quit saves and on what the user is told
+**Estimate:** medium; no open design decisions. The answer that loses nothing was taken for each.
 
 ## Observed
 
@@ -64,3 +65,24 @@ Open design calls. None is made.
   new output, the old text alone, or the new output alone as today. Joining them loses nothing. It has to shift the new
   commands' mark offsets and keep within the saved text's size limit.
 - What the user is told, and whether there is a way to try again. A notice is new user-visible text.
+
+## Fix, 2026-12-29
+
+A session that starts without the tab's earlier output now hands the output back, and the tab keeps it.
+
+- `GhosttyTerminalEngine.makeSession` sets the session's new `undeliveredReplay` when the replay file or the
+  launchers could not be written, or the folder's path cannot be quoted.
+- `TerminalApplet.startSession` keeps that text as the tab's `pendingReplay`, and warns once on the status bar: "A
+  terminal tab's earlier output could not be shown. It is kept for the next launch."
+- A quit, and a tab close, save the earlier output followed by the session's own, through the new
+  `TerminalScrollback.followed(by:)`. It moves the later commands' marks past the earlier text. The size limit is the
+  one the next launch already applies.
+- The tab's next session is given the text again. A reopened closed tab goes through the same code.
+
+Tests: `testAReplayTheSessionCouldNotShowIsSavedAgainAheadOfTheNewOutput` failed before the applet change, with only
+the new output saved and no warning. `testOutputFollowedByLaterOutputMovesTheLaterMarks` covers the join.
+`testAReplayThatCannotBeWrittenIsHandedBackAndTheShellStillStarts` runs a real engine with a plain file where the
+replay folder goes.
+
+Checked in the test VM: 454 terminal package tests in the classes the change reaches, and `TerminalUITests`,
+`TabsUITests`, and `CommandMarksUITests`, 37 tests. No test restarts a session in a tab that still holds the text.

@@ -47,6 +47,10 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   /// stands for the scrollback until then, so a quit or a close right after a launch keeps it.
   private var unshownReplay: TerminalScrollback?
 
+  /// The output the launch asked for and the engine could not hand to the child. The engine sets
+  /// it as the session starts.
+  var undeliveredReplay: TerminalScrollback?
+
   /// A counter that increments each time a session starts in this view. It identifies the session
   /// instance for authority checks.
   private var sessionGeneration: UInt64 = 0
