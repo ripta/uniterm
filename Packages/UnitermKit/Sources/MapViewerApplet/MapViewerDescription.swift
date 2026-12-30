@@ -1,6 +1,7 @@
 import AppletKit
 import Foundation
 import GeoData
+import PathNames
 
 /// The restorable state of a map viewer.
 ///
@@ -103,11 +104,11 @@ public struct MapViewerDescription: Codable, Equatable, Sendable {
       throw AppletRestoreError.corrupt("map viewer description: \(error)")
     }
 
-    if let path = decoded.path, !path.hasPrefix("/") {
+    if let path = decoded.path, !PathNames.isAbsolute(path) {
       throw AppletRestoreError.corrupt("map viewer description names a relative path")
     }
 
-    if let start = decoded.startDirectory, !start.hasPrefix("/") {
+    if let start = decoded.startDirectory, !PathNames.isAbsolute(start) {
       throw AppletRestoreError.corrupt("map viewer description starts in a relative path")
     }
 

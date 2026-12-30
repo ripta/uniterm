@@ -1,4 +1,5 @@
 import Foundation
+import PathNames
 
 /// The default name and folder of a saved screenshot.
 public enum ScreenshotNaming {
@@ -77,7 +78,7 @@ public enum ScreenshotNaming {
 
     let expanded = (location as NSString).expandingTildeInPath
 
-    return expanded.hasPrefix("/") ? expanded : nil
+    return PathNames.isAbsolute(expanded) ? expanded : nil
   }
 
   /// Reads `location` from the system's screenshot preferences.

@@ -2,6 +2,7 @@
   import DirectoryResolution
   import FileRouting
   import Foundation
+  import PathNames
 
   /// Stands in for the check of one folder, or of any path below it. Every other path is checked as
   /// usual.
@@ -40,11 +41,11 @@
     }
 
     private static func folder(_ value: String?) -> String? {
-      value.flatMap { $0.hasPrefix("/") ? $0 : nil }
+      value.flatMap { PathNames.isAbsolute($0) ? $0 : nil }
     }
 
     private static func holds(_ folder: String, _ path: String) -> Bool {
-      path == folder || path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
+      PathNames.droppingEmpty(path).starts(with: PathNames.droppingEmpty(folder))
     }
   }
 
@@ -55,7 +56,7 @@
     static func looker(environment: [String: String], otherwise: @escaping FileLooker)
       -> FileLooker?
     {
-      guard let stalled = environment["UNITERM_TEST_STALLED_OPEN"], stalled.hasPrefix("/")
+      guard let stalled = environment["UNITERM_TEST_STALLED_OPEN"], PathNames.isAbsolute(stalled)
       else { return nil }
 
       return { file, again in

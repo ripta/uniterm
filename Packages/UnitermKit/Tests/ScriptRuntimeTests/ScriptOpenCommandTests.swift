@@ -95,4 +95,12 @@ final class ScriptOpenCommandTests: XCTestCase {
     XCTAssertFalse(help.contains("each path in a new pane beside"), help)
     XCTAssertFalse(help.contains("opens a terminal there"), help)
   }
+
+  /// Catches an absolute path that starts with a combining mark joined to the working directory,
+  /// which names another file than the user typed.
+  func testAMarkedNameInTheRootIsSentAsItIs() throws {
+    let resolved = try ScriptOpenCommand.resolve(["/\u{301}x"], directory: { "/work" })
+
+    XCTAssertEqual(resolved.map { Array($0.utf8) }, [Array("/\u{301}x".utf8)])
+  }
 }

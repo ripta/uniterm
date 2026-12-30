@@ -18,4 +18,12 @@ final class WatchedChainTests: XCTestCase {
     XCTAssertEqual(
       WatchedChain.follow("../../..", in: ["a"], then: ["g"]), .init(next: ["g"], rest: []))
   }
+
+  /// Catches a cut by characters, which joins two names where the second starts with a combining
+  /// mark, and reads a link's target in `/` that starts with one as relative.
+  func testNamesAreCutAtTheSlashByte() {
+    XCTAssertEqual(WatchedChain.components("/a/\u{301}b"), ["a", "\u{301}b"])
+    XCTAssertEqual(
+      WatchedChain.follow("/\u{301}t", in: ["a"], then: []), .init(next: ["\u{301}t"], rest: []))
+  }
 }

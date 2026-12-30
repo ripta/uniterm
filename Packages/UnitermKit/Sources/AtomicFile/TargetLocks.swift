@@ -1,4 +1,5 @@
 import Foundation
+import PathNames
 
 /// One lock for each file this process is writing, so no other write of this process comes between
 /// a write's comparison and its replacement.
@@ -94,7 +95,7 @@ final class TargetLocks: @unchecked Sendable {
         let text = linkText(path)
       else { break }
 
-      path = text.utf8.first == UInt8(ascii: "/") ? text : split(path).folder + text
+      path = PathNames.isAbsolute(text) ? text : split(path).folder + text
     }
 
     return path
@@ -109,16 +110,16 @@ final class TargetLocks: @unchecked Sendable {
 
   /// A path cut before its last name. The folder keeps its slash.
   private static func split(_ path: String) -> (folder: String, name: String) {
-    // Scalar by scalar, since a name may begin with a mark that would join the slash before it.
-    var scalars = Substring(path).unicodeScalars
+    var bytes = path.utf8[...]
 
-    while scalars.count > 1, scalars.last == "/" { scalars.removeLast() }
+    while bytes.count > 1, bytes.last == UInt8(ascii: "/") { bytes.removeLast() }
 
-    guard let slash = scalars.lastIndex(of: "/") else { return ("./", String(Substring(scalars))) }
+    let name = PathNames.keepingEmpty(bytes).last ?? bytes
+    let folder = bytes.dropLast(name.count)
 
     return (
-      String(Substring(scalars[...slash])),
-      String(Substring(scalars[scalars.index(after: slash)...]))
+      folder.isEmpty ? "./" : String(decoding: folder, as: UTF8.self),
+      String(decoding: name, as: UTF8.self)
     )
   }
 

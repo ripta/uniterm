@@ -498,4 +498,11 @@ final class ScriptInputFileTests: XCTestCase {
       XCTAssertEqual(Data(input.name.utf8), Data("\u{301}deck.md".utf8), argument)
     }
   }
+
+  /// Catches a marked name directly under `/dev` judged as a file outside it.
+  func testAMarkedNameUnderDevIsUnderDev() throws {
+    XCTAssertTrue(try XCTUnwrap(refusal("/dev/\u{301}x")).text.contains("under /dev"))
+    XCTAssertNotNil(
+      DeclaredFileCommands.unreadableKind(of: "/dev/\u{301}x", isRegularFile: true))
+  }
 }

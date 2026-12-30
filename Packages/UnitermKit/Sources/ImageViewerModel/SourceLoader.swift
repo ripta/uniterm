@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import PathNames
 import SourceAccess
 
 /// Whether a source is one image or a folder of them.
@@ -358,7 +359,7 @@ public enum SourceLoader {
   /// Where the wanted image would be in the folder the stored path used to be in, for when the
   /// stored file and its bookmark are both gone.
   private static func sibling(of path: String, wanted: WantedImage?) -> String? {
-    guard let wanted, !wanted.name.contains("/"), !wanted.name.isEmpty else { return nil }
+    guard let wanted, !PathNames.holdsSlash(wanted.name), !wanted.name.isEmpty else { return nil }
 
     return ((path as NSString).deletingLastPathComponent as NSString)
       .appendingPathComponent(wanted.name)

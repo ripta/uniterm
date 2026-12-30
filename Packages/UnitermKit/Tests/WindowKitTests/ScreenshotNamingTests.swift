@@ -142,4 +142,10 @@ final class ScreenshotNamingTests: XCTestCase {
   func testTheUnsupportedContentMessageDoesNotPromiseSupport() {
     XCTAssertFalse(CaptureFailure(.unsupportedContent).message.contains("yet"))
   }
+
+  /// Catches a screenshot folder in `/` whose name starts with a combining mark taken for a
+  /// relative path.
+  func testAMarkedScreenshotFolderInTheRootIsAbsolute() {
+    XCTAssertEqual(ScreenshotNaming.candidate(location: "/\u{301}shots"), "/\u{301}shots")
+  }
 }

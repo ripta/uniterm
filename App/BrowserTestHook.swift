@@ -3,6 +3,7 @@
   import BrowserApplet
   import Darwin
   import Foundation
+  import PathNames
   import WebKit
   import WindowKit
 
@@ -368,7 +369,7 @@
       return pids.prefix(Int(count)).filter { pid in
         guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
 
-        return String(cString: path).hasSuffix("/com.apple.WebKit.GPU")
+        return PathNames.droppingEmpty(String(cString: path)).last == "com.apple.WebKit.GPU"
       }.count
     }
 

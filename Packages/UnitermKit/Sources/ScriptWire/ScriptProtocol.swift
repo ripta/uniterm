@@ -1,5 +1,6 @@
 import Foundation
 @_exported import HelperWire
+import PathNames
 
 /// What the protocol version and its sizes mean for both sides. A mismatch is refused before any
 /// call runs.
@@ -1069,7 +1070,7 @@ public struct OpenBegin: Equatable, Sendable {
     var total = 0
 
     for path in paths {
-      guard path.hasPrefix("/") else { return "a path is not absolute" }
+      guard PathNames.isAbsolute(path) else { return "a path is not absolute" }
 
       guard !path.utf8.contains(0) else { return "a path holds a NUL byte" }
 

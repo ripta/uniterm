@@ -1,3 +1,5 @@
+import PathNames
+
 /// A folder's place worked out from the text of its path alone. Nothing here reads the disk, so a
 /// link keeps its own path, and a folder on a dead mount costs nothing.
 struct FolderPath: Equatable {
@@ -31,7 +33,7 @@ struct FolderPath: Equatable {
   /// Cut at each slash byte. A name that starts with a combining mark makes one character with the
   /// slash before it, so a cut by characters would join the two folders.
   static func components(of path: String) -> [String] {
-    path.utf8.split(separator: UInt8(ascii: "/")).map { String(decoding: $0, as: UTF8.self) }
+    PathNames.droppingEmpty(path)
   }
 
   private static func isLiteral(_ components: [String]) -> Bool {

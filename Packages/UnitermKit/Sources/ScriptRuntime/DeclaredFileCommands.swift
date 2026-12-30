@@ -214,7 +214,7 @@ enum DeclaredFileCommands {
   /// file, and no path under `/dev` names one: `/dev/fd/N` names a descriptor of whichever process
   /// opens it.
   static func unreadableKind(of path: String, isRegularFile: Bool) -> String? {
-    guard path != "/dev", !path.hasPrefix("/dev/") else {
+    guard !InputFile.isUnderDev(path) else {
       return "\(path) is under /dev, which names devices and descriptors and not a file uniterm "
         + "can run as a declared file."
     }

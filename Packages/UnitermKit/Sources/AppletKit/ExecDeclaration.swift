@@ -1,4 +1,5 @@
 import Foundation
+import PathNames
 
 /// What an exec driver runs, as a pane declares it. It is inert: it names a program and runs
 /// nothing, and a layout saves it as it is.
@@ -41,7 +42,7 @@ public struct ExecDeclaration: Sendable, Hashable {
   {
     guard let executable = arguments.first, !executable.isEmpty else { throw .noProgram }
 
-    guard executable.hasPrefix("/") else { throw .relativeProgram(executable) }
+    guard PathNames.isAbsolute(executable) else { throw .relativeProgram(executable) }
 
     try self.init(
       program: .executable(executable), arguments: arguments, directory: directory,
@@ -56,7 +57,7 @@ public struct ExecDeclaration: Sendable, Hashable {
   ) throws(ExecDeclarationError) {
     guard !package.isEmpty else { throw .noProgram }
 
-    guard package.hasPrefix("/") else { throw .relativeProgram(package) }
+    guard PathNames.isAbsolute(package) else { throw .relativeProgram(package) }
 
     guard package.utf8.count <= Self.maxArgumentBytes else { throw .tooLong("the package") }
     guard !package.utf8.contains(0) else { throw .nulByte }
@@ -81,7 +82,7 @@ public struct ExecDeclaration: Sendable, Hashable {
     }
 
     if let directory {
-      guard directory.hasPrefix("/") else { throw .relativeDirectory(directory) }
+      guard PathNames.isAbsolute(directory) else { throw .relativeDirectory(directory) }
       guard directory.utf8.count <= Self.maxArgumentBytes else { throw .tooLong("the directory") }
       guard !directory.utf8.contains(0) else { throw .nulByte }
     }
@@ -206,12 +207,13 @@ public struct ExecLaunch: Sendable, Hashable {
   /// The change is lexical. Empty and `.` components go, and a `..` stays, so the scope check
   /// refuses it as it refuses one in an absolute path. An empty path stays empty and names nothing.
   public func resolving(_ path: String) -> String {
-    guard !path.isEmpty, !path.hasPrefix("/") else { return path }
+    guard !path.isEmpty, !PathNames.isAbsolute(path) else { return path }
 
-    let names = path.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
+    let names = PathNames.droppingEmpty(path).filter { $0 != "." }.joined(separator: "/")
 
     guard !names.isEmpty else { return directory }
 
-    return directory.hasSuffix("/") ? directory + names : directory + "/" + names
+    return PathNames.keepingEmpty(directory).last == ""
+      ? directory + names : directory + "/" + names
   }
 }

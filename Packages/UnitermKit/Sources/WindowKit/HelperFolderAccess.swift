@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import LookupPool
 import LookupWire
+import PathNames
 import SourceAccess
 
 /// Lists a viewer's folder and opens what is in it through the lookup helpers, one for each drive. A
@@ -44,7 +45,7 @@ enum HelperFolderAccess {
   ) async -> Result<PathOpening, FolderFailure> {
     let path = (folder.path as NSString).appendingPathComponent(name)
 
-    guard !name.isEmpty, !name.contains("/"), let asked = LookupPath(path) else {
+    guard !name.isEmpty, !PathNames.holdsSlash(name), let asked = LookupPath(path) else {
       return .failure(.access(.missing(path: path)))
     }
 

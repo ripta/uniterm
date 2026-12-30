@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import PathNames
 import ScriptWire
 import SourceAccess
 
@@ -52,7 +53,7 @@ enum ScriptCommandLocation {
   static func refusal(forResolved path: String?) -> String? {
     guard let path else { return message }
 
-    let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+    let parts = PathNames.droppingEmpty(path)
 
     guard parts.count >= 4, parts[parts.count - 1] == "uniterm",
       parts[parts.count - 2] == "Helpers", parts[parts.count - 3] == "Contents",
@@ -81,7 +82,7 @@ enum ScriptCommandLocation {
       let object = try? PropertyListSerialization.propertyList(from: data, format: nil),
       let info = object as? [String: Any],
       let name = info["CFBundleExecutable"] as? String,
-      !name.isEmpty, !name.contains("/")
+      !name.isEmpty, !PathNames.holdsSlash(name)
     else { return nil }
 
     return ((contents as NSString).appendingPathComponent("MacOS") as NSString)

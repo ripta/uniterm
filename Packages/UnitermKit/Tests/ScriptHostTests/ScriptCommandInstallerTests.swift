@@ -318,4 +318,22 @@ final class ScriptCommandInstallerTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: link.path))
     XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: link.path))
   }
+
+  /// Catches a folder under the home written in full, since its name starts with a combining mark.
+  func testAMarkedFolderUnderTheHomeIsWrittenFromHome() {
+    let lines = ScriptCommandInstaller.pathLines(
+      folder: "/Users/me/\u{301}bin", home: "/Users/me", shell: nil)
+
+    XCTAssertEqual(lines.first?.text, "export PATH=\"$HOME/\u{301}bin:$PATH\"")
+  }
+
+  /// Catches a translocated app read as stable, since the folder below `AppTranslocation` starts
+  /// with a combining mark.
+  func testATranslocatedFolderWithAMarkedNameIsUnstable() {
+    let tool = ScriptCommandInstaller(
+      command: URL(fileURLWithPath: "/x/AppTranslocation/\u{301}u/uniterm", isDirectory: false),
+      home: home, isReadOnly: { _ in false })
+
+    XCTAssertTrue(tool.runsFromAnUnstableLocation)
+  }
 }

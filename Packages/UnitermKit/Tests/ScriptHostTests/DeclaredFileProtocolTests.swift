@@ -1147,6 +1147,27 @@ final class DeclaredFileProtocolTests: XCTestCase {
       },
       "the mismatch was not reported")
   }
+
+  /// Catches a script file in `/` whose name starts with a combining mark refused as not absolute.
+  /// The empty byte count is the next thing the app refuses, so its refusal shows the path passed.
+  func testAScriptFileNamedByAMarkedNameInTheRootIsAbsolute() async throws {
+    try startHost(helper: AcceptingHelper())
+
+    let peer = try await connect()
+
+    defer { peer.shutdownAndClose() }
+
+    try peer.send(
+      ScriptHelperMessage.fileBegin(
+        FileBegin(path: "/\u{301}a.janet", name: "a.janet", byteCount: 0)
+      ).frame())
+
+    guard case .controllerRefused(let text) = try await read(peer) else {
+      return XCTFail("a count of 0 was not refused")
+    }
+
+    XCTAssertTrue(text.contains("holds no bytes"), text)
+  }
 }
 
 private final class DeclarationFlag: @unchecked Sendable {

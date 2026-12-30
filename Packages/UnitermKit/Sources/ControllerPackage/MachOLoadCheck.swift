@@ -112,10 +112,6 @@ public enum MachOLoadCheck {
   /// The first name of a resolved path that lies inside the package.
   private static let packageName = "@package"
 
-  /// A packaged path is kept with a leading `@package/` while it is resolved, so it can never be
-  /// mistaken for a path on disk.
-  private static let packageRoot = packageName + "/"
-
   /// What follows the first name of `path` and its slash, when that name is `first`. The path is
   /// cut at the slash byte, so a mark that starts the next name stays with that name.
   private static func rest(of path: String, after first: String) -> String? {
@@ -124,6 +120,12 @@ public enum MachOLoadCheck {
     guard names.count > 1, names[0] == first else { return nil }
 
     return names.dropFirst().joined(separator: "/")
+  }
+
+  /// A packaged path is kept with a leading `@package/` while it is resolved, so it can never be
+  /// mistaken for a path on disk.
+  private static func resolved(inPackage parts: some Sequence<String>) -> String {
+    packageName + "/" + parts.joined(separator: "/")
   }
 
   /// The path inside the package that a resolved path stands for, or nil for one on disk.
@@ -140,9 +142,7 @@ public enum MachOLoadCheck {
   }
 
   private static func folder(of path: String) -> String {
-    let parts = PathNames.droppingEmpty(path).dropLast()
-
-    return packageRoot + parts.joined(separator: "/")
+    resolved(inPackage: PathNames.droppingEmpty(path).dropLast())
   }
 
   /// Resolves a load path against the package. Nil for a path that is neither the system's nor
@@ -191,7 +191,7 @@ public enum MachOLoadCheck {
       }
     }
 
-    return packageRoot + parts.joined(separator: "/")
+    return resolved(inPackage: parts)
   }
 
   struct Commands {

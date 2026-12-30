@@ -1,4 +1,5 @@
 import Foundation
+import PathNames
 
 /// How a path is held against the mount table. uniterm uses it to choose a drive's helper, and the
 /// helper to find the mount points in a folder, so the two agree.
@@ -9,7 +10,7 @@ import Foundation
 public enum MountPaths {
   /// The names of a path, with each empty one and each `.` left out.
   public static func components(_ bytes: Data) -> [Data] {
-    bytes.split(separator: UInt8(ascii: "/")).compactMap { name in
+    PathNames.droppingEmpty(bytes).compactMap { name in
       name.elementsEqual(".".utf8) ? nil : Data(name)
     }
   }

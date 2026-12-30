@@ -1,6 +1,7 @@
 #if DEBUG
   import Darwin
   import Foundation
+  import PathNames
 
   /// Holds the layout read until a file exists, so a UI test acts while the launch is still
   /// reading. A UI test sets `UNITERM_TEST_HOLD_LAYOUT_READ` to the path of a file it creates to
@@ -8,7 +9,8 @@
   /// wakes the read when the folder changes, and the read checks for the file then.
   enum LayoutReadHoldTestHook {
     static func hold(environment: [String: String]) -> @Sendable () -> Void {
-      guard let path = environment["UNITERM_TEST_HOLD_LAYOUT_READ"], path.hasPrefix("/") else {
+      guard let path = environment["UNITERM_TEST_HOLD_LAYOUT_READ"], PathNames.isAbsolute(path)
+      else {
         return {}
       }
 
@@ -20,7 +22,8 @@
     /// the app's handling of a quit. Only the main thread calls it.
     @MainActor
     static func noteQuit(environment: [String: String]) {
-      guard let path = environment["UNITERM_TEST_HOLD_LAYOUT_READ"], path.hasPrefix("/") else {
+      guard let path = environment["UNITERM_TEST_HOLD_LAYOUT_READ"], PathNames.isAbsolute(path)
+      else {
         return
       }
 
@@ -34,7 +37,8 @@
     /// that quit and did not merely outlive the check.
     @MainActor
     static func noteDroppedQuit(environment: [String: String]) {
-      guard let path = environment["UNITERM_TEST_HOLD_LAYOUT_READ"], path.hasPrefix("/") else {
+      guard let path = environment["UNITERM_TEST_HOLD_LAYOUT_READ"], PathNames.isAbsolute(path)
+      else {
         return
       }
 

@@ -170,4 +170,16 @@ final class HelperFolderAccessTests: XCTestCase {
       guard case .failure(.replaced) = found else { return XCTFail("\(scope): \(found)") }
     }
   }
+
+  /// Catches a member name with a slash before a combining mark sent to a helper as one name.
+  func testAMemberNameWithAHiddenSlashIsMissing() async throws {
+    try makeFolder(path + "/sub")
+    try write("sub/\u{301}c.png", "beta")
+
+    let access = access()
+    let listed = try await folder(access)
+    let found = member(await access.openMember(listed, "sub/\u{301}c.png", SourceAsk()))
+
+    XCTAssertEqual(found, "missing")
+  }
 }

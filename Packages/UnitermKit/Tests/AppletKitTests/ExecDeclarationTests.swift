@@ -79,4 +79,29 @@ final class ExecDeclarationTests: XCTestCase {
       ) { XCTAssertEqual($0 as? ExecDeclarationError, error) }
     }
   }
+
+  /// Catches a program, a package, or a directory in `/` that starts with a combining mark refused
+  /// as relative.
+  func testAMarkedNameInTheRootIsAbsolute() {
+    XCTAssertNoThrow(
+      try ExecDeclaration(
+        arguments: ["/\u{301}x"], directory: "/\u{301}d", environmentKeys: []))
+    XCTAssertNoThrow(
+      try ExecDeclaration(
+        package: "/\u{301}p", arguments: [], directory: nil, environmentKeys: []))
+  }
+
+  /// Catches a resolution that cuts by characters. An absolute path gets the start folder before
+  /// it, and a `.` before a marked name stays.
+  func testALaunchResolvesAMarkedNameAtTheSlashByte() throws {
+    let launch = try ExecLaunch(
+      declaration: ExecDeclaration(
+        arguments: ["/usr/bin/true"], directory: "/w", environmentKeys: []),
+      environment: [:], home: "/h")
+
+    let resolved = [launch.resolving("/\u{301}x"), launch.resolving("./\u{301}b")]
+
+    XCTAssertEqual(
+      resolved.map { Array($0.utf8) }, [Array("/\u{301}x".utf8), Array("/w/\u{301}b".utf8)])
+  }
 }

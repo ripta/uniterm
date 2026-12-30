@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import PathNames
 import Synchronization
 
 /// A directory that the resolver checked and found to be a directory on this machine, or the home
@@ -195,15 +196,11 @@ public final class DirectoryResolver: Sendable {
     return nil
   }
 
-  /// Asked of the first byte, since a name that starts with a combining mark makes one character
-  /// with the slash before it.
-  private static func isAbsolute(_ path: String) -> Bool { path.utf8.first == UInt8(ascii: "/") }
-
   /// Whether the path is absolute and a directory. A path that is not absolute is never looked up.
   public func check(
     _ path: String?, as asker: FolderAsker = .other, again: Bool = false
   ) async -> DirectoryCheck {
-    guard let path, Self.isAbsolute(path) else { return .notFolder }
+    guard let path, PathNames.isAbsolute(path) else { return .notFolder }
 
     let question = FolderQuestion(path: path, asker: asker, skipsRestartWait: again)
 
@@ -220,7 +217,7 @@ public final class DirectoryResolver: Sendable {
   public func panelStart(
     for path: String?, wait: @escaping PanelWait = DirectoryResolver.twoSeconds
   ) async -> PanelStart {
-    guard let path, Self.isAbsolute(path) else { return .home(home, because: .noFolder) }
+    guard let path, PathNames.isAbsolute(path) else { return .home(home, because: .noFolder) }
 
     let home = self.home
 

@@ -19,6 +19,7 @@
 		7A0000000000000000000032 /* TerminalApplet in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000036 /* TerminalApplet */; };
 		7A0000000000000000000033 /* AppletKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000037 /* AppletKit */; };
 		7A0000000000000000000090 /* DirectoryResolution in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000091 /* DirectoryResolution */; };
+		7A0000000000000000000092 /* PathNames in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000093 /* PathNames */; };
 		7A0000000000000000000040 /* FileRouting in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000042 /* FileRouting */; };
 		7A0000000000000000000041 /* AppletCatalog in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000043 /* AppletCatalog */; };
 		7A0000000000000000000044 /* DataViewerApplet in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000045 /* DataViewerApplet */; };
@@ -296,6 +297,7 @@
 				7A0000000000000000000032 /* TerminalApplet in Frameworks */,
 				7A0000000000000000000033 /* AppletKit in Frameworks */,
 				7A0000000000000000000090 /* DirectoryResolution in Frameworks */,
+				7A0000000000000000000092 /* PathNames in Frameworks */,
 				7A0000000000000000000040 /* FileRouting in Frameworks */,
 				7A0000000000000000000041 /* AppletCatalog in Frameworks */,
 				7A0000000000000000000044 /* DataViewerApplet in Frameworks */,
@@ -445,6 +447,7 @@
 				7A0000000000000000000036 /* TerminalApplet */,
 				7A0000000000000000000037 /* AppletKit */,
 				7A0000000000000000000091 /* DirectoryResolution */,
+				7A0000000000000000000093 /* PathNames */,
 				7A0000000000000000000042 /* FileRouting */,
 				7A0000000000000000000043 /* AppletCatalog */,
 				7A0000000000000000000045 /* DataViewerApplet */,
@@ -1382,6 +1385,10 @@
 		7A0000000000000000000091 /* DirectoryResolution */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = DirectoryResolution;
+		};
+		7A0000000000000000000093 /* PathNames */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PathNames;
 		};
 		7A0000000000000000000042 /* FileRouting */ = {
 			isa = XCSwiftPackageProductDependency;

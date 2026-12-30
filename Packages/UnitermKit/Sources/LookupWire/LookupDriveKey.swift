@@ -1,4 +1,5 @@
 import Foundation
+import PathNames
 
 /// Which drive a path or a file is on, for what waits and what runs on each. A drive is told apart by
 /// its mount, so a share that is mounted again is another drive.
@@ -65,7 +66,7 @@ extension LookupDriveKey {
   public func shownName(in volumes: [MountedVolume]) -> String? {
     guard self != .startupDisk, fileSystemType != "autofs",
       let volume = volumes.last(where: { LookupDriveKey(volume: $0) == self }),
-      let last = volume.mountPoint.split(separator: UInt8(ascii: "/")).last
+      let last = PathNames.droppingEmpty(volume.mountPoint).last
     else { return nil }
 
     // A volume's name is whatever its server calls it.

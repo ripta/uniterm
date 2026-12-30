@@ -1,5 +1,6 @@
 #if DEBUG
   import Foundation
+  import PathNames
 
   /// Holds each map write until a file exists, so a UI test quits while a save is under way. A UI
   /// test sets `UNITERM_TEST_HOLD_MAP_WRITE` to the path of that file. A write that reaches the
@@ -27,7 +28,7 @@
     }
 
     private static func releasePath(_ environment: [String: String]) -> String? {
-      guard let path = environment["UNITERM_TEST_HOLD_MAP_WRITE"], path.hasPrefix("/") else {
+      guard let path = environment["UNITERM_TEST_HOLD_MAP_WRITE"], PathNames.isAbsolute(path) else {
         return nil
       }
 

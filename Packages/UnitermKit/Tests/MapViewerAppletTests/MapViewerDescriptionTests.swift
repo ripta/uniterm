@@ -174,4 +174,20 @@ final class MapViewerDescriptionTests: XCTestCase {
       try MapRestoreValue(
         AppletDescription(type: base.type, version: base.version, payload: .string("x"))))
   }
+
+  /// Catches a test of the first character, which reads a name in `/` that starts with a combining
+  /// mark as a relative path and refuses the pane.
+  func testAMarkedNameInTheRootIsAnAbsolutePath() throws {
+    for field in ["path", "startDirectory"] {
+      var fields: [String: JSONValue] = [
+        "startDirectory": .string("/data"), "style": .string("standard"),
+      ]
+
+      fields[field] = .string("/\u{301}x")
+
+      let entry = JSONValue.object(fields)
+
+      XCTAssertNoThrow(try MapViewerDescription.decode(entry: entry), field)
+    }
+  }
 }

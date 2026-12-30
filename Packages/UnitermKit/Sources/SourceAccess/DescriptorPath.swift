@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import PathNames
 
 /// What asking the system for a path's real path found.
 ///
@@ -44,15 +45,19 @@ public enum PrivateAliases {
 
   /// `path` under `/private` where it starts with one of `roots`, and without trailing slashes.
   public static func expanded(_ path: String) -> String {
-    var result = path
+    // Trimmed by bytes. A trim by characters takes a U+0600 along with the slash after it.
+    var bytes = path.utf8[...]
 
-    while result.count > 1 && result.hasSuffix("/") { result.removeLast() }
+    while bytes.count > 1 && bytes.last == UInt8(ascii: "/") { bytes.removeLast() }
 
-    for alias in roots where result == alias || result.hasPrefix(alias + "/") {
-      return "/private" + result
+    let result = String(decoding: bytes, as: UTF8.self)
+    let names = PathNames.keepingEmpty(result)
+
+    guard roots.contains(where: { names.starts(with: PathNames.keepingEmpty($0)) }) else {
+      return result
     }
 
-    return result
+    return "/private" + result
   }
 }
 

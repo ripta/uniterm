@@ -211,4 +211,19 @@ final class SourceLoaderTests: XCTestCase {
 
     XCTAssertNotEqual(renewed, first.resolved.bookmark)
   }
+
+  /// Catches a remembered image name with a slash before a combining mark followed into a folder
+  /// below the old one.
+  func testTheOldFolderIsNotSearchedForANameWithAHiddenSlash() async throws {
+    let below = folder.appendingPathComponent("sub", isDirectory: true)
+
+    try FileManager.default.createDirectory(at: below, withIntermediateDirectories: false)
+    try ImageFixtures.write(ImageFixtures.png(), named: "\u{301}c.png", in: below)
+
+    let result = await load(
+      folder.appendingPathComponent("a.png"), kind: .file,
+      wanted: WantedImage(name: "sub/\u{301}c.png", modified: nil))
+
+    guard case .failure(.access) = result else { return XCTFail("\(result)") }
+  }
 }

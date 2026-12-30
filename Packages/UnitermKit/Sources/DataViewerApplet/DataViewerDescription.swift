@@ -1,5 +1,6 @@
 import AppletKit
 import Foundation
+import PathNames
 import TableData
 
 /// The restorable state of a data viewer.
@@ -92,11 +93,11 @@ public struct DataViewerDescription: Codable, Equatable, Sendable {
       throw AppletRestoreError.corrupt("data viewer description: \(error)")
     }
 
-    if let path = decoded.path, !path.hasPrefix("/") {
+    if let path = decoded.path, !PathNames.isAbsolute(path) {
       throw AppletRestoreError.corrupt("data viewer description names a relative path")
     }
 
-    if let start = decoded.startDirectory, !start.hasPrefix("/") {
+    if let start = decoded.startDirectory, !PathNames.isAbsolute(start) {
       throw AppletRestoreError.corrupt("data viewer description starts in a relative path")
     }
 

@@ -1,3 +1,5 @@
+import PathNames
+
 /// The names on the way to a watched path, as far as a link makes them matter. No name is looked at
 /// here.
 ///
@@ -15,7 +17,7 @@ enum WatchedChain {
   }
 
   static func components(_ path: String) -> [String] {
-    path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+    PathNames.droppingEmpty(path)
   }
 
   static func path(_ components: [String]) -> String {
@@ -49,6 +51,6 @@ enum WatchedChain {
 
   /// Goes on from a link: `folder` holds it, and `target` is what it says it leads to.
   static func follow(_ target: String, in folder: [String], then rest: [String]) -> Step {
-    step(from: target.hasPrefix("/") ? [] : folder, components(target) + rest)
+    step(from: PathNames.isAbsolute(target) ? [] : folder, components(target) + rest)
   }
 }

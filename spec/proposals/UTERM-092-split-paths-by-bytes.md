@@ -173,7 +173,7 @@ None.
   together, with a test that writes such an approval, reads it back, and uses it.
 - **A site is missed** — likelihood: medium, impact: medium. The list in the bug file had gaps, and so did this
   proposal's first list. Mitigation: M3's check script finds every remaining site by its form, and each exemption says why
-  the string is not a path.
+  its expression reads no path by characters. Amended 2026-12-30; see Decision Log.
 - **A string that is not a path changes meaning** — likelihood: low, impact: medium. Cookie paths, addresses, workbook
   part names, and block-list rules also hold slashes. Mitigation: each site is judged by what its string is, and only
   paths move to the helper.
@@ -256,19 +256,49 @@ Closes the protected-places hole and the lookup across a mount.
 
 ### M3: The remaining sites
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The viewers' descriptions, `TerminalLinks`, `LayoutRequest`, `ScriptFiles`, `ScriptProtocol`, the script
   command files, the rest of the script input file, and `WatchedChain` read a path through the helper
 - So do `ExecDeclaration`, the path form in `AppletCommandSchema`, `DescriptorPath`, `HelperFolderAccess`,
-  `SourceLoader`, `OpenedSource`, `ScriptCommandInstaller`, `ScreenshotNaming`, and the three test hooks in `App`
+  `SourceLoader`, `OpenedSource`, `ScriptCommandInstaller`, `ScreenshotNaming`, and the test hooks in `App`. Amended
+  2026-12-30; see Decision Log.
 - `MountPaths`, `LookupDriveKey`, `FolderPath`, `TargetLocks`, `DirectoryResolver`, and `AppletDirectory` call the helper,
   and their tests pass unchanged
 - A viewer on a marked file in a linked folder refreshes when the file changes
 - A marked name directly in `/` is taken as absolute wherever a path is read
 - `make check` runs the new script. Its self-test rejects each form that "Whether a check keeps new sites out" names, and
   rejects an exemption that matches nothing
-- The script passes on the finished tree, and each exemption says why its string is not a path
+- The script passes on the finished tree, and each exemption says why its expression reads no path by characters.
+  Amended 2026-12-30; see Decision Log.
+
+**As built:**
+
+- Each test of a marked name failed on the unfixed code, in the VM, for the bug's reason. The tests of the sites that
+  already split by bytes pass unchanged.
+- No test fails before the change for the helper beside the command that asks whether it runs from a bundle, since no
+  path moves between accepted and refused there. The test hooks in `App` have no unit tests. The UI tests run them with
+  unmarked paths only.
+- A member name with a hidden slash was already refused by the helper's own check of the folder, which called the
+  folder replaced. It is now called missing. A viewer's remembered image name with a hidden slash was followed into a
+  folder below, and no longer is.
+- An image viewer's saved pane whose current image name hides a slash is now refused, so the pane shows the
+  placeholder and keeps its bytes. No build writes such a name, so no version moved.
+- A path under `/dev` is now judged by its first name, so `//dev/null` is under `/dev` too. The test of the text missed
+  it for a reason that was not a mark.
+- A trailing slash after a name that ends in U+0600 stayed on a path brought under `/private`. It is trimmed by its
+  byte.
+- The check catches each form that "Whether a check keeps new sites out" names. A method form is caught with any literal
+  that holds a slash. A prefix put in a variable first is caught as a join that ends in a slash, or as a literal with a
+  slash at its edge bound to any name. A closure is caught comparing its argument, numbered or named, with `"/"`. It
+  scans the Swift of the app, the helpers, and the package's sources, and not the tests or C.
+- What a scan of text still cannot see is in its header. A prefix that a function returns or another file declares is
+  one, and so is a variable bound to a literal whose only slash is in its middle, which no scan can tell from an
+  address or a type name.
+- It holds 58 exemptions. Twenty are real paths that are used whole, such as a shell's path or a folder that the helper
+  splits. The rest are strings that are not paths.
+- `NSString` and `URL` path calls are outside this proposal and the check does not see them. A probe on macOS 27.0 found
+  that they keep a mark with its name after a slash.
 
 ## Decision Log
 
@@ -309,6 +339,13 @@ Closes the protected-places hole and the lookup across a mount.
   by its bytes, so the check now says so, and says that a marked name inside the package or a system folder is accepted
   where it was refused. Converting only the refusals would have left the check cutting a prefix by characters, which
   drops a mark with its slash.
+- 2026-12-30 (run best guess): M3 is built. Its second check said "and the three test hooks in `App`". A fourth test
+  hook tests a process's path at its end, and the check script flags it, so the check now says "the test hooks in
+  `App`".
+- 2026-12-30 (run best guess): M3's last check said "each exemption says why its string is not a path". The check now
+  flags a path written into a variable or a list, as a prefix put in a variable first would be. A path used whole takes
+  an exemption, so the check now says "why its expression reads no path by characters". The mitigation of "A site is
+  missed" said "why the string is not a path", and changed with it.
 
 ## References
 

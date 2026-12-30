@@ -103,4 +103,20 @@ final class TextViewerDescriptionTests: XCTestCase {
         AppletDescription(
           type: TextViewerDescription.typeID, version: 1, payload: .string("nope"))))
   }
+
+  /// Catches a test of the first character, which reads a name in `/` that starts with a combining
+  /// mark as a relative path and refuses the pane.
+  func testAMarkedNameInTheRootIsAnAbsolutePath() throws {
+    for field in ["path", "startDirectory"] {
+      var fields: [String: JSONValue] = [
+        "startDirectory": .string("/data"), "style": .string("standard"),
+      ]
+
+      fields[field] = .string("/\u{301}x")
+
+      let entry = JSONValue.object(fields)
+
+      XCTAssertNoThrow(try TextViewerDescription.decode(entry: entry), field)
+    }
+  }
 }

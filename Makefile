@@ -406,7 +406,7 @@ lint: fmt-check ## Lint Swift sources and check the scripts parse
 	sh -n Support/ghostty-bin/ghostty
 
 .PHONY: check
-check: check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory check-file-url-kind check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions check-no-setenv check-async-continue-after-failure ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, that no raw path reaches a terminal start, that file URLs say their kind, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, that nothing edits the process environment, that no async test sits beside continueAfterFailure = false, and that the sandbox is off
+check: check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory check-file-url-kind check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions check-no-setenv check-async-continue-after-failure check-path-names ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, that no raw path reaches a terminal start, that file URLs say their kind, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, that nothing edits the process environment, that no async test sits beside continueAfterFailure = false, that no path is split or tested at a slash by characters, and that the sandbox is off
 	scripts/check-swift-mode.sh
 	scripts/check-sandbox-off.sh --self-test
 	scripts/check-sandbox-off.sh
@@ -442,6 +442,11 @@ check-no-setenv: ## Fail when code linked into the app or the package test proce
 check-async-continue-after-failure: ## Fail when a test file holds an async test and sets continueAfterFailure to false, which lets one failure end the whole test run
 	scripts/check-async-continue-after-failure.sh --self-test
 	scripts/check-async-continue-after-failure.sh
+
+.PHONY: check-path-names
+check-path-names: ## Fail when Swift code splits or tests text at a slash by characters outside PathNames
+	scripts/check-path-names.sh --self-test
+	scripts/check-path-names.sh
 
 .PHONY: check-file-url-kind
 check-file-url-kind: ## Fail when a viewer, WindowKit, or SourceAccess builds a file URL without saying its kind

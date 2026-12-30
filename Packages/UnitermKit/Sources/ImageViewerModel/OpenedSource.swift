@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import LookupWire
+import PathNames
 import SourceAccess
 
 /// A regular file opened read-only. It owns the descriptor, which the helper receives.
@@ -143,7 +144,7 @@ public final class OpenedFolder: Sendable {
   > {
     let full = (path as NSString).appendingPathComponent(name)
 
-    guard !name.contains("/"), !name.isEmpty else {
+    guard !PathNames.holdsSlash(name), !name.isEmpty else {
       return .failure(.access(.missing(path: full)))
     }
 

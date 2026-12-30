@@ -113,4 +113,23 @@ final class SourceOpenerTests: XCTestCase {
       return XCTFail("a missing path was not reported missing")
     }
   }
+
+  /// Catches a name with a slash before a combining mark, which a test of characters takes for one
+  /// name and asks the folder to open. The folder's own check then calls the folder replaced.
+  func testANameWithAHiddenSlashIsRefused() async throws {
+    let below = folder.appendingPathComponent("sub", isDirectory: true)
+
+    try FileManager.default.createDirectory(at: below, withIntermediateDirectories: false)
+    try ImageFixtures.write(ImageFixtures.png(), named: "\u{301}c.png", in: below)
+
+    guard case .success(.folder(let opened)) = SourceOpener.open(path: folder.path) else {
+      return XCTFail("a folder was refused")
+    }
+
+    let result = await opened.openFile(named: "sub/\u{301}c.png")
+
+    guard case .failure(.access(.missing)) = result else {
+      return XCTFail("a name with a slash was taken as one name")
+    }
+  }
 }

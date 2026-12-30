@@ -353,4 +353,22 @@ final class ImageViewerTabsTests: XCTestCase {
     XCTAssertEqual(closedResult, .closed)
     XCTAssertEqual(pane.bitmapBudget.hidden.count, 0, "a closed tab stayed on the list")
   }
+
+  /// Catches a test of characters, which reads a name in `/` that starts with a combining mark as
+  /// relative, and passes over a slash before such a mark in the current image's name.
+  func testAMarkedNameIsReadAsTheKernelReadsIt() throws {
+    for record in [
+      ImageViewerDescription(path: "/\u{301}x"),
+      ImageViewerDescription(startDirectory: "/\u{301}x"),
+    ] {
+      XCTAssertNoThrow(
+        try ImageViewerDescription.decode(entry: record.appletDescription().payload), "\(record)")
+    }
+
+    let hidden = try ImageViewerDescription(current: "a/\u{301}b").appletDescription().payload
+
+    XCTAssertThrowsError(try ImageViewerDescription.decode(entry: hidden)) {
+      guard case .corrupt? = $0 as? AppletRestoreError else { return XCTFail("expected corrupt") }
+    }
+  }
 }

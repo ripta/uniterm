@@ -255,6 +255,25 @@ final class ScriptCommandTests: XCTestCase {
     XCTAssertTrue(ScriptHelperMain.usageText.contains("subprocess"))
     XCTAssertTrue(ScriptHelperMain.usageText.contains("hrtime"))
   }
+
+  /// Catches a main executable named by a path into a folder of `MacOS`, which a slash before a
+  /// combining mark hides from a test of characters.
+  func testAMainExecutableNameWithAHiddenSlashIsRefused() throws {
+    let helper = try makeBundle()
+    let contents = helper.deletingLastPathComponent().deletingLastPathComponent()
+    let folder = contents.appendingPathComponent("MacOS/a", isDirectory: true)
+    let main = folder.appendingPathComponent("\u{301}b")
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data("main".utf8).write(to: main)
+    XCTAssertEqual(chmod(main.path, 0o755), 0)
+
+    try PropertyListSerialization.data(
+      fromPropertyList: ["CFBundleExecutable": "a/\u{301}b"], format: .xml, options: 0
+    ).write(to: contents.appendingPathComponent("Info.plist"))
+
+    XCTAssertNotNil(refusal(helper))
+  }
 }
 
 private enum ScriptAddressDirectory {

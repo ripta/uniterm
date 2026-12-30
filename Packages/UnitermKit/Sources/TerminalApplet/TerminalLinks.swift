@@ -1,5 +1,6 @@
 import BrowserModel
 import Foundation
+import PathNames
 
 /// Why a click on a path opened nothing. The text goes to the pane's status bar.
 enum TerminalLinkRefusal: Equatable {
@@ -88,7 +89,7 @@ enum TerminalLinkTarget: Equatable {
       }
     }
 
-    guard text.hasPrefix("/") else { return .refused(.relative) }
+    guard PathNames.isAbsolute(text) else { return .refused(.relative) }
 
     return plain(text)
   }
@@ -146,7 +147,7 @@ enum TerminalLinkTarget: Equatable {
 
     let path = components.path
 
-    guard path.hasPrefix("/") else { return .refused(.relative) }
+    guard PathNames.isAbsolute(path) else { return .refused(.relative) }
 
     return plain(path)
   }

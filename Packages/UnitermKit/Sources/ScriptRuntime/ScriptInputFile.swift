@@ -605,8 +605,8 @@ struct InputFile: Equatable {
 
   /// A path under `/dev` names a device or a descriptor of this process. A descriptor of a regular
   /// file would pass the type check, and the folder the text came from would be no folder at all.
-  private static func isUnderDev(_ path: String) -> Bool {
-    path == "/dev" || path.hasPrefix("/dev/")
+  static func isUnderDev(_ path: String) -> Bool {
+    PathNames.isAbsolute(path) && PathNames.droppingEmpty(path).first == "dev"
   }
 
   private static func underDev(_ argument: String) -> Refusal {

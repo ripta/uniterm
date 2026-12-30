@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import PathNames
 import ScriptWire
 
 /// `uniterm open [--socket PATH] [--] path...`.
@@ -106,7 +107,7 @@ enum ScriptOpenCommand {
           status: ScriptHelperMain.Exit.usage)
       }
 
-      if argument.hasPrefix("/") {
+      if PathNames.isAbsolute(argument) {
         resolved.append(argument)
 
         continue

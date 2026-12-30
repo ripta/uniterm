@@ -238,6 +238,15 @@ final class ControlDispatcherPathTests: XCTestCase {
 
     XCTAssertEqual(applet.lastArguments, [:])
   }
+
+  /// Catches a path in `/` that starts with a combining mark refused as relative. It passes
+  /// validation, and is then refused as any other path outside the scope.
+  func testAMarkedNameInTheRootIsAnAbsolutePath() {
+    let result = run(
+      "read-file", .object(["path": .string("/\u{301}x")]), on: PathsFixture(), scope: scope)
+
+    XCTAssertEqual(result, .failure(ControlDispatcher.unreadable))
+  }
 }
 
 private final class Toggle {

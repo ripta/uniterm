@@ -1,4 +1,5 @@
 import Foundation
+import PathNames
 import StatusKit
 
 /// The shape of one value an applet command or event carries. Shared dispatch checks a command's
@@ -393,7 +394,7 @@ extension AppletValueSchema {
           .badArgument, "\(path) is \(text.utf8.count) bytes, and the most is \(maxBytes)")
       }
 
-      guard text.hasPrefix("/"), !text.utf8.contains(0) else {
+      guard PathNames.isAbsolute(text), !text.utf8.contains(0) else {
         throw AppletCommandError(.badArgument, "\(path) must be an absolute path")
       }
 

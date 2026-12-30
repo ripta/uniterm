@@ -1,5 +1,6 @@
 import AppletKit
 import Foundation
+import PathNames
 
 /// Where a viewer shows a document, in terms that survive reflow. A pixel offset lands elsewhere
 /// after a width, font, or reload change, and a source anchor does not.
@@ -173,11 +174,11 @@ public struct TextViewerDescription: Codable, Equatable, Sendable {
       throw AppletRestoreError.corrupt("text viewer description: \(error)")
     }
 
-    if let path = decoded.path, !path.hasPrefix("/") {
+    if let path = decoded.path, !PathNames.isAbsolute(path) {
       throw AppletRestoreError.corrupt("text viewer description names a relative path")
     }
 
-    if let start = decoded.startDirectory, !start.hasPrefix("/") {
+    if let start = decoded.startDirectory, !PathNames.isAbsolute(start) {
       throw AppletRestoreError.corrupt("text viewer description starts in a relative path")
     }
 

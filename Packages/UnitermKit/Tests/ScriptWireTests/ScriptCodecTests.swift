@@ -442,6 +442,11 @@ final class ScriptCodecTests: XCTestCase {
       XCTAssertTrue(text.contains("tag 99"), text)
     }
   }
+
+  /// Catches a path in `/` that starts with a combining mark refused as not absolute.
+  func testAMarkedNameInTheRootCanBeSentToOpen() {
+    XCTAssertNil(OpenBegin.problem(with: ["/\u{301}x"]))
+  }
 }
 
 extension ScriptCodecTests {

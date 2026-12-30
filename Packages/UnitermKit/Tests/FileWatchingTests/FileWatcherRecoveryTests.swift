@@ -414,4 +414,25 @@ final class FileWatcherRecoveryTests: XCTestCase {
     XCTAssertEqual(looking.calls.filter { $0.kind == .look }.count, FileWatcher.links + 1)
     XCTAssertEqual(delivered, [])
   }
+
+  /// Catches a marked file in a linked folder whose link is never watched, so no later change
+  /// reaches the watcher.
+  func testAChangeToAMarkedFileInALinkedFolderIsDelivered() async {
+    let marked = "/a/\u{301}b"
+    let real = "/x/\u{301}b"
+
+    looking.answerWatch(of: marked, with: .link(at: "/a", target: "x"))
+    looking.answerLook(of: "/a", with: .link(target: "x"))
+
+    let watcher = await armed(marked)
+
+    XCTAssertEqual(
+      looking.calls.filter { $0.kind == .watch }.map(\.path), [marked, "/a", real])
+
+    looking.answerLook(of: real, with: .found(ScriptedFileLooking.file(real, size: 9)))
+    looking.send(.changed, from: real)
+    await watcher.settle()
+
+    XCTAssertEqual(delivered, [ScriptedFileLooking.file(real, size: 9)])
+  }
 }

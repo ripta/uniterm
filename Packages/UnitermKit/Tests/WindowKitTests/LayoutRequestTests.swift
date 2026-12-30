@@ -841,6 +841,11 @@ final class LayoutSeedParseTests: XCTestCase {
       }
     }
   }
+
+  /// Catches a pane's directory in `/` that starts with a combining mark refused as relative.
+  func testAMarkedNameInTheRootIsAnAbsoluteDirectory() throws {
+    XCTAssertNoThrow(try parse(#"{"open":"terminal","directory":"/\u0301d"}"#))
+  }
 }
 
 /// Stands in for the scripting host's view of who acts where, so a test can name a live

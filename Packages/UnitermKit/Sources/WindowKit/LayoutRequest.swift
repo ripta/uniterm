@@ -2,6 +2,7 @@ import AppletKit
 import BrowserModel
 import Foundation
 import PaneModel
+import PathNames
 import Preferences
 import ScriptHost
 import ScriptWire
@@ -253,7 +254,7 @@ struct LayoutRequest: Equatable {
       var directory: String?
 
       if let value = fields["directory"] {
-        guard case .string(let text) = value, text.hasPrefix("/"), !text.utf8.contains(0),
+        guard case .string(let text) = value, PathNames.isAbsolute(text), !text.utf8.contains(0),
           text.utf8.count <= ScriptProtocol.maxDirectoryBytes
         else { throw .badArgument("\(path)'s directory must be an absolute path") }
 

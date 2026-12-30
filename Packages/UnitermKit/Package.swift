@@ -90,8 +90,8 @@ let package = Package(
     // Writes a file so a crash leaves the old one or the new one. The layout store and the
     // controller policy store write private files. The map's Save As and the screenshot save replace
     // a file a person chose. It also numbers the copies a store keeps of a file it set aside, which
-    // the layout, trust, and HSTS stores share. It has no dependencies.
-    .target(name: "AtomicFile"),
+    // the layout, trust, and HSTS stores share. It depends only on PathNames.
+    .target(name: "AtomicFile", dependencies: ["PathNames"]),
     // The scanner that finds where each entry of a JSON store file begins and ends, and the bounded
     // read, the reader of one open file at any offset, and the lock the stores share. The trust
     // stores and the browser's HSTS file use it, so a fault inside one entry costs only that entry
@@ -105,8 +105,8 @@ let package = Package(
     .target(name: "Preferences"),
     .target(name: "StatusKit"),
     // The one resolver of directories: it checks a path off the main thread, and the type it hands
-    // back is the only one a terminal launch accepts. It has no dependencies.
-    .target(name: "DirectoryResolution"),
+    // back is the only one a terminal launch accepts. It depends only on PathNames.
+    .target(name: "DirectoryResolution", dependencies: ["PathNames"]),
     // What tests share to hand a resolver a check that blocks on a semaphore. It re-exports the
     // resolver's module, so a test target names one dependency.
     .target(
@@ -124,7 +124,7 @@ let package = Package(
       name: "AppletKit",
       dependencies: [
         "DirectoryResolution", "LookupWire", "ProcessInspection", "SourceAccess", "StatusKit",
-        "Theme",
+        "Theme", "PathNames",
       ]),
     .target(name: "PaneModel"),
     .target(name: "LayoutKit", dependencies: ["AppletKit", "AtomicFile", "PaneModel"]),
@@ -176,7 +176,7 @@ let package = Package(
       dependencies: [
         "DirectoryResolution",
         "AppletKit", "BrowserModel", "ProcessInspection", "SourceAccess", "StatusKit",
-        "TerminalCapture", "TerminalSurface", "Theme",
+        "TerminalCapture", "TerminalSurface", "Theme", "PathNames",
       ]),
     // The capture route that a terminal pane and the REPL share. It maps a session's frame failure
     // into the capture vocabulary. It sits above TerminalSurface and AppletKit, which know nothing
@@ -189,7 +189,7 @@ let package = Package(
     // Watching for change on disk, with bursts merged on an injected clock. One file is watched name
     // by name through an injected looking, which the app answers from the lookup helpers, for the map
     // and text viewers. A folder is watched through FSEvents, for the File Explorer.
-    .target(name: "FileWatching"),
+    .target(name: "FileWatching", dependencies: ["PathNames"]),
     // The hand-advanced clocks and the fed folder streams that watcher tests share.
     .target(
       name: "FileWatchingTestSupport",
@@ -202,6 +202,7 @@ let package = Package(
       name: "DataViewerApplet",
       dependencies: [
         "DirectoryResolution", "AppletKit", "SourceAccess", "StatusKit", "TableData", "Theme",
+        "PathNames",
       ]),
     // The map's pure model. It has no AppKit and no MapKit, so the region and style rules test
     // without a map view.
@@ -214,7 +215,7 @@ let package = Package(
       dependencies: [
         "DirectoryResolution",
         "AppletKit", "AtomicFile", "FileWatching", "GeoData", "PlaceSearch", "SourceAccess",
-        "StatusKit", "Theme",
+        "StatusKit", "Theme", "PathNames",
       ]),
     // The canvas's pure model: the scene of shapes in layers, who owns it, what each program staged,
     // the bounds, and the geometry. It has no AppKit, so the rules test without a view, and a later
@@ -282,7 +283,7 @@ let package = Package(
     .target(name: "HelperHost", dependencies: ["HelperWire"]),
     // The messages between uniterm and its lookup helper, uniterm's end of the connection, and the
     // mount table both sides read without asking a server. It has no AppKit.
-    .target(name: "LookupWire", dependencies: ["HelperWire"]),
+    .target(name: "LookupWire", dependencies: ["HelperWire", "PathNames"]),
     // The one call Swift's Darwin module leaves out: applying a sandbox profile.
     .target(name: "CLookupSandbox"),
     // The helper side of a lookup: the server, the file-system calls, and the read-only profile.
@@ -345,13 +346,15 @@ let package = Package(
     .executableTarget(name: "ImageDecoderHelper", dependencies: ["ImageDecoding"]),
     // The image viewer's pure rules: folder listing and order, the request scheduler, the
     // budgets, and fit math. It has no AppKit and no ImageIO.
-    .target(name: "ImageViewerModel", dependencies: ["AppletKit", "ImageWire", "SourceAccess"]),
+    .target(
+      name: "ImageViewerModel",
+      dependencies: ["AppletKit", "ImageWire", "SourceAccess", "PathNames"]),
     .target(
       name: "ImageViewerApplet",
       dependencies: [
         "DirectoryResolution",
         "AppletKit", "HelperHost", "ImageViewerModel", "ImageWire", "SourceAccess", "StatusKit",
-        "Theme",
+        "Theme", "PathNames",
       ]),
     // The document helper's decode-only wire format: the protocol version, the messages, the
     // reader kinds, and the checks on a reply. It has no AppKit, so the app and the helper share
@@ -363,7 +366,7 @@ let package = Package(
     // App Sandbox. The shipped helper is the Xcode target of the same name.
     .executableTarget(name: "DocumentDecoderHelper", dependencies: ["DocumentDecoding"]),
     // The text viewer's pure rules: the description, the format rule, and the caps.
-    .target(name: "TextViewerModel", dependencies: ["AppletKit", "DocumentWire"]),
+    .target(name: "TextViewerModel", dependencies: ["AppletKit", "DocumentWire", "PathNames"]),
     .target(
       name: "TextViewerApplet",
       dependencies: [
@@ -386,7 +389,7 @@ let package = Package(
     // The wire between the app and a script helper: the protocol version, the host calls a script
     // makes, and their replies. It has no AppKit and no Janet, so the app and the helper share one
     // codec and the fuzzers can reach it alone.
-    .target(name: "ScriptWire", dependencies: ["HelperWire"]),
+    .target(name: "ScriptWire", dependencies: ["HelperWire", "PathNames"]),
     // A controller package's descriptor, signature, snapshot, and native load check. The app,
     // the signer, and the helper's loader all read packages through it, so they read one meaning
     // from the same bytes. It has no AppKit and no Janet.
@@ -416,7 +419,7 @@ let package = Package(
         "ControllerPackage", "ControllerTrust", "FileRouting", "HelperHost", "PaneModel",
         "LookupWire", "Preferences", "ProcessInspection", "QuestionForm", "ScriptWire",
         "SourceAccess",
-        "StatusKit",
+        "StatusKit", "PathNames",
       ]),
     // The REPL applet. It hosts a terminal session whose child is the REPL helper, and binds the
     // helper's control channel to its pane through the script host. It never imports Janet.
@@ -440,7 +443,7 @@ let package = Package(
       name: "FileExplorerApplet",
       dependencies: [
         "AppletKit", "DirectoryResolution", "FileWatching", "LookupPool", "LookupWire",
-        "SourceAccess", "StatusKit", "Theme",
+        "SourceAccess", "StatusKit", "Theme", "PathNames",
       ]),
     .testTarget(
       name: "FileExplorerAppletTests",

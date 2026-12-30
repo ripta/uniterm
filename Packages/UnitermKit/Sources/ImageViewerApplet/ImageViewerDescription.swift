@@ -1,6 +1,7 @@
 import AppletKit
 import Foundation
 import ImageViewerModel
+import PathNames
 
 /// The restorable state of an image viewer.
 ///
@@ -83,15 +84,15 @@ public struct ImageViewerDescription: Codable, Equatable, Sendable {
       throw AppletRestoreError.corrupt("image viewer description: \(error)")
     }
 
-    if let path = decoded.path, !path.hasPrefix("/") {
+    if let path = decoded.path, !PathNames.isAbsolute(path) {
       throw AppletRestoreError.corrupt("image viewer description names a relative path")
     }
 
-    if let start = decoded.startDirectory, !start.hasPrefix("/") {
+    if let start = decoded.startDirectory, !PathNames.isAbsolute(start) {
       throw AppletRestoreError.corrupt("image viewer description starts in a relative path")
     }
 
-    if let current = decoded.current, current.contains("/") || current.isEmpty {
+    if let current = decoded.current, PathNames.holdsSlash(current) || current.isEmpty {
       throw AppletRestoreError.corrupt(
         "image viewer description names a current image with a slash")
     }

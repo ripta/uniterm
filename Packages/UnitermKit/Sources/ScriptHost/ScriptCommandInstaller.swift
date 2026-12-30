@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import PathNames
 
 /// Puts the `uniterm` command where a shell finds it, as a symlink into the app bundle.
 ///
@@ -122,7 +123,9 @@ public struct ScriptCommandInstaller: Sendable {
   /// True when the command's path says the app was translocated or sits on a read-only volume.
   /// Both disappear, so a link to the command would dangle after the app quits.
   var runsFromAnUnstableLocation: Bool {
-    command.path.contains("/AppTranslocation/") || isReadOnly(command.path)
+    let folders = PathNames.keepingEmpty(command.path).dropFirst().dropLast()
+
+    return folders.contains("AppTranslocation") || isReadOnly(command.path)
   }
 
   /// `Contents/Helpers/uniterm` inside a bundle.
@@ -153,12 +156,14 @@ public struct ScriptCommandInstaller: Sendable {
   static func pathLines(folder: String, home: String, shell: String?) -> [PathLine] {
     guard !folder.contains(where: { "\"\\$`\n\r:!".contains($0) }) else { return [] }
 
+    let names = PathNames.keepingEmpty(folder)
+    let homeNames = PathNames.keepingEmpty(home)
     var written = folder
 
     if folder == home {
       written = "$HOME"
-    } else if folder.hasPrefix(home + "/") {
-      written = "$HOME" + folder.dropFirst(home.count)
+    } else if names.count > homeNames.count, names.starts(with: homeNames) {
+      written = (["$HOME"] + names.dropFirst(homeNames.count)).joined(separator: "/")
     }
 
     var lines = [

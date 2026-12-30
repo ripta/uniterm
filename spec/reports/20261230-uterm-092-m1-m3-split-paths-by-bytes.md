@@ -12,8 +12,8 @@ the VM: the open under a marked folder in a protected place, and the lookup acro
 | Milestone | Run status |
 |---|---|
 | UTERM-092 M1 | DONE |
-| UTERM-092 M2 | IN PROGRESS |
-| UTERM-092 M3 | QUEUED |
+| UTERM-092 M2 | DONE |
+| UTERM-092 M3 | IN PROGRESS |
 | UTERM-088 M1 | QUEUED |
 | UTERM-088 M2 | QUEUED |
 | UTERM-088 M3 | QUEUED |
@@ -206,6 +206,98 @@ candidate.
 - Not filed: the old candidate filter cut nine characters off any candidate, a path on disk included. No input turns
   that into a listed file, and the rewrite removes it.
 
+### UTERM-092 M3: the remaining sites, and the check script
+
+Commit, by subject: "Read every remaining path at the slash byte, and check for new sites".
+
+**What it built.** Every site in the proposal's M3 list reads a path through `PathNames`. So do the six sites that
+already split by bytes, `App/BrowserTestHook.swift`, and the file explorer's description. The App target links
+`PathNames`, and 14 package targets gained the dependency. `scripts/check-path-names.sh` fails when Swift code under
+`Sources/`, `App/`, or `Helpers/` splits or tests text at a slash by characters. `make check` runs its self-test and
+then the check. No new `PathNames` form was added.
+
+**What it changes.**
+
+- A path whose first name starts with a mark is read as absolute, where it was read as relative or refused.
+- A name with a slash hidden by a mark is refused where a bare name is required. That includes the image viewer's
+  saved `current` name. No build writes such a name, so no version moves, per `docs/saved-state.md`.
+- `//dev/null` counts as under `/dev`. The old text test missed it, for a reason that is not a mark.
+- A driver's path of `/<mark>x` resolves to that path. It resolved under the driver's start folder before.
+
+**Scope and checks.** The scope was the plan's. The changed files matched the plan's list, apart from
+`FileExplorerDescription.swift`, which the review added. Its tests and `FileExplorerUITests` ran for it. Every check
+passed:
+
+| Check | Where | Result |
+|---|---|---|
+| `make check`, with the new script | host | exit 0, again after the review fixes |
+| `make test-ci` | host | exit 0, before the review fixes, which changed no file it reads |
+| `/bin/bash scripts/check-path-names.sh --self-test`, then the check, under bash 3.2 | host | both pass, again after the review fixes |
+| `fmt-check` and `lint` | VM | exit 0, after one import-order error was fixed, and again after the review fixes |
+| `test-package` | VM | 9416 tests, 50 skipped, 0 failures, and the log store tests passed |
+| `make test-app-select` for the plan's 13 classes | VM | 170 tests, 0 failures |
+| `test-package-select` for `FileExplorerAppletTests`, after the review fixes | VM | 209 tests, 4 skipped, 0 failures |
+| `make test-app-select` for `FileExplorerUITests`, after the review fixes | VM | 13 tests, 0 failures |
+| `proposals.py check` | host | only the two findings that the row's finish clears |
+
+The full package tests and the other 12 UI classes were not run again after the review fixes. The only Swift change
+since those runs is one line and one import in `FileExplorerDescription.swift`.
+
+**Crash reports.** The package run left 12 reports in the VM, from `ImageDecoderHelper`, `DocumentDecoderHelper`, and
+`ListConverterHelper`. Each holds `FaultInjection`, which tests cause on purpose. One is stamped 09:55 and the rest
+14:1x. That is taken for VM clock drift, and was not checked. No `ExcUserFault_xctest` report appeared, and the host
+gained no report. The UI runs left none, and printed "The UI run opened no session outside the build, in 189 endpoint
+request(s)." and, for the second run, "in 15 endpoint request(s)."
+
+**Red before green.** The new tests ran in the VM on the unfixed package source. Each fails there for the bug's
+reason, after three fixture corrections: three viewer-description tests crashed on a duplicate dictionary key, the
+image viewer test lacked a required key, and `testANameWithAHiddenSlashIsRefused` had passed for another reason and now
+expects "missing". No new test passes both before and after. Four kinds of site have no failing test: the bundle-path
+split in `ScriptCommandLocation`, which changes no reachable result; the sites that already split by bytes; the App
+hooks, which are debug-only; and the `MachOLoadCheck` rewrite.
+
+**The check script.** It has 58 exemptions, for 60 hits. 38 are for strings that are not paths, such as cookie paths,
+MIME types, workbook part names, and block-list rules. 20 are for real paths that nothing splits or tests by
+characters: lists of whole folders that `PathNames` splits or that are compared whole, two search paths handed on
+whole, a fallback shell, and three probe paths opened whole. The header says what the scan cannot see: a `case "/"`, a
+`where` clause, a comparison outside a closure, a prefix that a function returns or another file declares, a bound
+literal whose only slash is in its middle, `append("/")`, NSString and URL path calls, C sources, and tests.
+
+**Best guesses.**
+
+1. The script scans Swift under `Sources/`, `App/`, and `Helpers/`, and leaves tests and C out.
+2. One exemption is a file, a needle, a count, and a reason. A list element is exempted alone.
+3. The method forms flag any literal that holds a slash, not only one at its edge. The decision names those forms
+   "with a slash literal". This added 5 exemptions.
+4. A real path constant takes an exemption whose reason says its expression reads no path by characters. The decision
+   gives a cookie path as its example of a reason, and does not limit the reasons.
+5. `TargetLocks` keeps its own cut before the last name, by a byte offset, and calls the helper for the split.
+6. The viewer-refresh check is met by a `FileWatcher` test. Both viewers watch through it.
+7. A driver's `/<mark>x` now resolving to itself corrects a misreading under ADR-13, and does not reinterpret an older
+   program's message. `docs/scripting.md` promises only that a relative directory means a place under the start
+   folder. ADR-13 has no carve-out for a bug fix, so this rests on reading "old meaning" as the wire's documented
+   meaning. Both wires are at version 0. If it is wrong, the old reading comes back for that one path.
+8. The byte tests on wire data and lookup fields stay as they are. NSString and URL path calls are outside the
+   proposal. A probe on the host shows they cut at the slash and keep a mark with its name.
+
+The plan's guess that the script matches only `$0 == "/"` was withdrawn in review. The script now catches a closure's
+named argument too, as the user's decision is written.
+
+**Deviations.** Three milestone texts were amended, each with its marker and a Decision Log entry that quotes the old
+text: "the three test hooks" is "the test hooks"; M3's last check, and the mitigation of "A site is missed", say an
+exemption gives the reason "its expression reads no path by characters". No decision changed, and no pending override
+was needed.
+
+**Review.** No defect in the converted sites or the project entries. Three findings, all on the script, all fixed: a
+closure with a named argument passed; `path.last! == "/"` passed though the header said it was flagged; and the
+narrower reading of two forms in the user's decision was recorded only in As built. The script was widened to catch
+those forms, so the decision's text stands. Five notes were applied: exemption needles no longer match after an
+identifier or a dot, list elements are exempted one at a time, `.init("/")` and `appending("/")` are caught, an empty
+scanned folder no longer prints a warning, and the file explorer's description calls the helper. `adr-impact` reported
+no conflict and no new candidate.
+
+**Bugs found.** None in this milestone.
+
 ## Status of this report
 
-UTERM-092 M1 and M2 are committed. M3, and the whole of UTERM-088, are not started.
+UTERM-092 M1, M2, and M3 are committed. The row review has not run. UTERM-088 is not started.

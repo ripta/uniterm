@@ -143,4 +143,18 @@ final class TerminalLinkTargetTests: XCTestCase {
     XCTAssertEqual(PrivateAliases.expanded("/variable"), "/variable")
     XCTAssertEqual(PrivateAliases.expanded("/Users/me/tmp/a"), "/Users/me/tmp/a")
   }
+
+  /// Catches a click on a name in `/` that starts with a combining mark refused as a relative path.
+  func testAMarkedNameInTheRootIsNotARelativePath() {
+    XCTAssertEqual(TerminalLinkTarget.classify("/\u{301}x"), .file("/\u{301}x"))
+    XCTAssertEqual(TerminalLinkTarget.classify("file:///%CC%81x"), .file("/\u{301}x"))
+  }
+
+  /// Catches an alias followed by a marked name left outside `/private`, and a trailing slash that
+  /// stays, or takes its neighbor with it, after a name that ends in U+0600.
+  func testAnAliasAndATrailingSlashAreReadAtTheSlashByte() {
+    XCTAssertEqual(
+      Array(PrivateAliases.expanded("/tmp/\u{301}x").utf8), Array("/private/tmp/\u{301}x".utf8))
+    XCTAssertEqual(Array(PrivateAliases.expanded("/a/b\u{600}/").utf8), Array("/a/b\u{600}".utf8))
+  }
 }

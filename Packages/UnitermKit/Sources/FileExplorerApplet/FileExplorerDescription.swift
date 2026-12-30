@@ -1,6 +1,7 @@
 import AppletKit
 import DirectoryResolution
 import Foundation
+import PathNames
 
 /// A File Explorer pane as its saved description holds it: payload version 1, the folder of each
 /// tab and the selected tab, in `ViewerTabsPayload`'s envelope. Each entry is `{"folder": path}`.
@@ -68,7 +69,7 @@ enum FileExplorerDescription {
       throw AppletRestoreError.corrupt("file explorer description has a tab with no folder")
     }
 
-    guard folder.utf8.first == UInt8(ascii: "/") else {
+    guard PathNames.isAbsolute(folder) else {
       throw AppletRestoreError.corrupt("file explorer description names a relative folder")
     }
 

@@ -3,6 +3,7 @@ import ControllerTrust
 import Darwin
 import FileRouting
 import Foundation
+import PathNames
 import ProcessInspection
 import ScriptWire
 import SourceAccess
@@ -231,7 +232,7 @@ extension ScriptHost {
       return refuseController(connection, "uniterm cannot tell which program asked.")
     }
 
-    guard request.path.hasPrefix("/") else {
+    guard PathNames.isAbsolute(request.path) else {
       return refuseController(connection, "The script file must be named by an absolute path.")
     }
 
