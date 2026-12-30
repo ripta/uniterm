@@ -93,7 +93,7 @@
 | [UTERM-089](UTERM-089-folder-and-file-lookups-run-in-a-helper-uniterm-can-end.md) | Folder and file lookups run in a helper process, so a dead network drive ties up a process that uniterm can end, not uniterm itself | accepted |
 | [UTERM-090](UTERM-090-live-reload-in-every-viewer.md) | Every viewer shows the new version when its file changes on disk, tables and images included | draft |
 | [UTERM-091](UTERM-091-read-and-write-files-in-helpers.md) | Files are read and written in helper processes, so a drive that stops answering never keeps uniterm from quitting and starting again | accepted |
-| [UTERM-092](UTERM-092-split-paths-by-bytes.md) | Every place that reads a string as a file path splits it on the slash byte, so a name that starts with a combining mark no longer hides the slash before it | draft |
+| [UTERM-092](UTERM-092-split-paths-by-bytes.md) | Every place that reads a string as a file path splits it on the slash byte, so a name that starts with a combining mark no longer hides the slash before it | accepted |
 
 ## Dependency Graph
 

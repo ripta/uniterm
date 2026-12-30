@@ -1,6 +1,6 @@
 # UTERM-092: Split Paths by Bytes
 
-**Status:** draft
+**Status:** accepted
 **Created:** 2026-12-30
 **Updated:** 2026-12-30
 
@@ -10,15 +10,14 @@
 
 ## Impacts
 
-- UTERM-004 — approvals saved in the policy file record which folders of an approval are links. "A saved approval for a
-  marked folder behind a link" below decides how those records read after the change.
-- UTERM-087 — the File Explorer already splits by bytes. M3 moves its own code to the shared helper, or leaves it.
-  "Where the helper lives" decides.
+- UTERM-004 — approvals saved in the policy file record which folders of an approval are links. "A saved approval for
+  a marked folder behind a link" below decides how those records read after the change.
+- UTERM-087 — the File Explorer already splits by bytes. M3 moves its split to the shared helper. See "Where the helper
+  lives".
 
 ## ADR Deviations
 
-- None known. The design review checks ADR-06 and ADR-18 for the policy file. See "A saved approval for a marked folder
-  behind a link".
+- None.
 
 ## Summary
 
@@ -45,6 +44,8 @@ It carries the triage and the critique of 2026-12-28 in full. What they found:
 - Traced, not run: `/approved/../<mark>x` counts as inside `/approved` in the text checks of `ControllerDescriptor`.
   By the code, no read or launch follows without a question, since the lookups compare real paths or refuse. The
   approval sheet can still name such a folder.
+- Traced, not run: a script's input file named `~/notes/<mark>deck.md` asks for the home folder and not for `~/notes`,
+  since `InputFile.parent` cuts the path at the last slash it sees. The approval sheet names the folder it would grant.
 
 The class is wider than a leading combining mark. By the critic's probe on 2026-12-30, a zero-width joiner or a
 variation selector after the slash also hides it, and so does a name that ends in U+0600, before the slash. The byte
@@ -63,106 +64,128 @@ bytes.
 
 ## Design Decisions (Settled)
 
-None yet.
+### Where the helper lives
 
-## Design Decisions (Open)
+One helper splits a path on the slash byte and says whether it is absolute. Every site that reads a string as a path
+calls it.
 
-### A saved approval for a marked folder behind a link
+A new target, `PathNames`, holds it. It has no dependencies, as `KeptFile` has none, so every target can call
+it. It is a library product too, since the test hooks in `App` read paths. It works on any run of bytes, with a
+form for `String` on top, and has a form that keeps empty names and one that drops them.
 
-The policy file saves, for an approved directory, the parts of its path that are links. Its reader tests that each
-link is on its directory's path, with `plainComponents` and `hasPrefix(part + "/")`, in `ControllerPolicyFile.swift`.
-An entry it cannot read is kept byte for byte, grants nothing, and the rest of the file reads as usual.
+The code that already splits a path correctly calls it as well: `MountPaths.components`, `LookupDriveKey.shownName`,
+`FolderPath.components` in the File Explorer, `TargetLocks` in `AtomicFile`, and the first-byte tests in
+`DirectoryResolver` and `AppletDirectory`. Otherwise the package would keep several splitters beside the shared one.
 
-`LinkWalk` in `SourceAccess` splits with `plainComponents`, so the walk that records links changes with the splitter.
-With the splitter fixed and the reader not, an approval of `/a/link/<mark>b`, where `link` is a link, would record
-`/a/link`, and the reader would keep that entry unread. So the writer, the reader, and `LinkedFolders` change in one
-milestone. M1 holds all three.
+The other places were weaker. `FileWatching` cannot call `SourceAccess`, which depends on it, so it would keep a split
+of its own. `LookupWire` would make file watching and the script wire depend on the lookup wire for string work. Apple's
+`FilePath` splits by bytes, but it cuts a string at a NUL byte and hides repeated slashes, so a site that forgets to
+test for them would judge another path.
 
-What an earlier build wrote is the open part. By the critic's trace on 2026-12-30, an earlier build cannot write an
-entry for a marked folder behind a link. Its walk asks about `link/<mark>b` as one name, the lookup reports the link at
-`/a/link`, and `LookupFolderResolver.seen` answers `unchecked`, which records no links. So that approval already asks
-again today. An earlier build can write an entry where the marked name is itself the link, or lies above one, and
-those stay readable under the byte rule. The only old entries that become unread are those whose directory hides a
-`..`. The triage session checked the `LinkWalk` call, the reader's kept entries, and the `unchecked` answer in the code.
-It did not trace the whole chain.
-
-Candidates:
-
-1. One byte rule in the reader. An entry it refuses is kept unread, as the reader already keeps one, and the user
-   approves again. No format version moves, by the critic's reading of `docs/saved-state.md` and ADR-18.
-2. The same, and the reader also accepts an old form and rewrites it on the next save. By the trace above there is no
-   old form to accept, and accepting a hidden `..` would act on a path the rule refuses.
-
-The review confirms the trace, and reads ADR-06, before it settles this.
+**Decided by:** proposal-reviewer (autonomous), 2026-12-30
 
 ### How names are compared after the split
 
-Swift's `hasPrefix` and `==` take a composed and a decomposed spelling of one name as equal. `HostLaunchScope.allows`
-and the policy file's reader rely on that today: an approval written with one spelling of `café` covers a path written
-with the other. A comparison of bytes would stop covering it.
+A path is split at the slash byte, and whole names are then compared as each site compares them today. Swift takes a
+composed and a decomposed spelling of one name as equal, so an approval written with one spelling of `café` keeps
+covering the other.
 
-Candidates:
+A site that tests a text prefix to decide access calls `PathComparison.isInside` on lists of names instead, with
+`PathComparison.exact`, which matches names as `String` equality does. Those are `HostLaunchScope.allows`, the policy
+file's reader, `LinkedFolders`, and `ProtectedLocations.adding`. The File Explorer goes on comparing bytes, as it does
+now.
 
-1. Split at the slash byte, then compare whole names as each site compares them today. M1 tests both spellings.
-2. Compare bytes throughout. An approval that works today for the other spelling would stop working.
+A comparison of bytes everywhere would end approvals that work today. It would also open protected places: a scope of
+the home folder leaves out `Documents` by a comparison that ignores case, and `~/documents` would no longer match it.
 
-### Where the helper lives
+**Decided by:** proposal-reviewer (autonomous), 2026-12-30
 
-One helper splits a path on the slash byte, says whether it is absolute, and says whether one path is another's
-prefix at a name boundary. Every site calls it.
+### A saved approval for a marked folder behind a link
 
-Candidates:
+The policy file's reader uses the byte rule alone. No format version moves. `LinkWalk`, the reader, and `LinkedFolders`
+change in one milestone, since the walk that records links changes with the splitter.
 
-1. A new target with no dependencies, as `AtomicFile` and `KeptFile` are, so that every target can call it. The triage
-   of 2026-12-28 proposed this.
-2. In `SourceAccess`, beside `PathComparison`. It cannot serve every site. `SourceAccess` depends on `FileWatching`,
-   where `WatchedChain` is, so `FileWatching` cannot call it. `ScriptWire` does not depend on `SourceAccess` either.
-3. `MountPaths.components` in `LookupWire`, which already splits bytes. `FileWatching` would gain a dependency on a
-   wire target.
+An entry the reader refuses is kept byte for byte and grants nothing, per ADR-18 P2 and P3. An entry is a whole
+approval, so the user is asked again for everything it held. The Controllers window counts it as one this build cannot
+read, and this build cannot revoke it.
 
-The helper has more than one form. `plainComponents` and `isPlainAbsolute` keep empty names so they can refuse them,
-and `ScopedOpen.names` drops them. Both validators also call `dropFirst()` on the path, which removes a mark along
-with the slash, so a change to the first-byte test alone would read `/<mark>x` as `/x`.
+No earlier build wrote a link record that this rule would lose. For `/a/link/<mark>b`, where `link` is a link, the
+earlier walk asked about `link/<mark>b` as one name. The lookup reported the link at `/a/link`, which was not the path
+asked about, so `LookupFolderResolver.seen` answered `unchecked` and no links were recorded. Such an approval reads as
+before, asks once, and is then recorded.
 
-### Whether a check keeps new sites out
+The old entries that become unread are those whose path hides a `..`, a `.`, an empty name, or a trailing slash. The
+rule exists to refuse them, so no reader for an old form is added.
 
-A later change can add `split(separator: "/")` on a path again, and nothing would catch it.
+The interpreter bindings in `interpreters.json` read their paths by the same rule, through `isPlainAbsolute`. A binding
+whose path hides a `..` is kept byte for byte and not used, and the user picks an interpreter again. An earlier build
+then reads the new pick, which is written before the kept entry.
 
-Candidates:
+An earlier build that meets the new record of `/a/link` for `/a/link/<mark>b` cannot read that entry. It keeps the
+bytes, grants nothing, and asks again.
 
-1. No addition. The helper's doc comment says to use it, and review catches a new site.
-2. A script beside the other `scripts/check-*.sh`, run by `make check`, that fails on the split and prefix forms
-   outside the helper, with a short list of the files whose strings are not paths. This adds scope: a new check and
-   its list. The earlier commits fixed three places and left the rest, which is the case for it.
+**Decided by:** proposal-reviewer (autonomous), 2026-12-30
 
 ### What the approval sheet shows for a path with `..` before a marked name
 
-`/approved/../<mark>x` reads as inside `/approved` in the text checks today. With the byte split, `plainComponents`
-answers nil for it, since it holds a `..`, so `ReadScope` refuses it. `HostLaunchScope` refuses it once
-`isPlainAbsolute` changes. That is the critic's reading on 2026-12-30.
+The sheet does not change. After the split, `ReadScope`, `InputFolder.validate`, and `HostLaunchScope` each refuse
+`/approved/../<mark>x`, so it cannot reach the sheet as a folder inside the approved one. The error they give already
+says that a path may have no `..`.
 
-Candidates:
+`isPlainAbsolute` in `HostLaunchScope` is the rule of `PathComparison.plainComponents` written a second time, with the
+same byte limit. In M1 it becomes a call to that function, so the two cannot differ.
 
-1. No change to the sheet. The split alone keeps such a folder off it.
-2. The sheet also shows why a folder was refused. This adds scope.
+**Decided by:** proposal-reviewer (autonomous), 2026-12-30
+
+### Whether a check keeps new sites out
+
+A script beside the other `scripts/check-*.sh` fails when code outside the helper splits or tests text at a slash by
+characters. It has a self-test, and `make check` runs it, so CI does too. M3 adds it, since it would fail on every site
+that is not yet converted.
+
+- It catches the split, prefix, suffix, contains, and index forms with a slash literal. It also catches a literal that
+  only holds a slash, such as `"/dev/"`, a prefix put in a variable first, an interpolated `"\(folder)/"`, and a
+  closure that compares with `"/"`
+- An exemption names one expression and gives its reason, such as a cookie path. It never names a whole file, so a later
+  path test in the same file is still caught. An exemption that matches nothing fails the check
+- Its header says what a scan of text cannot see
+
+This adds scope: the script, its self-test, a `make check` entry, and the exemptions. Nothing catches a new site today.
+After the bug was filed on 2026-12-24, "Watch viewers' files through the lookup helpers", "Remember which folders of an
+approval are links", and "Let driver and input folder approvals follow links" each added one.
+
+A type for paths would not replace the check. Paths arrive as text from JSON, the script wire, and the environment, and
+are tested before a typed value exists.
+
+**Decided by:** user, 2026-12-30
+
+## Design Decisions (Open)
+
+None.
 
 ## Risks
 
 - **An approval that works today stops working** — likelihood: low, impact: high. The case is a name spelled composed
-  in the approval and decomposed in the path, if names came to be compared as bytes. Mitigation: "How names are
-  compared after the split", and M1's test of both spellings.
+  in the approval and decomposed in the path, if names came to be compared as bytes. Mitigation: names are compared as
+  they are today, and M1 tests both spellings.
 - **The walk and the reader change apart** — likelihood: medium, impact: high. An approval of a marked folder behind a
   link would then be recorded and never read back. Mitigation: M1 changes `LinkWalk`, the reader, and `LinkedFolders`
   together, with a test that writes such an approval, reads it back, and uses it.
 - **A site is missed** — likelihood: medium, impact: medium. The list in the bug file had gaps, and so did this
-  proposal's first list. Mitigation: M3 ends with the search run again with every form it names, and each remaining hit
-  named as a path or not a path.
+  proposal's first list. Mitigation: M3's check script finds every remaining site by its form, and each exemption says why
+  the string is not a path.
 - **A string that is not a path changes meaning** — likelihood: low, impact: medium. Cookie paths, addresses, workbook
   part names, and block-list rules also hold slashes. Mitigation: each site is judged by what its string is, and only
   paths move to the helper.
 - **`ExecPackageRun.plain` and `PathComparison.plainComponents` change apart** — likelihood: low, impact: high. A start
   folder with a hidden `..` would then drop the driver's whole declared read scope, by the critique's trace.
   Mitigation: both change in M1.
+- **The check script is worked around** — likelihood: medium, impact: low. A scan of text cannot tell a path from a cookie
+  path, so an author may add an exemption by habit. Mitigation: each exemption names one expression and its reason, which
+  a review sees.
+- **An approval that hides a `..`, a `.`, or an empty name stops being read** — likelihood: low, impact: low. The user is
+  asked again for all it held. Only an earlier build reads the entry, so this build and later ones keep it, and the
+  Controllers window goes on counting it. Accepted: the rule exists to refuse such a path, and ADR-18 P2 keeps the entry.
 
 ## Milestones
 
@@ -184,35 +207,65 @@ Closes the protected-places hole and the lookup across a mount.
   as absolute, in `ConfinedFileTests`
 - `ExecPackageRun.plain` and `PathComparison.plainComponents` both answer nil for a start folder with `..` before a
   marked name, and the driver's declared read scope survives a start folder with a marked name and no `..`
-- `LinkWalk`, the policy file's reader, and `LinkedFolders` use the helper. An approval of a marked folder behind a
-  link is written, read back, and still covers that folder
+- `LinkWalk`, the policy file's reader, and both prefix tests in `LinkedFolders` compare lists of names. An approval of
+  a marked folder behind a link is written, read back, and still covers that folder
+- The policy file's reader still refuses a link recorded as `/`
+- An entry whose path hides a `..` is kept byte for byte, grants nothing, and is written back unchanged
+- `HostLaunchScope` refuses `/approved/../<mark>x`, and `allows` covers `/approved/<mark>x` and both spellings of a name
+- A script's input file with a marked name asks for its own parent folder, as written and as resolved, and `input-name`
+  is the bare name
+- An interpreter binding whose path hides a `..` is kept unchanged, is not used, and does not block a new pick
 - `HelperImageFolderLookup` judges a name with a slash byte as a name with a slash
-- Each of these tests fails before the change
+- Each test of a marked name fails before the change. The tests of both spellings and of a link recorded as `/` pass
+  before and after it
 
-### M2: Approvals and packages
+### M2: Packages
 
 **Status:** NOT STARTED
 
-- `HostLaunchScope.allows`, `isPlainAbsolute`, `isSkipName`, and the rest of `ControllerDescriptor` read paths
-  through the helper
-- An entry from an earlier build reads as "A saved approval for a marked folder behind a link" decides
-- `/approved/../<mark>x` does not count as inside `/approved` in `ControllerDescriptor`
+- `isSkipName`, the packaged paths, and the rest of `ControllerDescriptor` read paths through the helper
+- `PackageFiles` and `SnapshotWriter` open a packaged path one name at a time, split by the helper
+- `MachOLoadCheck` refuses a system load path with a `..` before a marked name, and one that climbs out of the package
+  that way
 
 ### M3: The remaining sites
 
 **Status:** NOT STARTED
 
-- The viewers' descriptions, `TerminalLinks`, `LayoutRequest`, `ScriptFiles`, `ScriptProtocol`, the script input and
-  command files, `WatchedChain`, and the package files read a path through the helper
+- The viewers' descriptions, `TerminalLinks`, `LayoutRequest`, `ScriptFiles`, `ScriptProtocol`, the script
+  command files, the rest of the script input file, and `WatchedChain` read a path through the helper
 - So do `ExecDeclaration`, the path form in `AppletCommandSchema`, `DescriptorPath`, `HelperFolderAccess`,
   `SourceLoader`, `OpenedSource`, `ScriptCommandInstaller`, `ScreenshotNaming`, and the three test hooks in `App`
+- `MountPaths`, `LookupDriveKey`, `FolderPath`, `TargetLocks`, `DirectoryResolver`, and `AppletDirectory` call the helper,
+  and their tests pass unchanged
 - A viewer on a marked file in a linked folder refreshes when the file changes
 - A marked name directly in `/` is taken as absolute wherever a path is read
-- The search is run again, with `lastIndex(of: "/")` and literal prefixes such as `"/dev/"` added to its forms, and
-  the As built block names each remaining hit as not a path
+- `make check` runs the new script. Its self-test rejects each form that "Whether a check keeps new sites out" names, and
+  rejects an exemption that matches nothing
+- The script passes on the finished tree, and each exemption says why its string is not a path
 
 ## Decision Log
 
+- 2026-12-30: Review start: 3 milestones, 0 settled decisions, 5 risks, no `**Live after:**` lines, no row gates, and no
+  out-of-scope statements, as of the commit "Open UTERM-092 for path checks that split by characters"; the user asked
+  for a review of the open questions.
+- 2026-12-30 (autonomous): the helper lives in a new target with no dependencies, `PathNames`, and the code that already
+  splits by bytes calls it.
+- 2026-12-30 (autonomous): names are compared whole, as each site compares them today, and prefix tests that decide
+  access become `PathComparison.isInside`.
+- 2026-12-30 (autonomous): the policy file's reader uses the byte rule alone, with no format change and no reader for an
+  old form.
+- 2026-12-30 (autonomous): the approval sheet does not change.
+- 2026-12-30 (autonomous, addition): a check script fails on a new split or test of text at a slash by characters. It
+  exempts single expressions, each with a reason.
+- 2026-12-30 (autonomous): the risk of an entry that stops being read is accepted at low likelihood and low impact. The
+  risk of a worked-around check script is mitigated by a reason on each exemption.
+- 2026-12-30 (autonomous): the parent folder of a script's input file is cut by the helper in M1, not M3, since it sets
+  which folder the user is asked to grant.
+- 2026-12-30 (autonomous): `isPlainAbsolute` and `HostLaunchScope.allows` move from M2 to M1, since they are the rule
+  that `plainComponents` states.
+- 2026-12-30: Review gate: kept all. The user chose the check script (addition).
+- 2026-12-30: accepted by the user.
 - 2026-12-30 (design-critic): the walk that records links, the policy file's reader, and `LinkedFolders` change in M1,
   not M2, since `LinkWalk` changes with the splitter.
 - 2026-12-30 (design-critic): an entry the policy file's reader cannot read is kept unread and grants nothing. It does
