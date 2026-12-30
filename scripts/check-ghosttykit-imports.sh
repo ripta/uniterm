@@ -7,9 +7,107 @@
 # module, the import must be `internal import`, so no libghostty type leaks through public API.
 #
 # Usage: scripts/check-ghosttykit-imports.sh [root]
+#        scripts/check-ghosttykit-imports.sh --self-test
 # The optional root lets a test point the check at a scratch copy of the tree.
 
 set -euo pipefail
+
+self_test() {
+  local scratch self
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-ghosttykit-imports.XXXXXX")"
+  trap 'rm -rf "$scratch"' RETURN
+  self="${BASH_SOURCE[0]}"
+
+  local failures=0 tree="$scratch/case"
+
+  # A scan step that runs and fails, the way a crash or an unreadable tree would.
+  mkdir -p "$scratch/broken-python" "$scratch/broken-grep"
+  printf '#!/bin/sh\nexit 1\n' >"$scratch/broken-python/python3"
+  printf '#!/bin/sh\nexit 2\n' >"$scratch/broken-grep/grep"
+  chmod +x "$scratch/broken-python/python3" "$scratch/broken-grep/grep"
+
+  seed() {
+    rm -rf "$tree"
+    mkdir -p "$tree/App" "$tree/Helpers" "$tree/UITests" "$tree/UITestFixtures" \
+      "$tree/Packages/UnitermKit/Sources/TerminalSurface" "$tree/Packages/UnitermKit/Sources/WindowKit" \
+      "$tree/Packages/UnitermKit/Tests" "$tree/uniterm.xcodeproj"
+
+    echo 'internal import GhosttyKit' >"$tree/Packages/UnitermKit/Sources/TerminalSurface/Surface.swift"
+    echo 'import Foundation' >"$tree/Packages/UnitermKit/Sources/WindowKit/Window.swift"
+    manifest '.target(name: "TerminalSurface", dependencies: ["GhosttyKit"])'
+    echo '/* Verify GhosttyKit */' >"$tree/uniterm.xcodeproj/project.pbxproj"
+  }
+
+  manifest() {
+    printf 'let targets = [\n  %s,\n]\n' "$1" >"$tree/Packages/UnitermKit/Package.swift"
+  }
+
+  # Arguments: a name, accept or reject, the text a rejection reports, and a folder of stand-in tools.
+  expect() {
+    local name="$1" want="$2" where="${3:-}" tools="${4:-}" got=0 output
+
+    output="$(PATH="${tools:+$tools:}$PATH" "$BASH" "$self" "$tree" 2>&1)" || got=$?
+
+    if [ "$want" = "reject" ] && [ "$got" = "0" ]; then
+      echo "self-test: $name was accepted" >&2
+      failures=1
+    elif [ "$want" = "reject" ] && [[ "$output" != *"$where"* ]]; then
+      echo "self-test: $name was rejected without $where: $output" >&2
+      failures=1
+    elif [ "$want" = "accept" ] && [ "$got" != "0" ]; then
+      echo "self-test: $name was rejected: $output" >&2
+      failures=1
+    fi
+  }
+
+  seed
+  expect "the plain tree" accept
+
+  seed
+  echo 'import GhosttyKit' >"$tree/Packages/UnitermKit/Sources/WindowKit/Forge.swift"
+  expect "an import outside the terminal surface" reject "imports GhosttyKit"
+
+  seed
+  echo 'public import GhosttyKit' >"$tree/Packages/UnitermKit/Sources/TerminalSurface/Surface.swift"
+  expect "a re-export" reject "re-exports GhosttyKit"
+
+  seed
+  echo 'import GhosttyKit' >"$tree/Packages/UnitermKit/Sources/TerminalSurface/Surface.swift"
+  expect "an import that is not internal" reject "must use"
+
+  seed
+  manifest '.target(name: "WindowKit", dependencies: ["GhosttyKit"])'
+  expect "a package dependency" reject "outside the TerminalSurface target"
+
+  seed
+  echo 'GhosttyKit.xcframework in Frameworks' >"$tree/uniterm.xcodeproj/project.pbxproj"
+  expect "the app linking the library" reject "outside the build verification step"
+
+  seed
+  expect "a manifest scan that fails" reject "failed" "$scratch/broken-python"
+
+  seed
+  expect "an import scan that fails" reject "failed" "$scratch/broken-grep"
+
+  seed
+  rm -rf "$tree/UITests"
+  expect "a source folder the import scan cannot read" reject "failed"
+
+  seed
+  rm "$tree/Packages/UnitermKit/Package.swift"
+  expect "a missing manifest" reject "failed"
+
+  seed
+  rm "$tree/uniterm.xcodeproj/project.pbxproj"
+  expect "a missing project" reject "failed"
+
+  return "$failures"
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+  self_test
+  exit $?
+fi
 
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 status=0
@@ -23,12 +121,43 @@ fail() {
 # `@_exported` and `public` re-export the module, so they get their own message.
 import_pattern='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*(public[[:space:]]+|package[[:space:]]+|internal[[:space:]]+|fileprivate[[:space:]]+|private[[:space:]]+)?(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+(struct[[:space:]]+|class[[:space:]]+|enum[[:space:]]+|func[[:space:]]+|var[[:space:]]+|let[[:space:]]+|typealias[[:space:]]+|protocol[[:space:]]+)?GhosttyKit([[:space:].]|$)'
 
+# Runs a grep for which no match is a result, and fails when the grep itself did. A scan that could
+# not run has shown nothing, so call this only where set -e ends the check.
+scan() {
+  local found=0
+  grep "$@" || found=$?
+
+  if [ "$found" -gt 1 ]; then
+    echo "error: a scan failed: grep exited $found" >&2
+    return "$found"
+  fi
+}
+
 allowed_dirs=(
   "Packages/UnitermKit/Sources/TerminalSurface"
   "Packages/UnitermKit/Tests/TerminalSurfaceTests"
 )
 
+# BSD grep passes over a folder that is not there without a word when --include is given.
+source_dirs=(
+  "$ROOT/App"
+  "$ROOT/Helpers"
+  "$ROOT/UITests"
+  "$ROOT/UITestFixtures"
+  "$ROOT/Packages/UnitermKit/Sources"
+  "$ROOT/Packages/UnitermKit/Tests"
+)
+for dir in "${source_dirs[@]}"; do
+  if [ ! -d "$dir" ]; then
+    echo "error: the import scan failed: $dir is not a folder" >&2
+    exit 1
+  fi
+done
+
+importers="$(scan -rlE "$import_pattern" "${source_dirs[@]}" --include='*.swift')"
+
 while IFS= read -r file; do
+  [ -n "$file" ] || continue
   relative="${file#"$ROOT"/}"
 
   allowed=0
@@ -52,15 +181,11 @@ while IFS= read -r file; do
     fi
     ;;
   esac
-done < <(grep -rlE "$import_pattern" "$ROOT/App" "$ROOT/Helpers" "$ROOT/UITests" "$ROOT/UITestFixtures" "$ROOT/Packages/UnitermKit/Sources" "$ROOT/Packages/UnitermKit/Tests" --include='*.swift' 2>/dev/null || true)
+done <<<"$importers"
 
 # Only TerminalSurface may list GhosttyKit as a dependency in the package manifest.
 manifest="$ROOT/Packages/UnitermKit/Package.swift"
-if [ -f "$manifest" ]; then
-  while IFS= read -r line; do
-    fail "Package.swift names GhosttyKit outside the TerminalSurface target: $line"
-  done < <(
-    python3 -I - "$manifest" <<'PY'
+read -r -d '' manifest_check <<'PY' || true
 import re
 import sys
 
@@ -81,15 +206,22 @@ for match in re.finditer(r"\.(target|testTarget|executableTarget)\(\s*name:\s*\"
     if "GhosttyKit" in body and match.group(2) != "TerminalSurface":
         print(" ".join(body.split()))
 PY
-  )
+
+if ! found="$(python3 -I -c "$manifest_check" "$manifest")"; then
+  echo "error: the scan of Package.swift failed" >&2
+  exit 1
 fi
+
+while IFS= read -r line; do
+  [ -z "$line" ] || fail "Package.swift names GhosttyKit outside the TerminalSurface target: $line"
+done <<<"$found"
 
 # The Xcode project must not link GhosttyKit into the app directly.
 project="$ROOT/uniterm.xcodeproj/project.pbxproj"
-if [ -f "$project" ] && grep -q 'GhosttyKit' "$project"; then
-  if grep -E 'GhosttyKit' "$project" | grep -vEq 'Verify GhosttyKit|GhosttyKit\.xcframework/Info\.plist|build-ghostty|ghostty-verified'; then
-    fail "uniterm.xcodeproj references GhosttyKit outside the build verification step."
-  fi
+references="$(scan -E 'GhosttyKit' "$project")"
+if [ -n "$references" ]; then
+  outside="$(scan -vE 'Verify GhosttyKit|GhosttyKit\.xcframework/Info\.plist|build-ghostty|ghostty-verified' <<<"$references")"
+  [ -z "$outside" ] || fail "uniterm.xcodeproj references GhosttyKit outside the build verification step."
 fi
 
 if [ "$status" = "0" ]; then

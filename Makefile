@@ -545,6 +545,7 @@ check-resolved-directory: ## Fail when a raw path could reach a terminal session
 
 .PHONY: check-ghosttykit-imports
 check-ghosttykit-imports: ## Fail when any module but TerminalSurface can reach GhosttyKit
+	scripts/check-ghosttykit-imports.sh --self-test
 	scripts/check-ghosttykit-imports.sh
 
 .PHONY: update-adapter-digest
@@ -562,6 +563,7 @@ check-private-webkit: ## Fail when any module but BrowserInspector reaches priva
 
 .PHONY: check-janet-isolation
 check-janet-isolation: ## Fail when Janet can reach the app process
+	scripts/check-janet-isolation.sh --self-test
 	scripts/check-janet-isolation.sh
 
 .PHONY: check-janet-vendor
