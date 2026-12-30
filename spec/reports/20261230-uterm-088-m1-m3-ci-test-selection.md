@@ -444,6 +444,93 @@ the user to decide.
 
 **Bugs found.** None in this milestone.
 
+### Row review of UTERM-088 M1 to M3
+
+Commits, by subject: "Fail the Janet and GhosttyKit boundary checks when their scan fails", then "Diff a pull
+request's merge against main, and fit test-ci to its limits", then "Move the test selection's first row to history".
+
+The reviewer read the whole range, and the final workflows and scripts as someone with a fork would. It found no new
+way to write the issue, forge a full pass, or reach a write token, and no text from a pull request that reaches a
+privileged command. It ran `make test-ci` three times in a scratch clone. It did not check the `test-ci` cases one by
+one for empty assertions, rerun the replay, or audit the map again. `adr-impact` read the three milestones together
+and reported no conflict, deviation, or supersession.
+
+**Findings, all fixed.**
+
+- `make test-ci` had outgrown a CI step limit. On this host it took 102 seconds at the row's base and 464 at its head.
+  The reviewer measured 139, and then 555 and 609. One step that can run it had a 10-minute limit. About 320 of the
+  464 seconds were runs of `ci-select.py`, two for each case, and most of each was `swiftsrc.py` reading the UI test
+  sources one character at a time. Its scanner now jumps between the characters that matter. One selection fell from
+  2.2 seconds to 0.63, and `make test-ci` to 265 seconds with the new cases. The old and new scanners give the same
+  output, the inputs that raise included, on all 1859 Swift files and on 100,000 random inputs. No case was removed.
+  The limits were then set from the measured time: the app job's checks step from 10 minutes to 20, the app job from
+  120 to 130, and the Linux `checks` job from 15 to 20. Neither Linux nor a GitHub runner was timed.
+- A file that `main` moved after the branch point selected the wrong tests. CI listed a pull request's changes from
+  the merge base to its head, and read the test layout from the merge. The reviewer reproduced it: a pull request
+  edits a test file, `main` moves it to another target, and the old target's tests run while the edited test does not.
+  For a pull request the selection now lists the merge commit against its first parent, and reads the old `Makefile`
+  and workflows from that parent. A checkout that is neither the merge nor the branch runs everything. Five new cases
+  failed on the code before the fix. `make test-changed BASE=<ref>` reads its tree and its changes from the same
+  place, so it needed no change. It does not test a merge with `<ref>`, and the README says so.
+- Untrusted runs could fill the page that `last_full_pass` reads, so no trusted run was left and every pull request
+  would warn that no full run has passed. Nothing could be forged. It now asks for `schedule` and `workflow_dispatch`
+  runs, and keeps the trust test. Confirmed with a fake `gh`, not on GitHub.
+- The log store tests. "How package tests are chosen", decided by the user, says they run "in package job 1 only".
+  The code let any planned job run them. A subset with two jobs now puts every reached target with a log store class
+  in job 1. Those three targets hold 777 seconds of recorded time, so the longer job can run about 140 seconds past an
+  even split. A subset with one job has no job 1. That case is the second pending override below.
+- Docs: M3's As built block states the helper rule. `CLAUDE.md` no longer tells an agent to run what a subset skips
+  by hand, which cut against its own rule on the full suite. "Landing Branches" says full CI can take up to six macOS
+  jobs. The proposal's References name `ci-select.py` in place of the two deleted scripts.
+
+**A bug that predates the row, fixed in its own commit.** `scripts/check-janet-isolation.sh` and
+`scripts/check-ghosttykit-imports.sh` passed when their scan never ran. With `python3` replaced by a failing stub,
+each exited 0, and the same with a failing `grep`. A missing folder was skipped without an error, and so was a missing
+manifest or Xcode project. Each now fails in those cases, and has a `--self-test` that `make check` runs. Both
+self-tests pass under bash 3.2. The `test-ci` assertions for them ride the row's fix commit, since they share a file
+with its other cases. Left open: either check would still pass if the manifest changed shape so far that its pattern
+matched no target.
+
+**Second pending override awaiting the user's ruling.**
+
+- "How package tests are chosen" says the log store tests run "in a process of their own, in package job 1 only. A
+  selection must keep that." The code keeps the process of their own everywhere, and job 1 where a subset has two
+  jobs. The run recommends reading "that" as the process of their own, so a planned job runs the log store classes of
+  its own targets: a subset with one job has no job 1, and pinning them to job 1 unbalances a split. The
+  recommendation is a `**Pending override:**` line under the decision.
+
+**Checks for the fixes.** Their scope came from their own diff: the workflows, the selection and nightly scripts, the
+two check scripts, the `Makefile`, the docs, and the proposal. No Swift, no UI test, and no map entry changed, and the
+package test recipe is as it was, so no package or UI run was owed. Every check passed.
+
+| Check | Where | Result |
+|---|---|---|
+| `make lint check test-ci` | host | exit 0 in 303 seconds, 528 passing cases |
+| `test-ci`, `fmt-check`, and `lint` | VM | exit 0, 528 passing cases |
+| `proposals.py check` | host | on UTERM-088, the two pending overrides and the queue row's move |
+
+The VM run left three `xctest-*.ips` reports from the watchdog fixtures, and listed no reached process.
+
+**The row's finish.** The queue row is at the end of `history.md`. UTERM-088 stays `accepted`, since M4 is a row of
+its own.
+
+## What the measurements say
+
+Replayed over the last 70 pull requests merged into `main`, the selection as built would not have changed what the
+median pull request runs: no package test time skipped, and the full UI suite for the median source change. It helps
+a pull request that changes only tests, or one module. Most recent pull requests change `Package.swift`, a test
+runner script, or many modules at once. M4 measures the result on real runs, and the user rules there on whether the
+subsets stay, widen, or narrow.
+
+## Open after this row
+
+- Two pending overrides wait for the user, both above.
+- Ten checks are left to the user, listed near the top. None of the workflows has run on GitHub.
+- The nightly workflow is the backstop for every subset. This row's commits must reach `main` together and in order.
+- A standing check that ties each UI class to the parts it reads from is not built. It would be an addition.
+- A pull request with a source change now carries `subset` in its job names, so the class times, the first-try
+  report, and the waiting-evidence count read nightly runs in place of most pull request runs.
+
 ## Status of this report
 
-UTERM-088 M1, M2, and M3 are committed. The row review has not run.
+The UTERM-088 row is finished. The run's final review has not run.

@@ -121,3 +121,4 @@
 | UTERM-087 M7-M8 | UTERM-087 M6 | Folder routing and dragging out. Split from the rows that write files |
 | UTERM-089 M1-M9 | None | Every milestone an agent can build. M10 is a row of its own, since it needs the user |
 | UTERM-092 M1-M3 | None | |
+| UTERM-088 M1-M3 | None | The selection, the nightly run, and both test maps. M4 is a row of its own, since it needs time on CI and the user |
