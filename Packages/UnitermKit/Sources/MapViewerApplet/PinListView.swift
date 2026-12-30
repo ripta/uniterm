@@ -114,14 +114,13 @@ final class PinListView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     table.reloadData()
   }
 
-  /// Shows `pins`, keeping the selection on the same pin when it is still there.
+  /// Shows `pins`, with no row selected. A pin's ID is its place in the file, so the row an ID
+  /// names in `pins` can be another pin. The owner knows which pin is which, and selects its row
+  /// with `select(id:)`.
   func show(pins: [GeoPin]) {
-    let selected = selectedID
-
     all = pins
     render()
-
-    if let selected { select(id: selected) }
+    select(id: nil)
   }
 
   /// The ID of the pin selected in the list.

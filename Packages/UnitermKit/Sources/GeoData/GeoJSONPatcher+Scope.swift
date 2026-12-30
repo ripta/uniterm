@@ -119,7 +119,7 @@ extension GeoJSONPatcher.Collection {
       if ordinals.count > 1 { throw PinEditError.idNotUnique(name) }
 
       if let ordinal = ordinals.first {
-        let changes = try self.patch(try locate("\(ordinal):0"), patch)
+        let changes = try self.patch(try locate("\(ordinal):0"), patch).changes
 
         if !changes.isEmpty {
           plan.changes += changes
@@ -142,6 +142,15 @@ extension GeoJSONPatcher.Collection {
     plan.removedOrdinals = Set(cuts)
     plan.added = appended.count
 
+    // A listed pin that is patched is a single Point, which stays where it is. Only the cuts move
+    // the pins after them.
+    var steps: [PinMoves.Step] = []
+
+    if !cuts.isEmpty { steps.append(.removeFeatures(cuts)) }
+
+    if !appended.isEmpty { steps.append(.appendFeatures(from: features.count - cuts.count)) }
+
+    plan.moves = PinMoves(steps: steps)
     plan.changes += cutChanges(cuts, appending: appended)
 
     try Self.requireDisjoint(plan.changes)

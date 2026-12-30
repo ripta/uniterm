@@ -1,9 +1,11 @@
 # A changed map moves the selection to another pin
 
-**Status:** open
+**Status:** fixed 2026-12-30
+**Fixed:** 2026-12-30
 **Observed:** 2026-12-24
-**Estimate:** medium; one open design decision, how a pin is recognized as the same one after an edit. See "Critique on
-2026-12-28".
+**Estimate:** medium; no open design decisions. Each edit carries its pins' identity from old positions to new ones,
+option 1 under "Critique on 2026-12-28". It is the complete fix: it never selects a pin nobody chose, and it keeps the
+selection in more cases than a match by content. It has no prototype yet.
 
 ## Observed
 
@@ -94,3 +96,20 @@ It also drops the selection when the user relabels one member of a MultiPoint, s
    a wrong pin in the cases above, and it drops the selection more often.
 
 "Undo and redo swap whole documents" is no reason against option 1. The map is known when the undo step is made.
+
+## Fix on 2026-12-30
+
+Option 1 of the critique, as the user chose. Six applet tests reproduced the bug first, in the VM: with B selected,
+removing A selected the pin after B, and Remove Pin removed it.
+
+- `GeoData/PinMoves.swift`, new: where an edit left each pin, with an inverse for undo.
+- `GeoData/GeoJSONPatcher.swift` and `GeoJSONPatcher+Scope.swift`: each edit's outcome carries its moves.
+- `MapViewerApplet/MapViewerApplet.swift`: `replaceDocument` takes the moves, undo and redo pass their inverse, and
+  the read that shows a revision combines the moves made since the pins the map shows.
+- `MapViewerApplet/MapViewerView.swift`: `replacePins` selects the pin the moves name, or none, after the list is
+  filled, and selects the same row in the list.
+- `MapViewerApplet/PinListView.swift`: `show(pins:)` no longer keeps a row by its ID.
+- Tests: `GeoDataTests/PinMovesTests.swift` and `MapViewerAppletTests/MapPinSelectionTests.swift`.
+
+The selected pin now stays selected through an edit, an undo, and a redo, on the map and in the pin list. Nothing is
+selected once the selected pin is removed, or when the document changes in a way no edit describes.

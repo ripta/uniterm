@@ -822,17 +822,21 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
 
   // MARK: Pins
 
-  /// Replaces every pin of `layer` with `pins`. The other layers keep theirs. A selected pin whose
-  /// ID is still there stays selected.
+  /// Replaces every pin of `layer` with `pins`. The other layers keep theirs.
+  ///
+  /// A selected pin stays selected only when `moves` says where it is now. A file pin's ID is its
+  /// place in the file, so the same ID can name another pin after a change. `moves` gives the ID
+  /// the selected pin has in `pins`. Nil says the pins are not known to be the same ones, and
+  /// nothing is selected. The pin list selects the same pin as the map, or none.
   ///
   /// `isEditable` says which of a file layer's pins the user may change. Every other layer's pins
   /// are read-only.
   func replacePins(
-    layer: MapLayer, pins: [GeoPin], defaultAccent: ThemeToken,
+    layer: MapLayer, pins: [GeoPin], defaultAccent: ThemeToken, moves: PinMoves? = PinMoves.none,
     isEditable: (GeoPin) -> Bool = { _ in true }
   ) {
     let selected = (mapView.selectedAnnotations.first as? MapPinAnnotation).flatMap {
-      $0.layer == layer ? $0.pin.id : nil
+      $0.layer == layer ? moves?.newID(for: $0.pin.id) : nil
     }
 
     removePins(layer: layer)
@@ -847,14 +851,21 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
 
     restoredSelection = nil
 
-    if let selected, let again = annotations.first(where: { $0.pin.id == selected }) {
+    // The list is filled before the pin is selected, so the row for it is there to select.
+    if layer == .file {
+      filePinsInOrder = pins
+      pinList?.show(pins: pins)
+    }
+
+    let again = selected.flatMap { id in annotations.first { $0.pin.id == id } }
+
+    if let again {
       markSelectionRestored(again)
       mapView.selectAnnotation(again, animated: false)
     }
 
     if layer == .file {
-      filePinsInOrder = pins
-      pinList?.show(pins: pins)
+      pinList?.select(id: again.flatMap { $0.isEditable ? $0.pin.id : nil })
     }
   }
 

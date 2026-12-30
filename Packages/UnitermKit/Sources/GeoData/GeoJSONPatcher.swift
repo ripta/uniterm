@@ -190,6 +190,9 @@ public enum GeoJSONPatcher {
     /// True when an added pin falls past the limit, so the map does not show it. False when the
     /// edit added nothing or no limit was given.
     public let addsPastLimit: Bool
+
+    /// Where the edit left each pin that was in `data` before it.
+    public let moves: PinMoves
   }
 
   /// Applies `edit` and says what it did. With `shownLimit`, an edit that adds pins also says
@@ -230,7 +233,7 @@ public enum GeoJSONPatcher {
 
       return Outcome(
         data: Data(replacing(plan.changes, in: bytes)), added: plan.added, changed: plan.changed,
-        removed: plan.removed, shownBeforeAdded: shown, addsPastLimit: past)
+        removed: plan.removed, shownBeforeAdded: shown, addsPastLimit: past, moves: plan.moves)
     } catch let error as JSONSpanError {
       throw PinEditError.unreadable(error)
     }
@@ -259,6 +262,15 @@ public enum GeoJSONPatcher {
 
     /// Features the edit moves to a valid coordinate, with the points they show after it.
     var shownOverrides: [Int: Int] = [:]
+
+    /// Where the edit leaves each pin.
+    var moves = PinMoves.none
+  }
+
+  /// The changes one pin's edit makes, and where they leave the pins.
+  struct PinChanges {
+    var changes: [Change]
+    var moves = PinMoves.none
   }
 
   static func replacing(_ changes: [Change], in bytes: [UInt8]) -> [UInt8] {
@@ -347,8 +359,9 @@ public enum GeoJSONPatcher {
     }
 
     private func singlePlan(for edit: PinEdit) throws -> EditPlan {
-      let changes = try singleChanges(for: edit)
-      var plan = EditPlan(changes: changes)
+      let single = try singleChanges(for: edit)
+      let changes = single.changes
+      var plan = EditPlan(changes: changes, moves: single.moves)
 
       switch edit {
       case .remove, .delete:
@@ -365,10 +378,10 @@ public enum GeoJSONPatcher {
       return plan
     }
 
-    private func singleChanges(for edit: PinEdit) throws -> [Change] {
+    private func singleChanges(for edit: PinEdit) throws -> PinChanges {
       switch edit {
       case .add(let pin):
-        return [append(Writer.feature(pin, properties: Writer.properties(for: pin)))]
+        return appended(Writer.feature(pin, properties: Writer.properties(for: pin)))
 
       case .remove(let pin):
         return remove(try locate(pin))
@@ -386,19 +399,29 @@ public enum GeoJSONPatcher {
         return try place(id, patch)
 
       case .setScope, .clearScope:
-        return []
+        return PinChanges(changes: [])
       }
     }
 
-    private func remove(_ point: Point) -> [Change] {
+    /// A new last feature. No pin moves, and the moves name the feature so an undo drops it.
+    private func appended(_ feature: [UInt8]) -> PinChanges {
+      PinChanges(
+        changes: [append(feature)], moves: PinMoves(steps: [.appendFeatures(from: features.count)]))
+    }
+
+    private func remove(_ point: Point) -> PinChanges {
       if point.memberCount <= 1 {
-        return [cut(element: point.ordinal, of: features, in: featuresSpan)]
+        return PinChanges(
+          changes: [cut(element: point.ordinal, of: features, in: featuresSpan)],
+          moves: PinMoves(steps: [.removeFeatures([point.ordinal])]))
       }
 
-      return [cut(element: point.index, of: point.coordinates, in: point.coordinatesSpan)]
+      return PinChanges(
+        changes: [cut(element: point.index, of: point.coordinates, in: point.coordinatesSpan)],
+        moves: PinMoves(steps: [.removeMember(feature: point.ordinal, index: point.index)]))
     }
 
-    func patch(_ point: Point, _ patch: PinPatch) throws -> [Change] {
+    func patch(_ point: Point, _ patch: PinPatch) throws -> PinChanges {
       if let id = patch.storedID {
         let holders = try holders(of: id)
 
@@ -413,7 +436,7 @@ public enum GeoJSONPatcher {
       return try update(point, old: old, new: new, storedID: patch.storedID)
     }
 
-    private func place(_ id: String, _ patch: PinPatch) throws -> [Change] {
+    private func place(_ id: String, _ patch: PinPatch) throws -> PinChanges {
       let holders = try holders(of: id)
 
       if holders.total == 0 {
@@ -421,7 +444,7 @@ public enum GeoJSONPatcher {
 
         let pin = Self.merged(GeoPin(id: "", coordinate: coordinate, label: ""), with: patch)
 
-        return [append(Writer.feature(pin, properties: Writer.properties(for: pin, storedID: id)))]
+        return appended(Writer.feature(pin, properties: Writer.properties(for: pin, storedID: id)))
       }
 
       guard holders.total == 1, let ordinal = holders.only else {
@@ -489,7 +512,7 @@ public enum GeoJSONPatcher {
     }
 
     private func update(_ point: Point, old: GeoPin, new: GeoPin, storedID: String?) throws
-      -> [Change]
+      -> PinChanges
     {
       let moved = old.coordinate != new.coordinate
       let restyled =
@@ -501,12 +524,15 @@ public enum GeoJSONPatcher {
           try restyledObject($0, old: old, new: new, storedID: storedID, splitting: true)
         }
 
-        return [
-          cut(element: point.index, of: point.coordinates, in: point.coordinatesSpan),
-          append(
-            Writer.feature(
-              new, properties: properties ?? Writer.properties(for: new, storedID: storedID))),
-        ]
+        return PinChanges(
+          changes: [
+            cut(element: point.index, of: point.coordinates, in: point.coordinatesSpan),
+            append(
+              Writer.feature(
+                new, properties: properties ?? Writer.properties(for: new, storedID: storedID))),
+          ],
+          moves: PinMoves(
+            steps: [.splitMember(feature: point.ordinal, index: point.index, to: features.count)]))
       }
 
       var changes: [Change] = []
@@ -532,7 +558,7 @@ public enum GeoJSONPatcher {
         }
       }
 
-      return changes
+      return PinChanges(changes: changes)
     }
 
     // MARK: Locating a pin
