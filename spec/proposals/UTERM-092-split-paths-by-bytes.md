@@ -266,6 +266,7 @@ Closes the protected-places hole and the lookup across a mount.
   that `plainComponents` states.
 - 2026-12-30: Review gate: kept all. The user chose the check script (addition).
 - 2026-12-30: accepted by the user.
+- 2026-12-30: Scheduled as UTERM-092 M1-M3 in queue.md.
 - 2026-12-30 (design-critic): the walk that records links, the policy file's reader, and `LinkedFolders` change in M1,
   not M2, since `LinkWalk` changes with the splitter.
 - 2026-12-30 (design-critic): an entry the policy file's reader cannot read is kept unread and grants nothing. It does
