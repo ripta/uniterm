@@ -730,6 +730,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     AppletDirectory.absolute(selectedTab?.workingDirectory)
   }
 
+  /// The directory the tab's own shell last reported. Each tab has its own shell.
+  public func currentDirectory(of tab: AppletTabID) -> String? {
+    AppletDirectory.absolute(tabs.first { $0.id == tab }?.workingDirectory)
+  }
+
   /// Each tab with its title and the directory its shell last reported. The directory is shown as
   /// reported, even one from another machine, since it is only text to search.
   public let publishedTabs: AppletTabList

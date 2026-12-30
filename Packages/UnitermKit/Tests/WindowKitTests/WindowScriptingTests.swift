@@ -8,6 +8,7 @@ import Preferences
 import ProcessInspection
 import ScriptHost
 import ScriptWire
+import SourceAccess
 import XCTest
 
 @testable import WindowKit
@@ -205,8 +206,10 @@ final class ScriptingFixture {
     try scripting.listWindows(caller: who ?? caller)
   }
 
-  func listPanes(window: UInt64, as who: ScriptCaller? = nil) throws -> ScriptValue {
-    try scripting.listPanes(window: windowIdentity(window), caller: who ?? caller)
+  func listPanes(
+    window: UInt64, as who: ScriptCaller? = nil, access: ReadAccess = .none
+  ) throws -> ScriptValue {
+    try scripting.listPanes(window: windowIdentity(window), caller: who ?? caller, access: access)
   }
 
   /// The identity a program names a window by. A window number that is not open has one too, which
@@ -442,7 +445,9 @@ final class WindowScriptingTests: XCTestCase {
     let second = try await fixture.openOwned(beside: pane)
     _ = try XCTUnwrap(controller.openPane(.dataViewer, axis: .row))
 
-    let panes = try array(try fixture.listPanes(window: pane.window))
+    // The pane's folder and title are told only inside the caller's read scope.
+    let access = ReadAccess(scope: try ReadScope(directories: ["/synthetic"]))
+    let panes = try array(try fixture.listPanes(window: pane.window, access: access))
 
     XCTAssertEqual(panes.count, 2)
 
@@ -467,7 +472,7 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(fixture.pane(of: try record(panes[1])["pane-id"]), second)
     XCTAssertEqual(try record(panes[1])["owner"], .string("me"))
 
-    let again = try array(try fixture.listPanes(window: pane.window))
+    let again = try array(try fixture.listPanes(window: pane.window, access: access))
     let againTabs = try array(try XCTUnwrap(try record(again[0])["tabs"]))
 
     XCTAssertEqual(againTabs, tabs, "a tab changed its identity between two listings")

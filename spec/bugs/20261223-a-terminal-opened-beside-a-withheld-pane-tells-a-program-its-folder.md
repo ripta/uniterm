@@ -1,8 +1,9 @@
 # A terminal opened beside a withheld pane tells a program that pane's folder
 
-**Status:** open
-**Estimate:** size depends on the option, from small (the docs only) to large (a saved mark). Open design decisions: is
-this a bug at all; which part gives way; what a program with no pane of its own inherits.
+**Status:** fixed 2026-12-29
+**Fixed:** 2026-12-29
+**Estimate:** small; no open design decisions. The user chose to read-scope every pane's folder and titles, terminals
+included.
 **Observed:** 2026-12-23
 
 ## Observed
@@ -92,3 +93,28 @@ project instructions also ask that implicit inheritance be raised with the user 
 - Refuse it only for an anchor the program cannot address, which closes the external case and leaves the rest.
 - Accept it, and say in `docs/scripting.md` that `held-directory` is not a boundary. A program cannot type into a
   terminal pane, since `TerminalApplet` takes no commands, so it could not learn the folder by running `pwd` there.
+
+## Fix, 2026-12-29
+
+A program is now told a pane's folder, its title, and its tabs' titles only when its read scope holds the folder the
+pane reports. The rule is the one a viewer's file already followed, applied to every pane.
+
+- `ListPanesProjection.shown` in `Packages/UnitermKit/Sources/WindowKit/ListPanesProjection.swift` judges a pane that
+  shows no file by its `currentDirectory`, and each tab by the new `Applet.currentDirectory(of:)`. `list-panes`,
+  `find-panes`, `find-tabs`, and the members of an adopted group all go through it.
+- `TerminalApplet` answers each tab's own directory. Other applets answer the pane's.
+- A pane that reports no directory keeps its titles. The terminal still starts where its neighbour is, so a
+  program's open and the user's still start in the same place.
+- `docs/scripting.md` says so under `list-panes` and under the viewer rules.
+
+What this changes for scripts: a program with no read scope is told no terminal's `held-directory` or titles. That
+includes the REPL, which holds no read scope. No UI test or example read either.
+
+Not covered, as before: a program that holds the capture or screen power can read a folder off a terminal's screen.
+
+Tests: `testListPanesHidesTheFolderAndTitlesOfAPaneOutsideTheScope` in `PathReadWindowTests` failed before the change,
+with the title and the folder told, and passes. Two older tests listed a folder with no read scope, and now hold one.
+
+Checked in the test VM: the full package suite, 9,324 tests with 50 skipped, failed only in the two older tests that
+were then given a read scope, and those classes pass. `ReplUITests`, `ExecPaneUITests`, and `ControllerConsentUITests`
+passed, 40 tests. A folder whose path holds a control character is never inside a read scope, so it is never told.

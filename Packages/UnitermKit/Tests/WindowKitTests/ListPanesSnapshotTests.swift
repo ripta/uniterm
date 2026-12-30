@@ -185,17 +185,21 @@ final class ListPanesSnapshotTests: XCTestCase {
     fixture.make = {
       let applet = FakeApplet()
       applet.title = dirty
-      applet.currentDirectory = "/" + dirty
+      // A folder with a control character is never inside a read scope, so this one has none.
+      applet.currentDirectory = "/synthetic/a\u{202E}bc" + long
       applet.tabTitles = [dirty]
       return applet
     }
 
+    // A pane's folder and titles are told only inside the read scope.
+    let access = ReadAccess(scope: try ReadScope(directories: ["/synthetic"]))
     let (_, binding) = try fixture.openWindow()
-    let pane = try XCTUnwrap(list(fixture, window: binding.window).first)
+    let pane = try XCTUnwrap(list(fixture, window: binding.window, access: access).first)
 
     XCTAssertEqual(pane["title"], .string(expected))
     XCTAssertEqual(
-      pane["held-directory"], .string("/ab c" + String(repeating: "x", count: 248) + "\u{2026}"))
+      pane["held-directory"],
+      .string("/synthetic/abc" + String(repeating: "x", count: 239) + "\u{2026}"))
     XCTAssertEqual(tabs(of: pane).first?["title"], .string(expected))
   }
 

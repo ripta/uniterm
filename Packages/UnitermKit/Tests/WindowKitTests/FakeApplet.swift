@@ -60,6 +60,16 @@ class FakeApplet: Applet {
     set { storedDirectory = newValue }
   }
 
+  /// The directory of each tab by its place, for a fake whose tabs sit in different folders. A tab
+  /// with no entry is in the pane's directory.
+  var tabDirectories: [Int: String] = [:]
+
+  func currentDirectory(of tab: AppletTabID) -> String? {
+    guard let index = publishedTabs.all.firstIndex(where: { $0.id == tab }) else { return nil }
+
+    return tabDirectories[index] ?? storedDirectory
+  }
+
   var started = false
   var closed = false
 

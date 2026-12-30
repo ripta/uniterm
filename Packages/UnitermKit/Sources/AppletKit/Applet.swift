@@ -467,6 +467,12 @@ public protocol Applet: AnyObject {
   /// path is absolute, belongs here.
   var currentDirectory: String? { get }
 
+  /// The directory one tab's work is in, as `currentDirectory` is for the selected tab. The host
+  /// asks before it tells a program the tab's title, since a title can name the folder. An applet
+  /// whose tabs can sit in different folders answers for each. The default answers the pane's
+  /// directory for every tab.
+  func currentDirectory(of tab: AppletTabID) -> String?
+
   /// The applet is in a pane and on screen. It begins its work.
   ///
   /// The origin says what built the applet. `restore` means the window rebuilt it from the saved
@@ -683,6 +689,8 @@ extension Applet {
   }
 
   public var currentDirectory: String? { nil }
+
+  public func currentDirectory(of tab: AppletTabID) -> String? { currentDirectory }
 
   public var unsavedWork: [AppletUnsavedWork] { [] }
 

@@ -188,6 +188,81 @@ final class PathReadWindowTests: XCTestCase {
     XCTAssertEqual(try fields(.none)["title"], .string(""))
   }
 
+  /// Catches a pane list that tells a controller a folder outside its scope through a pane that
+  /// shows no file, such as a terminal that started beside a pane the controller is told nothing
+  /// of. The pane is listed with empty titles and no directory. A tab in another folder is judged
+  /// by its own. A pane with no folder at all keeps its title, and a caller with no reading power
+  /// is told no folder.
+  func testListPanesHidesTheFolderAndTitlesOfAPaneOutsideTheScope() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let window = controller.scriptWindowID
+    let stand = FakeApplet()
+
+    stand.title = "zsh in outside"
+    stand.tabCount = 2
+    stand.tabTitles = ["zsh in outside", "zsh in scope"]
+    fixture.nextApplet = { stand }
+
+    let pane = try XCTUnwrap(
+      controller.openPane(.hosted(typeID: "fake"), axis: .row, from: controller.focusedPane))
+
+    controller.enableRemoteControl(controller.focusedPane)
+    controller.enableRemoteControl(pane)
+
+    let caller = ScriptCaller(connection: 1, window: window, pane: controller.focusedPane)
+
+    func fields(_ access: ReadAccess) throws -> [String: ScriptValue] {
+      let listed = try fixture.scripting.listPanes(
+        window: fixture.windows.windowIdentity(window), caller: caller, access: access)
+
+      guard case .array(let panes) = listed else { throw XCTSkip("no list") }
+
+      for case .record(let record) in panes
+      where fixture.windows.pane(of: record["pane-id"]) == pane {
+        return record
+      }
+
+      throw XCTSkip("the pane is not listed")
+    }
+
+    func tabTitles(_ record: [String: ScriptValue]) -> [ScriptValue?] {
+      guard case .array(let tabs)? = record["tabs"] else { return [] }
+
+      return tabs.map { if case .record(let tab) = $0 { tab["title"] } else { nil } }
+    }
+
+    let granted = ReadAccess(scope: scope)
+
+    stand.currentDirectory = base.path + "/outside"
+    stand.tabDirectories = [1: base.path + "/scope"]
+
+    let hidden = try fields(granted)
+
+    XCTAssertEqual(hidden["title"], .string(""))
+    XCTAssertNil(hidden["held-directory"])
+    XCTAssertEqual(tabTitles(hidden), [.string(""), .string("zsh in scope")])
+
+    stand.currentDirectory = base.path + "/scope"
+    stand.tabDirectories = [1: base.path + "/outside"]
+
+    let shown = try fields(granted)
+
+    XCTAssertEqual(shown["title"], .string("zsh in outside"))
+    XCTAssertEqual(shown["held-directory"], .string(base.path + "/scope"))
+    XCTAssertEqual(tabTitles(shown), [.string("zsh in outside"), .string("")])
+
+    let powerless = try fields(.none)
+
+    XCTAssertEqual(powerless["title"], .string(""))
+    XCTAssertNil(powerless["held-directory"])
+
+    stand.currentDirectory = nil
+    stand.tabDirectories = [:]
+
+    XCTAssertEqual(try fields(.none)["title"], .string("zsh in outside"), "no folder to keep back")
+  }
+
   /// Catches a find whose title filter reads a title the caller may not see. A query for the name of
   /// a user's file outside the scope would then say whether the file is open. The pane is still
   /// found by any other filter, with an empty title, and the title matches once the file is inside

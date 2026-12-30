@@ -138,7 +138,11 @@ lay out from it.
 identities, then names them.
 
 `list-panes` lists every pane of a window the program may address, with each pane's tabs and each tab's owner. A pane
-whose applet reports a directory carries it under `:held-directory`. The path is as the applet holds it. It may be gone,
+whose applet reports a directory carries it under `:held-directory`, when the program's read scope holds that
+directory. A pane whose directory lies outside the scope is still listed, with empty titles and no `:held-directory`,
+since a title can name the folder. This holds for a terminal as for a viewer, and each tab is judged by its own
+directory. A program with no read scope is told no pane's directory. A pane that reports no directory keeps its
+titles. The path is as the applet holds it. It may be gone,
 unreachable, or from another machine whose shell reported `localhost`, and nothing checks it before the reply. A script
 that needs a folder that exists checks it itself. The reply has no `:directory` key. A script that still reads it gets
 nothing, and passing nothing to `open-pane` opens the pane in the caller's directory.
@@ -1102,6 +1106,9 @@ run holds, and shows it in a tab the program owns. The data viewer takes no `ope
   A tab holds at most 32 handles at once, and a closed tab ends its own.
 - A program may not read the title of a tab whose file lies outside its read scope. `list-panes` and `find-tabs` give
   such a tab an empty title, and so does a pane list for the pane's own title while that tab is selected.
+- A pane that shows no file, such as a terminal, follows the same read scope by the directory it reports, and each of
+  its tabs by its own. A terminal that started in a folder outside the scope therefore tells the program neither the
+  folder nor its titles, however it came to start there.
 - A tab is judged by the files it really read, with links followed. A text, map, or data viewer tab, or an image
   viewer tab on a folder, that read a file outside the scope through a link stays hidden for that path. A text, map,
   or image viewer tab stays hidden after a file in the scope is put back there. A data viewer tab is told again once

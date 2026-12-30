@@ -12,9 +12,13 @@ import SourceAccess
 @MainActor
 enum ListPanesProjection {
   /// Whether the caller may be told the pane's text. A pane showing a user's file outside the
-  /// caller's read scope is listed, but without its titles and directory.
+  /// caller's read scope is listed, but without its titles and directory. So is any other pane
+  /// whose directory the scope does not hold, such as a terminal, since its title can name the
+  /// folder and its directory is the folder. A pane with no directory has no folder to keep back.
   static func shown(_ applet: any Applet, access: ReadAccess) -> Bool {
-    guard let sourcing = applet as? any UserFileSourcing else { return true }
+    guard let sourcing = applet as? any UserFileSourcing else {
+      return access.mayShow(source: applet.currentDirectory)
+    }
 
     // The path is asked first, since a pane it hides must have no tab of it read.
     guard access.mayShow(source: sourcing.userFileSource) else { return false }
@@ -24,9 +28,12 @@ enum ListPanesProjection {
   }
 
   /// Whether the caller may be told the text of one tab. The pane's own title and directory follow
-  /// the selected tab's answer, and every other tab is judged by its own file.
+  /// the selected tab's answer, and every other tab is judged by its own file, or its own
+  /// directory.
   static func shown(_ applet: any Applet, tab: AppletTabID, access: ReadAccess) -> Bool {
-    guard let sourcing = applet as? any UserFileSourcing else { return true }
+    guard let sourcing = applet as? any UserFileSourcing else {
+      return access.mayShow(source: applet.currentDirectory(of: tab))
+    }
 
     return sourcing.mayShow(access, tab: tab)
   }
