@@ -210,6 +210,12 @@ expect_plan "a selection longer than one job's time takes two package jobs" \
   '($package.include | length) == 2 and ([$package.include[].label] == ["0, subset", "1, subset"])
     and all($package.include[]; .tests == "planned" and .targets != "")
     and ([$package.include[].targets | split(" ")[]] | (unique | length) == length)'
+
+# The log store tests belong to package job 1, so a split puts every target that holds them there.
+log_store_targets="$(cd "$sel" && find $tests -name '*LogStoreTests.swift' | cut -d/ -f4 | jq -R . | jq -sc unique)"
+expect_plan "a two-job selection runs the log store classes in job 1 only" \
+  "$log_store_targets"' as $logged | [$package.include[].targets | split(" ")] as [$first, $second]
+    | ($logged - $first) == $logged and ($logged - $second) != $logged'
 select_case "a helper many classes use takes more than one UI job by their recorded times" \
   'swift_change UITests/BrowserFixtureServer.swift' '(.ui | length) > 3 and (.ui_all | not)'
 expect_plan "the UI jobs of a selection split its classes, and never outnumber three" \
@@ -604,6 +610,56 @@ git -C "$sel" checkout --quiet --detach "$docs_head"
 ci_plan BASE_SHA="$moved_base" || select_fail "a moved base: the plan failed"
 expect_plan "a pull request is compared from its merge base" '$plan.app == false and $plan.package == false'
 
+# The changes job checks out the merge of the pull request into main, and the selection reads that tree.
+# Arguments: a name, the pull request's change, main's change since the branch point, and a jq filter on
+# the CI plan's {package, ui}.
+merged_case() {
+  local name="$1" pull="$2" landed="$3" filter="$4" head landed_head
+  sel_reset
+  (cd "$sel" && eval "$pull")
+  git -C "$sel" add -A
+  git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Pull request"
+  head="$(git -C "$sel" rev-parse HEAD)"
+
+  git -C "$sel" checkout --quiet --detach "$sel_base"
+  (cd "$sel" && eval "$landed")
+  git -C "$sel" add -A
+  git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Landed on main"
+  landed_head="$(git -C "$sel" rev-parse HEAD)"
+  git -C "$sel" -c core.hooksPath=/dev/null merge --quiet --no-ff -m "Merge" "$head"
+
+  ci_plan BASE_SHA="$landed_head" HEAD_SHA="$head" || select_fail "$name: the CI plan failed"
+  jq -ne --argjson plan "$(output_of plan)" --argjson package "$(output_of package_matrix)" \
+    --argjson app "$(output_of app_matrix)" --argjson elsewhere '[]' "$ci_selected | $filter" >/dev/null ||
+    select_fail "$name: the plan does not satisfy $filter: $(cat "$sel.output")"
+  echo "PASS: $name"
+}
+
+moved_test="$tests/ThemeTests/ThemePaletteTests.swift"
+merged_case "a test that main moved runs where the merge holds it" "swift_change $moved_test" \
+  "git mv $moved_test $tests/AtomicFileTests/" '.package == ["AtomicFileTests"] and .ui == []'
+moved_source="$(cd "$sel" && ls Packages/UnitermKit/Sources/TableData/*.swift | head -1)"
+merged_case "a source file that main moved between modules runs its new module's tests" \
+  "swift_change $moved_source" "git mv $moved_source Packages/UnitermKit/Sources/AtomicFile/" \
+  '.package == "all" or (.package | index("AtomicFileTests"))'
+merged_case "main's own Makefile edit is not the pull request's" \
+  'edit Makefile "## Show this help" "## Show the help"' \
+  'edit Makefile "-collect-test-diagnostics never" "-collect-test-diagnostics on-failure"' \
+  '.package == [] and .ui == []'
+merged_case "main's own workflow edit is not the pull request's" 'other_change .github/workflows/ci.yml' \
+  'edit .github/workflows/ci.yml "- name: Mark the shard start for crash reports" "- name: Mark the start"' \
+  '.package == [] and .ui == []'
+
+# A checkout that is neither that merge nor the branch holds a tree that no range describes.
+sel_reset
+other_change "$sel/README.md"
+git -C "$sel" add -A
+git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Docs"
+described="$(git -C "$sel" rev-parse HEAD)"
+git -C "$sel" -c core.hooksPath=/dev/null commit --quiet --allow-empty -m "Something else"
+ci_plan HEAD_SHA="$described" || select_fail "another checkout: the plan failed"
+expect_plan "a checkout of neither the merge nor the branch runs everything" '$plan.full'
+
 # The plan names each job by what it runs, and the reports that read CI's runs match on the names.
 if ! grep -qF 'name: package (${{ matrix.label }})' "$root/.github/workflows/ci.yml" ||
   ! grep -qF 'name: app (${{ matrix.label }})' "$root/.github/workflows/ci.yml"; then
@@ -742,6 +798,12 @@ assert sorted(sum(split, [])) == ["New1", "New2", "New3"] and len(split) == 2, s
 # With no time recorded at all, every target is still in a job.
 split = groups(["X", "Y"], {}, 1200)
 assert sorted(sum(split, [])) == ["X", "Y"], split
+# A pinned target goes to the second job, and the rest still even the two out.
+assert groups(list(times), times, 1200, {"A", "D"}) == [["B", "C"], ["A", "D"]]
+assert groups(list(times), times, 1200, {"Z"}) == [["A", "D"], ["B", "C"]]
+# With nothing for the first job, or time for one job, pinning starts no job.
+assert groups(["A", "B"], times, 1200, {"A", "B"}) == [["A", "B"]]
+assert groups(["B", "C"], times, 1200, {"B"}) == [["B", "C"]]
 # One target is never split.
 assert groups(["A"], times, 10) == [["A"]]
 PY
@@ -962,6 +1024,17 @@ fi
 echo "PASS: make check runs the UI test map check"
 "$root/scripts/check-ui-test-map.py" --self-test
 echo "PASS: the UI test map check passes its own cases"
+
+# The Janet and GhosttyKit boundary checks fail when a scan of theirs did not run, which their own
+# cases plant.
+for boundary in check-janet-isolation check-ghosttykit-imports; do
+  if ! grep -qx "scripts/$boundary.sh --self-test" <<<"$check_recipes"; then
+    echo "FAIL: make check does not run the cases of $boundary" >&2
+    exit 1
+  fi
+  "$root/scripts/$boundary.sh" --self-test
+  echo "PASS: $boundary refuses each violation, and each scan that could not run"
+done
 
 # Arguments: a name, the text the check must report, and a command that breaks the copy of the tree.
 map_check_refuses() {
@@ -1397,7 +1470,15 @@ esac
 case "$path" in
   commits/main) file=main.json ;;
   commits/*/check-runs\?*) sha="${path#commits/}"; file="checks-${sha%%/*}.json" ;;
-  actions/workflows/nightly.yml/runs\?*) file=runs.json ;;
+  actions/workflows/nightly.yml/runs\?*event=schedule*) file=runs.json ;;
+  actions/workflows/nightly.yml/runs\?*event=workflow_dispatch*)
+    file=dispatch-runs.json
+    [[ -f "$FAKE_NIGHTLY/$file" ]] || { echo '{"workflow_runs":[]}'; exit 0; }
+    ;;
+  actions/workflows/nightly.yml/runs\?*)
+    file=unfiltered-runs.json
+    [[ -f "$FAKE_NIGHTLY/$file" ]] || file=runs.json
+    ;;
   issues\?*) file=issues.json ;;
   actions/runs/*/attempts/*/jobs\?*) file=jobs.json ;;
   actions/runs/*) file=run.json ;;
@@ -1494,7 +1575,7 @@ runs_json() {
   for head in "$@"; do
     repository=example/repo
     [[ "$head" != *:* ]] || repository="${head#*:}"
-    printf '%s{"head_sha":"%s","event":"schedule","path":".github/workflows/nightly.yml","head_repository":{"full_name":"%s"}}' \
+    printf '%s{"head_sha":"%s","event":"schedule","created_at":"2026-11-30T00:00:00Z","path":".github/workflows/nightly.yml","head_repository":{"full_name":"%s"}}' \
       "$separator" "${head%%:*}" "$repository"
     separator=,
   done
@@ -1658,6 +1739,28 @@ runs_json forged:stranger/repo >"$nightly/runs.json"
 check_runs success "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$nightly/checks-forged.json"
 warn_nightly
 expect_log "a fork's run never counts as a full pass" "No full run of main has passed yet"
+
+# A fork's pull request can list successful runs under the nightly workflow. A page of them must not
+# hide the run of this repository's own schedule.
+runs_json old >"$nightly/runs.json"
+check_runs success "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$nightly/checks-old.json"
+python3 - >"$nightly/unfiltered-runs.json" <<'PY'
+import json
+fork = {"head_sha": "forged", "event": "pull_request", "created_at": "2026-12-01T00:00:00Z",
+        "path": ".github/workflows/nightly.yml", "head_repository": {"full_name": "stranger/repo"}}
+print(json.dumps({"workflow_runs": [fork] * 30}))
+PY
+warn_nightly
+expect_log "a page of a fork's runs does not hide the nightly run's own pass" "in order" "::warning"
+rm "$nightly/unfiltered-runs.json"
+
+# A run started by hand counts like a scheduled one, and the newer of the two is the last pass.
+check_runs success 2020-01-01T00:00:00Z >"$nightly/checks-old.json"
+runs_json hand | sed -e 's/"schedule"/"workflow_dispatch"/' -e 's/2026-11-30/2026-12-02/' >"$nightly/dispatch-runs.json"
+check_runs success "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$nightly/checks-hand.json"
+warn_nightly
+expect_log "a newer run started by hand is the last full pass" "in order" "::warning"
+rm "$nightly/dispatch-runs.json" "$nightly/checks-hand.json"
 runs_json >"$nightly/runs.json"
 warn_nightly
 expect_log "no full pass yet warns" "No full run of main has passed yet"
@@ -3415,7 +3518,7 @@ expect_budget "an unnamed app step after setup with no limit is caught" "$scratc
 awk '/^  app:$/ { job = 1 } job && /^    timeout-minutes:/ { print "    timeout-minutes: 121"; job = 0; next } { print }' \
   "$root/.github/workflows/ci.yml" >"$scratch/ci-over.yml"
 expect_budget "a job limit that is not the step limits plus setup is caught" "$scratch/ci-over.yml" \
-  "setup 5 plus the step limits 115 is not the job limit 121"
+  "setup 5 plus the step limits 125 is not the job limit 121"
 
 # gh 2.108 refuses to print a response that holds a terminal escape sequence unless it gets
 # --allow-escape-sequences, and CI job logs hold such sequences. The fake gh programs source this guard

@@ -11,6 +11,16 @@ import re
 
 IDENTIFIER = re.compile(r"(?<![\w$])[^\W\d]\w*")
 
+BRACKET = re.compile(r"[{}()\[\]]")
+# The only characters that can open a comment or a literal, or count an interpolation's parentheses.
+# Those that can end a literal, or escape inside it, are apart. mask() jumps between them, which keeps
+# it quick over the whole UI test sources.
+CODE_MARK = re.compile(r"""[/#"()]""")
+STRING_MARK = re.compile(r"""["\\\n]""")
+EXTENDED_REGEX = re.compile(r"(#+)/")
+# Three quotes open a multiline string only when the line ends after them.
+STRING_OPENING = re.compile(r'(#*)("""(?=[ \t]*\r?\n)|")')
+
 
 class Unreadable(Exception):
     pass
@@ -34,7 +44,11 @@ def mask(text):
         closer = ('"""' if triple else '"') + "#" * hashes
         escape = "\\" + "#" * hashes
         start = at
-        while at < end:
+        while True:
+            mark = STRING_MARK.search(text, at)
+            if not mark:
+                break
+            at = mark.start()
             if text.startswith(closer, at):
                 blank(start, at)
                 return at + len(closer)
@@ -56,7 +70,7 @@ def mask(text):
 
         A slash opens one only where an expression can start, so a division is left alone.
         """
-        extended = re.compile(r"(#+)/").match(text, at)
+        extended = EXTENDED_REGEX.match(text, at)
         if extended:
             closer = "/" + extended.group(1)
             stop = text.find(closer, extended.end())
@@ -83,7 +97,12 @@ def mask(text):
 
     def code(at, interpolation=False):
         depth = 0
-        while at < end:
+        while True:
+            mark = CODE_MARK.search(text, at)
+            if not mark:
+                at = end
+                break
+            at = mark.start()
             if text.startswith("//", at):
                 stop = text.find("\n", at)
                 stop = end if stop < 0 else stop
@@ -108,8 +127,7 @@ def mask(text):
             if literal:
                 at = literal
                 continue
-            # Three quotes open a multiline string only when the line ends after them.
-            opening = re.compile(r'(#*)("""(?=[ \t]*\r?\n)|")').match(text, at)
+            opening = STRING_OPENING.match(text, at)
             if opening:
                 at = string(opening.end(), len(opening.group(1)), opening.group(2) == '"""')
                 continue
@@ -131,8 +149,10 @@ def mask(text):
 def depths(masked):
     """For each position, how many braces, and how many parentheses or brackets, are open there."""
     braces, inner = [0] * len(masked), [0] * len(masked)
-    brace = group = 0
-    for at, char in enumerate(masked):
+    brace = group = last = 0
+    for mark in BRACKET.finditer(masked):
+        at, char = mark.start(), mark.group()
+        braces[last:at], inner[last:at] = [brace] * (at - last), [group] * (at - last)
         if char == "}":
             brace -= 1
         elif char in ")]":
@@ -144,6 +164,8 @@ def depths(masked):
             group += 1
         if brace < 0 or group < 0:
             raise Unreadable("a closing brace with no opening one")
+        last = at + 1
+    braces[last:], inner[last:] = [brace] * (len(masked) - last), [group] * (len(masked) - last)
     if brace or group:
         raise Unreadable("a brace that never closes")
     return braces, inner

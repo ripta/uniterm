@@ -103,9 +103,8 @@ of the 52 class times that CI run 52141381105 recorded on 2026-12-27. Run it onl
   a reason for a full run either.
 - A `/work-queue` plan names the UI classes for each milestone and review. It names the full suite only under the
   bullet above.
-- `ci.yml` selects a pull request's tests with `scripts/ci-select.py`. See "What CI runs" in `README.md`. Once the
-  `nightly` workflow is on `main`, its full run is the backstop for what a scoped check or a subset skips. Until then,
-  run what a subset skips yourself.
+- `ci.yml` selects a pull request's tests with `scripts/ci-select.py`. See "What CI runs" in `README.md`. The
+  `nightly` workflow, once on `main`, runs everything and is the backstop for what a scoped check or a subset skips.
 - When a pull request's CI warns about the nightly full run, read the issue it names before going on. A failure there
   is a defect. When your change fixes it, or adds its entry to `spec/flaky-tests.md`, close the issue once that change
   is on `main`.
@@ -258,8 +257,8 @@ pays for itself, so this project goes further than logging it.
 ## Landing Branches
 
 - Land batches as serial PRs, each opened against `main` after the one before it merges. Do not stack PRs.
-- A fix to a lower PR in a stack forces a rebase of every PR above it. Each rebase reruns full CI, which takes six
-  macOS jobs against GitHub's cap of five at once.
+- A fix to a lower PR in a stack forces a rebase of every PR above it. Each rebase reruns CI, and full CI can take up
+  to six macOS jobs at once against GitHub's cap of five.
 - Stacking pays off only when batches pass on the first try. Here, failures and reruns took 37% of CI's macOS minutes
   in one measured landing run, and most batches needed a fix. See `spec/reports/20261205-ci-package-job-speed.md`.
 - Revisit this once first tries pass reliably.

@@ -178,6 +178,10 @@ target's own tests skips the dependents that a shared module breaks. Running all
 
 **Decided by:** user, 2026-12-26
 
+**Pending override:** read "that" in "A selection must keep that" as the process of their own, so a planned job runs the
+log store classes of its own targets. A one-job subset has no job 1, and putting those targets in job 1 unbalances a
+split. Recommended by work-queue run.
+
 ### Where the checks that are not tests run
 
 `fmt-check`, `lint`, `check`, `test-ci`, `test-helper-sandbox`, and `swiftpm-offline-check` run inside package job 0
@@ -486,6 +490,9 @@ One selection script serves CI and local runs. The nightly run ships with it, so
   package test until the next milestone. Declared reads and `Makefile` or `.github` changes narrow too.
 - A test support target whose code runs as the test bundle loads reaches every test target, so a change to it runs
   every package test. A change to the smoke tests alone runs the inspector's tests, which build them.
+- The README no longer tells a reader to run the full `make test-app` and `make test-package` before calling the work
+  done. That contradicted the Test Scope section of `CLAUDE.md`, which runs what a change reaches, and the targets that
+  choose it now exist.
 - There are two read helpers, one for the package tests and one for the UI tests, since the UI test bundle links no
   package product.
 - The `full-pass` job's condition names a status function, so a job skipped inside the called workflow cannot skip it.
@@ -556,8 +563,14 @@ One selection script serves CI and local runs. The nightly run ships with it, so
 - Target times come from the same CI run, and a command refreshes them. A target with none counts as the mean. A subset
   takes a second package job past 1200 seconds of recorded time. A shared package and UI job now counts its targets'
   recorded time against the step limit.
-- Each selected run takes the log store classes of its own targets in a process of their own, so two package jobs may
-  each do it. It runs no second process when it reaches none.
+- Each selected run takes the log store classes of its own targets in a process of their own, and runs no second
+  process when it reaches none. A subset of two package jobs puts every reached target that holds such a class in job 1,
+  so only job 1 runs them. The longer job can then take about two minutes more of recorded time than an even split. A
+  subset of one job runs them in that job, which is job 0.
+- CI lists a pull request's changes as what its merge commit adds to its first parent, which is the tree the jobs test.
+  It also reads the old `Makefile` and workflows from that parent. A list taken from the branch point missed a file that
+  `main` had since moved, and counted `main`'s own `Makefile` edits. A local run reads both its changes and its tree
+  from the branch, so it needs no such care, though it does not test a merge with `main`.
 - A change to the manifest makes `make test-ci` due, so the comparison with SwiftPM's view of the graph runs on the
   pull request that could break it. The comparison found one difference: the selection read the binary target's folder
   wrongly. That is fixed.
@@ -609,7 +622,8 @@ One selection script serves CI and local runs. The nightly run ships with it, so
 - The smoke set's six classes took 8.1 minutes in the same run, where that decision said about 7.
 - The smoke set stands in for applet classes only when a module is used by every applet, or all but one, of the ten the
   target graph shows today. That is how "A module that nearly every applet uses" is read. A module that fewer use adds
-  each of their entries. So `KeptFile`, with 4 applets, selects 34 classes and 67 minutes, `HelperHost`, with 5, 30
+  each of their entries. A changed module also adds the classes of every helper built from it, with no cutoff, however
+  many modules or applets use it. So `KeptFile`, with 4 applets, selects 34 classes and 67 minutes, `HelperHost`, with 5, 30
   classes and 68 minutes, and `AtomicFile`, with 6, 35 classes and 71 minutes.
 - By the same class times, a change to `TableData` alone selects 7 classes and 18 minutes. A change to `WindowKit`
   selects 49 of the 52 classes, 91 minutes, which is in effect the whole suite. `App/AppDelegate.swift` selects 45
@@ -715,9 +729,10 @@ The window is the first 14 finished nightly runs and the first 30 merged pull re
   failure fails, counts as a difference. The nightly run is trusted only when this repository's schedule or a hand
   start ran it from the nightly workflow file.
 - 2026-12-30 (run best guess): "Before anything else is built" means only the measuring tools come first. "In package
-  job 1 only", a fact under "How package tests are chosen", was read as the process of their own, so each package job
-  runs the log store classes of its own targets. The measurement places each pull request's file list by the
-  selection's own rule, not the first-try report's.
+  job 1 only", a fact under "How package tests are chosen", was first read as the process of their own, so each package
+  job ran the log store classes of its own targets. The row's review replaced that build, as the entry on the log store
+  classes below records. The measurement places each pull request's file list by the selection's own rule, not the
+  first-try report's.
 - 2026-12-30 (run best guess): A module that no test target depends on runs every package test, and so does a module
   whose C or Objective-C code runs as the test bundle loads. A UI test's declared read of a file in no target does not
   keep the package tests from running.
@@ -735,13 +750,24 @@ The window is the first 14 finished nightly runs and the first 30 merged pull re
 - 2026-12-30 (run best guess): "The merges since the last full pass" is the list of merged pull requests, not which
   subset each one ran. It holds two-parent commits and squashed pull request subjects, from up to 2000 commits. With no
   full pass yet it holds the newest 30 merges among the newest 300 commits.
+- 2026-12-30 (run best guess, override pending): A two-job package subset puts every reached target that holds a log
+  store class in job 1, so those classes run in job 1 only, as "How package tests are chosen" says. A one-job subset has
+  no job 1, and a second macOS job for them alone would go against "How a selection maps onto CI jobs", so its one job
+  runs them in a process of their own. The run recommends reading the decision as the process of their own, and records
+  that as a pending override for the user.
+- 2026-12-30 (run best guess): CI lists a pull request's changed files from the merge commit's first parent, not from
+  the merge base. A checkout that is neither that merge nor the branch runs everything.
+- 2026-12-30 (run best guess): The References listed two scripts that M1 removed. The line was: "`scripts/ci-changes.sh`,
+  `scripts/ci-tested-tree.sh`, `scripts/ci-result.sh`, `scripts/ci-first-try-report.py`". `scripts/ci-select.py` took
+  the place of the first two.
 
 ## References
 
 - UTERM-044: Shard CI's UI Tests Across macOS Runners
 - ADR-07: Failure isolation
 - ADR-10: Sandboxing
-- `scripts/ci-changes.sh`, `scripts/ci-tested-tree.sh`, `scripts/ci-result.sh`, `scripts/ci-first-try-report.py`
+- `scripts/ci-select.py`, `scripts/ci-result.sh`, `scripts/ci-first-try-report.py`. Amended 2026-12-30; see Decision
+  Log.
 - `spec/reports/20261220-ci-first-try-third-measurement.md`
 - `spec/reports/20261205-ci-package-job-speed.md`
 - [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits)

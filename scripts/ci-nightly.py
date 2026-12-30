@@ -28,6 +28,8 @@ STATE = re.compile(STATE_MARK + r"(.*?) -->", re.DOTALL)
 OVERDUE_HOURS = 36
 GATHERING = ("ci", "full / ci", "full-pass")
 WORKFLOW = ".github/workflows/nightly.yml"
+# Only these events start the nightly run.
+TRUSTED_EVENTS = ("schedule", "workflow_dispatch")
 NEVER_RAN = "Jobs that never ran"
 # GitHub hands over a range of commits in pages of at most 100. A range longer than these pages is
 # reported as cut.
@@ -78,15 +80,21 @@ class GitHub:
         A pull request can add a workflow named nightly, from a fork too, and name its branch main.
         """
         return (
-            run.get("event") in ("schedule", "workflow_dispatch")
+            run.get("event") in TRUSTED_EVENTS
             and (run.get("head_repository") or {}).get("full_name") == self.repo
             and (run.get("path") or "").split("@")[0] == WORKFLOW
         )
 
     def last_full_pass(self):
         """The newest commit of main that a nightly run passed or skipped as passed, and when."""
-        runs = self.json("actions/workflows/nightly.yml/runs?branch=main&status=success&per_page=30")["workflow_runs"]
-        sha = next((run["head_sha"] for run in runs if self.trusted(run)), None)
+        # A fork's runs can list here too. Asking by event keeps them from filling the page.
+        runs = []
+        for event in TRUSTED_EVENTS:
+            listed = f"actions/workflows/nightly.yml/runs?branch=main&event={event}&status=success&per_page=30"
+            runs += self.json(listed)["workflow_runs"]
+
+        newest = sorted(runs, key=lambda run: run["created_at"], reverse=True)
+        sha = next((run["head_sha"] for run in newest if self.trusted(run)), None)
         if not sha:
             return None
         passed = self.full_pass(sha)

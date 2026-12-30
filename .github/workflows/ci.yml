@@ -126,9 +126,13 @@ jobs:
 
   # The source scans, the script parse check, and the fixtures of CI itself run for every change. Those
   # that need macOS run in a macOS job when their inputs change.
+  #
+  # On a developer's Mac on 2026-12-30, make check took 46 seconds, and the part of make test-ci that
+  # runs on Linux took 163, about 3.5 minutes in all. The limit of 20 minutes leaves room for a Linux
+  # runner that is several times slower.
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -200,7 +204,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.swiftpm == 'true'
     runs-on: ${{ (needs.changes.outputs.mac == 'getmac' || (needs.changes.outputs.mac == 'auto' && github.run_attempt == 5)) && 'getmac-tahoe-rc' || 'macos-26' }}
-    # The checks' build takes about as long as the preparation's limit did alone.
+    # The checks' build takes about as long as the preparation's limit did alone. Their make test-ci
+    # took 265 seconds on a developer's Mac on 2026-12-30.
     timeout-minutes: 60
     env:
       CHECKS_BEFORE: ${{ needs.changes.outputs.swiftpm_checks_before }}
@@ -290,6 +295,10 @@ jobs:
   # others. On that slow runner, half 0 needs about 28.5 minutes with the checks, and half 1 about
   # 27.5. The cap leaves a slower runner and some suite growth room past that.
   #
+  # Those figures hold a make test-ci of about 2.5 minutes. On a developer's Mac on 2026-12-30 it took
+  # 265 seconds, against 102 before its selection cases, so half 0 now needs about 31.5 of its 40
+  # minutes.
+  #
   # Those 40 minutes assume a warm Ghostty cache. A change to ghostty.pin or a Ghostty patch misses
   # it, and GhosttyKit then builds from source in every macOS job, about 9 minutes on run
   # 48966876233. That build has a step and a limit of its own, so the job cap is the step's 15
@@ -378,18 +387,22 @@ jobs:
     runs-on: ${{ (needs.changes.outputs.mac == 'getmac' || (needs.changes.outputs.mac == 'auto' && github.run_attempt == 5)) && 'getmac-tahoe-rc' || 'macos-26' }}
     # Job timeout accounts for: setup up to 5 min, then the GhosttyKit step up to 15 min, then, in
     # a shared job, the terminal tests' shells up to 5 min, then the
-    # macOS checks before the tests up to 10 min, then the shard-start mark up to 1 min, then the test
+    # macOS checks before the tests up to 20 min, then the shard-start mark up to 1 min, then the test
     # step, app build included, up to 53 min, then the macOS checks after the tests up to 20 min, then
     # the reach check up to 1 min, then the crash report step up to 1 min and its upload up to 2 min,
-    # then collection up to 2 min and the results upload up to 5 min, for 120 min. Each budget after
-    # setup is its step's own limit. So only setup can carry the job past 120 min.
+    # then collection up to 2 min and the results upload up to 5 min, for 130 min. Each budget after
+    # setup is its step's own limit. So only setup can carry the job past 130 min.
+    #
+    # The checks before the tests are mostly make test-ci, which took 265 seconds on a developer's Mac on
+    # 2026-12-30, and fmt-check, which takes about 51 seconds on a runner. Their limit of 20 min is about
+    # three times that sum.
     #
     # A step stopped at its own limit fails, and the steps after it still run. Only the job limit
     # cancels them, and with them the upload of the test results and the kept log.
     #
     # A step's limit ends its shell, not what the shell started. So the test step gives its tests a
     # deadline under its limit, and the runner script ends them there.
-    timeout-minutes: 120
+    timeout-minutes: 130
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.app_matrix) }}
@@ -425,7 +438,7 @@ jobs:
       # A check that no package job takes joins this one.
       - name: Run the macOS checks that come before the tests
         if: matrix.checks_before != ''
-        timeout-minutes: 10
+        timeout-minutes: 20
         env:
           CHECKS_BEFORE: ${{ matrix.checks_before }}
         run: make ci-package-job CHECKS_BEFORE="$CHECKS_BEFORE"
@@ -549,9 +562,10 @@ jobs:
   # request reads the keys that main saved.
   #
   # The plan starts this job when a file the key names changed, when main's Ghostty cache is gone, and
-  # for a run that selects nothing: a nightly or manual run, the ci/full label, or changed files or
+  # for a run that runs everything: a nightly or manual run, the ci/full label, or changed files or
   # labels that cannot be read. The nightly run covers a new runner image. A due macOS check joins it
-  # when no package or UI job starts.
+  # when no package or UI job starts. make test-ci, the longest of those that build no tests, took 265
+  # seconds on a developer's Mac on 2026-12-30, inside the job's 60 minutes.
   ghostty-offline:
     needs: [changes, swiftpm]
     if: ${{ !cancelled() && needs.changes.outputs.ghostty_offline == 'true' && needs.swiftpm.result != 'failure' && needs.swiftpm.result != 'cancelled' }}

@@ -72,13 +72,18 @@ A pull request runs only the tests its changed files can affect. The `changes` j
 `scripts/ci-select.py`, and starts only the macOS jobs that have something to do. Its log and summary name the rule
 behind every test it chose.
 
+The changed files are what the pull request's merge commit adds to `main`, since that merge is the tree its jobs test.
+So a file that `main` moved after the branch point counts where the merge holds it. A checkout that is neither that
+merge nor the branch itself runs everything.
+
 - Package tests follow the target graph in `Package.swift`. A change to a module's source or tests runs that module's
   test targets and those of every target that depends on it. A file that a test reads runs that test too. A source
   file in no target that no package test declares, such as most of `App/`, runs every package test. So does a module
   that no test target depends on. A change to the `Makefile` or `.github/` narrows too, as the items below say.
 - A subset's package tests take one job, or two of about even time past `package_job_seconds` in
   `scripts/ci-job-times.txt`. The target times are in `scripts/package-test-times.txt`. Refresh them from a full run
-  with `make package-test-times RUN=<run id>`. A target with no time counts as the mean of the others.
+  with `make package-test-times RUN=<run id>`. A target with no time counts as the mean of the others. With two jobs,
+  every target that holds log store tests goes to job 1.
 - UI tests follow names. A change under `UITests/` runs the changed classes and every class that uses a name the
   changed file declares, through helpers and the base class.
 - A change to app source runs the UI classes that `scripts/ui-test-map.txt` lists for it. The map has an entry for each
@@ -100,13 +105,13 @@ behind every test it chose.
 - The `ci/full` label runs everything on a pull request, and holds until someone removes it. Manual runs of `ci` run
   everything too.
 
-Once the `nightly` workflow is on `main`, it runs everything on `main`'s newest commit, and skips a commit that already passed in full. Start
-it by hand after a risky merge. A full pass is its `full-pass` check, which nothing else writes. It is the backstop for
-whatever a subset missed. When it fails, one issue named "The nightly full run of main failed" holds the failures, and
-each pull request's `ci` job warns while it is open, or when the last full pass is overdue. The issue names the pull
-requests merged since the last full pass, any of which may hold the failure. Whoever lands the fix, or
-the entry in `spec/flaky-tests.md`, closes the issue. A push to `main` runs no tests. It only saves the caches that pull
-requests read.
+Once the `nightly` workflow is on `main`, it runs everything on `main`'s newest commit, and skips a commit that already
+passed in full. Start it by hand after a risky merge. A full pass is its `full-pass` check, which nothing else writes.
+It is the backstop for whatever a subset missed. When it fails, one issue named "The nightly full run of main failed"
+holds the failures, and each pull request's `ci` job warns while it is open, or when the last full pass is overdue. The
+issue names the pull requests merged since the last full pass, any of which may hold the failure. Whoever lands the fix,
+or the entry in `spec/flaky-tests.md`, closes the issue. A push to `main` runs no tests. It only saves the caches that
+pull requests read.
 
 The required `ci` check passes only when every job the plan named passed, and every other one was skipped. So a green
 `ci` check on a pull request does not mean every test passed.
@@ -141,7 +146,8 @@ make test-changed BASE=origin/main
 ```
 
 It covers the uncommitted and untracked files, and `BASE` widens it to every change since its merge base with `HEAD`.
-It prints its range, what it leaves out, and the rule behind each test first. `test-package-changed` and
+It reads the changes and the tree from the branch itself, not from a merge with `BASE` as CI does. It prints its
+range, what it leaves out, and the rule behind each test first. `test-package-changed` and
 `test-app-changed` run one kind. A plan that holds the full UI suite stops until `FULL_UI=1` asks for it.
 On a machine without Xcode, the package tests run in the VM.
 
@@ -156,8 +162,7 @@ make test-package-select PACKAGE_TESTS='LayoutStoreTests'
 filters. Each name becomes its own `--filter`. Both targets fail when their list is empty, so a partial run never
 stands in for a full one.
 
-Once the `nightly` workflow is on `main`, it is the backstop for what a selection misses. Until then, run what a
-subset skips yourself.
+Once the `nightly` workflow is on `main`, it is the backstop for what a selection misses.
 
 ### Where UI tests run
 

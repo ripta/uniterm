@@ -13,8 +13,9 @@ through RepoFile. UI tests are chosen by the names a changed UITests file declar
 the helpers and the base class to the classes that use them, plus the classes that declare a changed
 file. For a change to the app's source, scripts/ui-test-map.txt lists the UI classes of each target,
 file of App/, and helper. The target graph adds those of the helpers built from a changed module, and
-of the applets it serves, or the smoke set for a module nearly every applet uses. A source file the map cannot place runs the whole UI suite. A source file in no target that no
-package test declares, and a path nothing here recognizes, run every package test.
+of the applets it serves, or the smoke set for a module nearly every applet uses. A source file the
+map cannot place runs the whole UI suite. A source file in no target that no package test declares,
+and a path nothing here recognizes, run every package test.
 
 Every part errs toward running more. See "How CI and local runs choose tests" in README.md.
 """
@@ -1003,16 +1004,24 @@ def recorded_seconds(targets, times):
     return {name: times.get(name, average) for name in targets}
 
 
-def package_groups(targets, times, limit):
-    """The targets of each package job: one job, or two of about even time past one job's limit."""
+def package_groups(targets, times, limit, second=frozenset()):
+    """The targets of each package job: one job, or two of about even time past one job's limit.
+
+    With two jobs, the targets named in second all go to the second one.
+    """
     cost = recorded_seconds(targets, times)
     if len(targets) < 2 or sum(cost.values()) <= limit:
         return [sorted(targets)]
 
-    groups = [[], []]
-    for name in sorted(targets, key=lambda name: (-cost[name], name)):
+    groups = [[], [name for name in targets if name in second]]
+    for name in sorted(set(targets) - set(groups[1]), key=lambda name: (-cost[name], name)):
         min(groups, key=lambda group: sum(cost[member] for member in group)).append(name)
-    return [sorted(group) for group in groups]
+    return [sorted(group) for group in groups if group]
+
+
+def log_store_targets(root):
+    """The test targets with log store classes, found by the file names the Makefile looks for."""
+    return {path.split("/")[3] for path in files_under(root, f"{PACKAGE}/Tests", "LogStoreTests.swift")}
 
 
 class Jobs:
@@ -1040,9 +1049,11 @@ class Jobs:
             self.package = [entry(shard, str(shard), tests="shard") for shard in (0, 1)]
         elif selection.package:
             limit = settings.get("package_job_seconds", 1200)
+            # The log store tests belong to the second package job.
+            groups = package_groups(sorted(selection.package), package_times, limit, log_store_targets(root))
             self.package = [
                 entry(shard, str(shard), tests="planned", targets=" ".join(group))
-                for shard, group in enumerate(package_groups(sorted(selection.package), package_times, limit))
+                for shard, group in enumerate(groups)
             ]
 
         self.app = []
@@ -1140,6 +1151,28 @@ def changed_between(root, revisions):
     return [path for path in out.stdout.decode("utf-8", errors="surrogateescape").split("\0") if path]
 
 
+def pull_request_range(root, base, head):
+    """The base revision and changed paths of a pull request's checkout, or None for the paths.
+
+    The changes job checks out the merge of the pull request into main, and the selection reads that tree.
+    So the changes are what the merge adds to its first parent. A list taken from the branch would miss
+    where main has since moved a file the branch changed.
+    """
+    parents = git(root, "rev-list", "--parents", "-n", "1", "HEAD").stdout.decode().split()
+    if len(parents) == 3 and parents[2] == head:
+        return parents[1], changed_between(root, f"{parents[1]}..HEAD")
+
+    # A checkout of the branch itself holds the branch's own tree, so its changes are those since it left
+    # the base. Any other checkout is a tree that neither range describes.
+    if parents[:1] == [head]:
+        merge_base = git(root, "merge-base", base, head)
+        if merge_base.returncode == 0:
+            base = merge_base.stdout.decode().strip()
+            return base, changed_between(root, f"{base}..{head}")
+
+    return base, None
+
+
 def plan_ci(root, environment):
     """The selection and jobs of a CI run. Anything unknown or unreadable runs everything."""
     event = environment.get("GITHUB_EVENT_NAME", "")
@@ -1149,10 +1182,7 @@ def plan_ci(root, environment):
     changed = None
 
     if known and event == "pull_request":
-        merge_base = git(root, "merge-base", base, head)
-        if merge_base.returncode == 0:
-            base = merge_base.stdout.decode().strip()
-            changed = changed_between(root, f"{base}..{head}")
+        base, changed = pull_request_range(root, base, head)
     elif known and event == "push":
         changed = changed_between(root, f"{base}..{head}")
 
