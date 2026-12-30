@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import PathNames
 import SourceAccess
 
 /// Reads a package folder through one opened directory descriptor, a component at a time, without
@@ -20,11 +21,18 @@ enum PackageFiles {
     return descriptor
   }
 
-  /// Opens a file by its packaged path, one component at a time. No component may be a link, and
-  /// the file must be a plain file. A FIFO or a device never blocks the open.
+  /// Opens a file by its packaged path, one component at a time, split at the slash byte. No
+  /// component may be a link, and the file must be a plain file. A FIFO or a device never blocks
+  /// the open.
+  ///
+  /// A path that holds no name is refused.
   static func openFile(_ path: String, in root: Int32) throws -> Int32 {
-    var components = path.split(separator: "/").map(String.init)
-    let name = components.removeLast()
+    var components = PathNames.droppingEmpty(path)
+
+    guard let name = components.popLast() else {
+      throw ControllerPackageError.contents("\"\(path)\" names no file")
+    }
+
     var directory = root
     var opened: [Int32] = []
 

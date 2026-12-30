@@ -1,4 +1,5 @@
 import Foundation
+import PathNames
 
 /// Checks where a native controller's code can come from, before it runs.
 ///
@@ -11,8 +12,9 @@ import Foundation
 /// It reads the load commands only. Code that calls dlopen at run time can still load anything
 /// its own privileges allow, and no check of the file can stop that.
 public enum MachOLoadCheck {
-  /// The folders whose libraries count as the system's. They are on the read-only system volume.
-  static let systemPrefixes = ["/usr/lib/", "/System/Library/"]
+  /// The folders whose libraries count as the system's, as names. They are on the read-only system
+  /// volume.
+  static let systemFolders = ["/usr/lib", "/System/Library"].map { PathNames.keepingEmpty($0) }
 
   static let maxCommands = 4096
 
@@ -77,9 +79,7 @@ public enum MachOLoadCheck {
     for library in commands.libraries {
       let candidates: [String]
 
-      if library.hasPrefix("@rpath/") {
-        let rest = String(library.dropFirst("@rpath/".count))
-
+      if let rest = rest(of: library, after: "@rpath") {
         candidates = rpaths.map { join($0, rest) }
       } else if let resolved = resolve(library, image: image, executableFolder: executableFolder) {
         candidates = [resolved]
@@ -88,9 +88,7 @@ public enum MachOLoadCheck {
           "\(image) loads \(library), which is outside the package and the system")
       }
 
-      let packagedCandidates = candidates.filter {
-        !isSystem($0) && files.listed.contains(packaged($0))
-      }
+      let packagedCandidates = candidates.compactMap(packaged).filter(files.listed.contains)
 
       guard candidates.contains(where: isSystem) || !packagedCandidates.isEmpty else {
         throw ControllerPackageError.loadBoundary(
@@ -99,9 +97,7 @@ public enum MachOLoadCheck {
 
       // dyld takes the first candidate that exists, and a system path may not exist on this Mac,
       // so every packaged candidate is one dyld could load and is checked.
-      for candidate in packagedCandidates {
-        let path = packaged(candidate)
-
+      for path in packagedCandidates {
         guard checked.insert(path).inserted else { continue }
 
         let library = try files.read(path)
@@ -113,21 +109,38 @@ public enum MachOLoadCheck {
     }
   }
 
+  /// The first name of a resolved path that lies inside the package.
+  private static let packageName = "@package"
+
   /// A packaged path is kept with a leading `@package/` while it is resolved, so it can never be
   /// mistaken for a path on disk.
-  private static let packageRoot = "@package/"
+  private static let packageRoot = packageName + "/"
 
-  private static func packaged(_ path: String) -> String {
-    String(path.dropFirst(packageRoot.count))
+  /// What follows the first name of `path` and its slash, when that name is `first`. The path is
+  /// cut at the slash byte, so a mark that starts the next name stays with that name.
+  private static func rest(of path: String, after first: String) -> String? {
+    let names = PathNames.keepingEmpty(path)
+
+    guard names.count > 1, names[0] == first else { return nil }
+
+    return names.dropFirst().joined(separator: "/")
   }
 
+  /// The path inside the package that a resolved path stands for, or nil for one on disk.
+  private static func packaged(_ path: String) -> String? {
+    rest(of: path, after: packageName)
+  }
+
+  /// A path below a system folder, with no `.` or `..` among its names.
   private static func isSystem(_ path: String) -> Bool {
-    systemPrefixes.contains { path.hasPrefix($0) }
-      && !path.split(separator: "/").contains { $0 == ".." || $0 == "." }
+    let names = PathNames.keepingEmpty(path)
+
+    return systemFolders.contains { names.count > $0.count && names.starts(with: $0) }
+      && !names.contains { $0 == ".." || $0 == "." }
   }
 
   private static func folder(of path: String) -> String {
-    let parts = path.split(separator: "/").dropLast()
+    let parts = PathNames.droppingEmpty(path).dropLast()
 
     return packageRoot + parts.joined(separator: "/")
   }
@@ -135,41 +148,39 @@ public enum MachOLoadCheck {
   /// Resolves a load path against the package. Nil for a path that is neither the system's nor
   /// inside the package.
   private static func resolve(_ path: String, image: String, executableFolder: String) -> String? {
-    if path.hasPrefix("/") { return isSystem(path) ? path : nil }
+    if PathNames.isAbsolute(path) { return isSystem(path) ? path : nil }
 
     let base: String
-    let rest: String
+    let below: String
 
-    if path.hasPrefix("@executable_path/") {
+    if let inside = rest(of: path, after: "@executable_path") {
       base = executableFolder
-      rest = String(path.dropFirst("@executable_path/".count))
+      below = inside
     } else if path == "@executable_path" {
       return executableFolder
-    } else if path.hasPrefix("@loader_path/") {
+    } else if let inside = rest(of: path, after: "@loader_path") {
       base = folder(of: image)
-      rest = String(path.dropFirst("@loader_path/".count))
+      below = inside
     } else if path == "@loader_path" {
       return folder(of: image)
     } else {
       return nil
     }
 
-    return normalized(join(base, rest))
+    return normalized(join(base, below))
   }
 
   private static func join(_ base: String, _ rest: String) -> String {
-    base.hasSuffix("/") ? base + rest : base + "/" + rest
+    PathNames.keepingEmpty(base).last == "" ? base + rest : base + "/" + rest
   }
 
   /// Folds `.` and `..` inside the package. Nil when the path climbs out of it.
   private static func normalized(_ path: String) -> String? {
-    if !path.hasPrefix(packageRoot) {
-      return isSystem(path) ? path : nil
-    }
+    guard let inside = packaged(path) else { return isSystem(path) ? path : nil }
 
-    var parts: [Substring] = []
+    var parts: [String] = []
 
-    for part in path.dropFirst(packageRoot.count).split(separator: "/") {
+    for part in PathNames.droppingEmpty(inside) {
       switch part {
       case ".": continue
       case "..":

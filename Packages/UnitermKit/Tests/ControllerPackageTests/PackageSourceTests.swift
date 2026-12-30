@@ -234,3 +234,95 @@ extension PackageSourceTests {
     }
   }
 }
+
+extension PackageSourceTests {
+  /// Catches a packaged path split by characters. A mark after a slash makes one character with
+  /// it, so the whole text reaches one `openat`, which follows a link before the last name. A
+  /// package's listed paths are ASCII, so only a direct call can pass such a path.
+  func testAMarkedNameOpensOneNameAtATimeAndFollowsNoLink() throws {
+    let builder = ControllerPackageBuilder(files: ["main.janet": main, "d/a.janet": main])
+    let package = try builder.write()
+    let outside = package.deletingLastPathComponent().appendingPathComponent("outside")
+
+    try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+    try main.write(to: outside.appendingPathComponent("\u{301}f"))
+    try main.write(to: package.appendingPathComponent("d/\u{301}f"))
+    try FileManager.default.createSymbolicLink(
+      at: package.appendingPathComponent("link"), withDestinationURL: outside)
+
+    let root = Darwin.open(package.path, O_RDONLY | O_DIRECTORY)
+    defer { close(root) }
+
+    XCTAssertEqual(try PackageFiles.readFile("d/\u{301}f", in: root, limit: 1024), main)
+    XCTAssertThrowsError(try PackageFiles.readFile("link/\u{301}f", in: root, limit: 1024)) {
+      XCTAssertTrue("\($0)".contains("passes through a link"), "\($0)")
+    }
+  }
+
+  /// Catches a path with no name in it ending the process, where a refusal is due.
+  func testOpeningAPathThatHoldsNoNameIsRefused() throws {
+    let package = try ControllerPackageBuilder(files: ["main.janet": main]).write()
+    let root = Darwin.open(package.path, O_RDONLY | O_DIRECTORY)
+    defer { close(root) }
+
+    for path in ["", "/"] {
+      XCTAssertThrowsError(try PackageFiles.openFile(path, in: root), path) {
+        XCTAssertTrue("\($0)".contains("names no file"), "\($0)")
+      }
+    }
+  }
+
+  /// A writer of a snapshot of a one-file package, in a runs folder of its own.
+  private func snapshotWriter() throws -> SnapshotWriter {
+    let package = try ControllerPackageBuilder(files: ["main.janet": main]).write()
+    let contents = try PackageSource.read(at: package.path)
+    let manifest = try PackageManifest.check(
+      descriptor: contents.descriptorBytes, signature: nil, counts: contents.counts, entry: .janet,
+      capabilities: [])
+
+    return try SnapshotWriter(
+      manifest: manifest, descriptorBytes: contents.descriptorBytes,
+      in: try ControllerFixtures.temporaryFolder().appendingPathComponent("runs"))
+  }
+
+  /// Catches a snapshot path split by characters, which makes no folder for the name before a
+  /// marked one.
+  func testASnapshotMakesTheFolderBeforeAMarkedName() throws {
+    let writer = try snapshotWriter()
+    defer { writer.abort() }
+
+    try writer.begin(path: "d/\u{301}f")
+    try writer.write(main)
+    try writer.end()
+
+    XCTAssertEqual(
+      try Data(contentsOf: writer.directory.appendingPathComponent("d/\u{301}f")), main)
+  }
+
+  /// Catches a path with no name in it ending the process, where a refusal is due.
+  func testWritingAPathThatHoldsNoNameIsRefused() throws {
+    let writer = try snapshotWriter()
+    defer { writer.abort() }
+
+    for path in ["", "/"] {
+      XCTAssertThrowsError(try writer.begin(path: path), path) {
+        XCTAssertTrue("\($0)".contains("names no file"), "\($0)")
+      }
+    }
+  }
+
+  /// Catches a snapshot write that follows a link out of the run folder, because a marked name
+  /// after it made the link part of the last name.
+  func testASnapshotWriteBeforeAMarkedNameFollowsNoLink() throws {
+    let writer = try snapshotWriter()
+    defer { writer.abort() }
+
+    let outside = try ControllerFixtures.temporaryFolder()
+
+    try FileManager.default.createSymbolicLink(
+      at: writer.directory.appendingPathComponent("link"), withDestinationURL: outside)
+
+    XCTAssertThrowsError(try writer.begin(path: "link/\u{301}f"))
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outside.path), [])
+  }
+}

@@ -126,6 +126,86 @@ One test needed a second proof. On the unfixed source,
 - `proposals.py check` reports eight unanswered pending overrides, in UTERM-048, 049, 052, 053, 080, and three in
   UTERM-087.
 
+### UTERM-092 M2: packages
+
+Commits, by subject: "Read packaged paths and load paths at the slash byte", and before it "File the rpath spellings
+that load an unchecked packaged library".
+
+**What it built.** `ControllerPackage` depends on `PathNames`. `isSkipName`, `checkPath`, and the splits in `readFiles`
+use it. `PackageFiles.openFile` and `SnapshotWriter.begin` split with it, and refuse a path that holds no name where
+they ended the process before. `MachOLoadCheck` reads every load path by its bytes, through a private `rest(of:after:)`
+that replaces each prefix test and its `dropFirst(count)`.
+
+**What it changes for a package.** A packaged path is ASCII, so only `MachOLoadCheck` meets the change in production.
+
+- Refused now, accepted before: `@loader_path/../../<mark>x` and `@executable_path/../../<mark>x`, which leave the
+  package, and `/usr/lib/../<mark>x` and `/System/Library/../<mark>x`. The tests build the load commands. No library
+  was loaded through any of them.
+- Accepted now, refused before: a search path `@loader_path/<mark>x` or `@executable_path/<mark>x`, a library
+  `@rpath/<mark>x`, and a path under `/usr/lib/<mark>x` or `/System/Library/<mark>x`. Each is inside the package or a
+  system folder as the kernel reads it. The plan named only the first. The reviewer and `adr-impact` each traced that
+  none widens what a package may load, and that none can increase an existing approval.
+- A skip name with a slash beside a mark is refused when a descriptor is read.
+
+**Scope and checks.** The scope was the plan's. The changed files matched the plan's list, so nothing widened. Every
+check passed:
+
+| Check | Where | Result |
+|---|---|---|
+| `make check` | host | exit 0 |
+| `make test-ci` | host | exit 0 |
+| `fmt-check` and `lint` | VM | exit 0, after a first run that found one long line, and again after the review fixes |
+| `test-package-select` for `PathNamesTests`, `ControllerPackageTests`, `ControllerTrustTests`, `ExecPackageDriverTests` | VM | 279 tests, 0 failures |
+| `test-package-select` for `ControllerPackageTests`, after the review fixes | VM | 115 tests, 0 failures |
+| `make test-app-select` for `ControllerRunUITests`, `ControllerConsentUITests`, `ExecPaneUITests` | VM | 25 tests, 0 failures |
+| `proposals.py check` | host | no finding on UTERM-092 |
+
+**Crash reports.** The VM runs left no crash report. The UI run printed "The UI run opened no session outside the
+build, in 26 endpoint request(s)." The host has three `xctest` abort reports, `xctest-2026-12-30-053200.ips`,
+`-053208.ips`, and `-053216.ips`, from the time of `make test-ci`. Its watchdog fixtures abort copies of `sleep` and
+`bash` named `xctest`. Two were read: each is a temp-folder `xctest` with no `XCTAutomationSupport` among its images.
+They do not count. No `ExcUserFault_xctest` report appeared.
+
+**Red before green.** `ControllerPackageTests` ran in the VM on the unfixed source: 114 tests, 21 failures, each for the
+bug's reason. `name.contains("/")` does miss a slash beside a mark, which the plan had only traced. One test,
+`testASnapshotMakesTheFolderBeforeAMarkedName`, first showed an unclear `NSCocoaErrorDomain 260`. Run again with `begin`
+wrapped, it threw "cannot write the snapshot's d/<mark>f: No such file or directory", the bug's reason. The Cocoa
+error is not explained, and does not occur on the fixed code. The two empty-path tests were added after that run, since
+the old code traps on them. They pin the fix, not a failure that was seen.
+
+**Best guesses.** The lookahead plan's eight, as built:
+
+1. An empty path throws `.contents` from `openFile` and `.io` from `begin`, as each method's other throws do.
+2. `.` and `..` stay names in `openFile` and `begin`. `checkPath` is the guard.
+3. `MachOLoadCheck` compares whole names with `String` equality and no case folding. `/usr/LIB/x` stays non-system.
+4. A marked name inside the package or a system folder is accepted in a load path. If wrong, the check refuses any
+   load path with a marked name, which the proposal does not ask for.
+5. The writer tests live in `PackageSourceTests`.
+6. Resolved load paths stay strings. If wrong, an enum of system and packaged paths replaces the `@package/` marker.
+7. Settled by the run on the unfixed source.
+8. The `PackageFiles` and `SnapshotWriter` tests show the rule. No hole a package could use was closed there.
+
+**Deviation.** The proposal's third M2 check was amended, with its marker and a Decision Log entry that quotes the old
+text. It now says a marked name inside the package or a system folder is read as any other name.
+
+**Review.** No correctness or security finding. Four findings, all fixed: the amendment lacked its marker and its old
+text; `testAMarkedLibraryThePackageDoesNotHoldIsRefused` asserted a message the old code also gave, and now asserts
+"which the package does not hold", confirmed by reading and not by a run on the old file; a test that duplicated the
+`unicode-alias` fixture was dropped; and a doc comment had moved to the wrong constant. One note was applied: the As
+built block now names the system-folder paths the old check accepted. `adr-impact` reported no conflict and no new
+candidate.
+
+**Bugs found.**
+
+- Filed: `spec/bugs/20261230-an-rpath-spelling-the-check-misses-loads-an-unchecked-packaged-library.md`. It predates
+  this row. A probe built real binaries, ran the real `MachOLoadCheck`, and loaded through dyld on macOS 27.0. With
+  search paths `/usr/lib/swift` and `@loader_path/../lib`, `@rpath/sub//lib.dylib` and `@rpath/Sub/lib.dylib` each
+  passed the check, and dyld loaded the packaged copy and then a library outside the package. `@rpath/sub/lib.dylib`
+  was refused. A run through `uniterm controller run` was traced only. The fix needs two design calls, so it is not
+  fixed here.
+- Not filed: the old candidate filter cut nine characters off any candidate, a path on disk included. No input turns
+  that into a listed file, and the rewrite removes it.
+
 ## Status of this report
 
-UTERM-092 M1 is committed. M2 and M3, and the whole of UTERM-088, are not started.
+UTERM-092 M1 and M2 are committed. M3, and the whole of UTERM-088, are not started.

@@ -560,6 +560,21 @@ final class ControllerDescriptorTests: XCTestCase {
     }
   }
 
+  /// Catches a skip name that holds a slash passing as one folder name, because a mark beside the
+  /// slash makes one character with it. A marked name with no slash is a plain folder name.
+  func testASkipNameWithASlashHiddenByAMarkIsRefused() {
+    for name in ["a/\u{301}b", "a/\u{200D}b", "a\u{600}/b"] {
+      XCTAssertThrowsError(
+        try ControllerDescriptor.parse(
+          driverDescriptor(extra: #", "role": "driver", "skip": ["\#(name)"]"#)),
+        name.debugDescription)
+    }
+
+    XCTAssertNoThrow(
+      try ControllerDescriptor.parse(
+        driverDescriptor(extra: #", "role": "driver", "skip": ["\#u{301}b"]"#)))
+  }
+
   /// Catches a path check that refuses a leading underscore, which package managers write, and one
   /// that lets a leading dot or hyphen through.
   func testAPathMayStartWithAnUnderscoreButNotADotOrHyphen() throws {

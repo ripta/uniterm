@@ -390,7 +390,7 @@ let package = Package(
     // A controller package's descriptor, signature, snapshot, and native load check. The app,
     // the signer, and the helper's loader all read packages through it, so they read one meaning
     // from the same bytes. It has no AppKit and no Janet.
-    .target(name: "ControllerPackage", dependencies: ["ScriptWire", "SourceAccess"]),
+    .target(name: "ControllerPackage", dependencies: ["PathNames", "ScriptWire", "SourceAccess"]),
     // Remembered controller approvals: the selectors, the typed scopes and how one covers another,
     // and the private policy file. It has no AppKit, so the app's admission and the fuzzers share
     // one reading of the file.

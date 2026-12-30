@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import PathNames
 
 /// Writes a native package's snapshot from the bytes the app receives, one file at a time, holding
 /// no more than the chunk it is given. It owns the run folder from the moment it is made until
@@ -50,8 +51,13 @@ public final class SnapshotWriter: PackageSink {
   }
 
   public func begin(path: String) throws {
-    var components = path.split(separator: "/").map(String.init)
-    let name = components.removeLast()
+    var components = PathNames.droppingEmpty(path)
+
+    guard let name = components.popLast() else {
+      throw ControllerPackageError.io(
+        "cannot write the snapshot's \"\(path)\", which names no file")
+    }
+
     var parent = root
     var opened: [Int32] = []
 

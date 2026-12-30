@@ -230,12 +230,29 @@ Closes the protected-places hole and the lookup across a mount.
 
 ### M2: Packages
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - `isSkipName`, the packaged paths, and the rest of `ControllerDescriptor` read paths through the helper
 - `PackageFiles` and `SnapshotWriter` open a packaged path one name at a time, split by the helper
-- `MachOLoadCheck` refuses a system load path with a `..` before a marked name, and one that climbs out of the package
-  that way
+- `MachOLoadCheck` reads every load path through the helper. It refuses a system load path with a `..` before a marked
+  name, and one that climbs out of the package that way. A marked name inside the package or a system folder is read
+  as any other name. Amended 2026-12-30; see Decision Log.
+
+**As built:**
+
+- A packaged path is ASCII, and only the tests reach `PackageFiles` or `SnapshotWriter` with a marked one. Their tests
+  show the rule. No hole that a package could use was closed there.
+- A load path comes from the package's own binary, so `MachOLoadCheck` is where a package meets the change. Before it,
+  the check accepted `@loader_path/../../<mark>x` and `@executable_path/../../<mark>x`, which leave the package. It
+  also accepted `/usr/lib/../<mark>x` and `/System/Library/../<mark>x`, which leave the system folders. The tests build
+  the load commands. No library was loaded through any of these paths.
+- Some load paths go from refused to accepted, each one inside the package or a system folder by the kernel's reading.
+  They are a search path `@loader_path/<mark>x` or `@executable_path/<mark>x`, a library `@rpath/<mark>x`, and a path
+  under `/usr/lib/<mark>x` or `/System/Library/<mark>x`. A marked library still cannot be a packaged file.
+- `PackageFiles` and `SnapshotWriter` refuse a path that holds no name. Each ended the process on one before. No caller
+  passes such a path, and the tests of it were added after the run on the unfixed code, so they pin the fix.
+- A skip name with a slash beside a mark is now refused. It matched no folder before, since the walk compares one name
+  at a time.
 
 ### M3: The remaining sites
 
@@ -287,6 +304,11 @@ Closes the protected-places hole and the lookup across a mount.
   behavior, and ran no package test.
 - 2026-12-30: ADR candidate (cuts across the system): a check on a path judges the same names the kernel will act on.
   Undecided. Found in UTERM-092 M1.
+- 2026-12-30 (run best guess): M2 is built. Its third check said "`MachOLoadCheck` refuses a system load path with a
+  `..` before a marked name, and one that climbs out of the package that way". `MachOLoadCheck` reads every load path
+  by its bytes, so the check now says so, and says that a marked name inside the package or a system folder is accepted
+  where it was refused. Converting only the refusals would have left the check cutting a prefix by characters, which
+  drops a mark with its slash.
 
 ## References
 

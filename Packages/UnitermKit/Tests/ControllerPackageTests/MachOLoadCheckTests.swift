@@ -167,6 +167,65 @@ final class MachOLoadCheckTests: XCTestCase {
       saying: "is not a 64-bit Mach-O file")
   }
 
+  /// Catches a system load path that leaves the system folders through a `..` or `.` hidden
+  /// because a mark beside a slash makes one character with it.
+  func testASystemPathWithADotDotBesideAMarkedNameIsRefused() {
+    for library in [
+      "/usr/lib/../\u{301}x/libevil.dylib", "/System/Library/../\u{200D}x/evil.dylib",
+      "/usr/lib/x\u{600}/../y.dylib", "/usr/lib/./\u{301}x/y.dylib",
+    ] {
+      assertRefused(
+        ["bin/tool": Self.image([.library(library)])], saying: "outside the package and the system")
+    }
+
+    assertRefused(
+      ["bin/tool": Self.image([.rpath("/usr/lib/../\u{301}x")])], saying: "for libraries")
+    assertRefused(
+      ["bin/tool": Self.image([.rpath("/usr/lib/"), .library("@rpath/../\u{301}x/evil.dylib")])],
+      saying: "which the package does not hold")
+  }
+
+  /// Catches a search path that climbs out of the package through a `..` before a marked name,
+  /// even when a later search path finds the library.
+  func testASearchPathCannotClimbOutOfThePackageBeforeAMarkedName() {
+    for rpath in ["@loader_path/../../\u{301}x", "@executable_path/../../\u{301}x"] {
+      assertRefused(["bin/tool": Self.image([.rpath(rpath)])], saying: "for libraries")
+    }
+
+    assertRefused(
+      [
+        "bin/tool": Self.image([
+          .rpath("@loader_path/../../\u{301}x"), .rpath("@loader_path/../lib"),
+          .library("@rpath/one.dylib"),
+        ]),
+        "lib/one.dylib": Self.image([]),
+      ],
+      saying: "for libraries")
+  }
+
+  /// Catches a load path refused only because a mark after a slash hid the slash from the test of
+  /// its prefix. Each path here is inside the package or a system folder.
+  func testAMarkedNameInsideThePackageOrTheSystemIsReadAsTheKernelReadsIt() {
+    for commands: [Command] in [
+      [.rpath("@loader_path/\u{301}x")],
+      [.rpath("@executable_path/\u{301}x")],
+      [.library("/usr/lib/\u{301}x.dylib")],
+      [.library("/System/Library/\u{301}x/y.dylib")],
+      [.rpath("/usr/lib/swift"), .library("@rpath/\u{301}x.dylib")],
+    ] {
+      XCTAssertNoThrow(
+        try MachOLoadCheck.check(entry: "bin/tool", files: ["bin/tool": Self.image(commands)]),
+        "\(commands)")
+    }
+  }
+
+  /// Catches a marked name read as packaged when the package does not hold it.
+  func testAMarkedLibraryThePackageDoesNotHoldIsRefused() {
+    assertRefused(
+      ["bin/tool": Self.image([.library("@loader_path/\u{301}x.dylib")])],
+      saying: "which the package does not hold")
+  }
+
   /// Catches a packaged library that is trusted without its own check, since dyld loads what it
   /// names too.
   func testAPackagedLibraryIsCheckedLikeTheEntry() {
