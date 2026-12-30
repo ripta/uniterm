@@ -13,7 +13,7 @@ the VM: the open under a marked folder in a protected place, and the lookup acro
 |---|---|
 | UTERM-092 M1 | DONE |
 | UTERM-092 M2 | DONE |
-| UTERM-092 M3 | IN PROGRESS |
+| UTERM-092 M3 | DONE |
 | UTERM-088 M1 | QUEUED |
 | UTERM-088 M2 | QUEUED |
 | UTERM-088 M3 | QUEUED |
@@ -298,6 +298,59 @@ no conflict and no new candidate.
 
 **Bugs found.** None in this milestone.
 
+### Row review of UTERM-092 M1 to M3
+
+Commits, by subject: "Call the path helper from the two scripting guards that tested a first byte", then "Mark the
+byte path split implemented, and close its bug".
+
+The reviewer read the whole range and found no correctness or security defect. It searched the check script's blind
+spots and found no path site still split or tested at a slash by characters. It did not search C sources, and ran no
+package or UI tests. `adr-impact` read the three milestones together and reported no conflict, deviation, or
+supersession.
+
+**Findings, both fixed.**
+
+- Two guards in `WindowScripting.swift`, in `openFile(path:)` and `checkDirectory`, tested a path's first byte
+  themselves. They call `PathNames.isAbsolute` now. No input changes its result, so no test was added.
+- The bug file and its index row still said `proposed`. The reviewer checked each item of the bug's Cause, Triage, and
+  Critique sections against the tree, and the row fixes it in full. The row's finish closes it as fixed.
+
+**Notes applied.**
+
+- The script's header names one more blind spot: a test through an exempted constant, even in the same file.
+- The reading of ADR-13 behind best guess 7 of M3 is in the proposal's Decision Log, and M3's As built block points to
+  it.
+
+**Checks for the fixes.** Their scope came from their own diff: one Swift file in `WindowKit`, the script's header, and
+the proposal. Every check passed.
+
+| Check | Where | Result |
+|---|---|---|
+| `make check` | host | exit 0 |
+| `/bin/bash scripts/check-path-names.sh --self-test`, then the check | host | both pass |
+| `fmt-check` and `lint` | VM | exit 0 |
+| `test-package-select` for the ten `WindowKitTests` classes that test the two guards | VM | 136 tests, 0 failures |
+| `make test-app-select` for `ScriptOpenUITests` and `ScriptRunUITests` | VM | 12 tests, 0 failures |
+| `proposals.py check` | host | only the two findings that the row's finish clears |
+
+The ten classes are `ScriptFileOpenTests`, `ScriptTabFileOpenTests`, `ScriptBrowserTabFileOpenTests`,
+`ScriptOpenQuestionTests`, `FolderRoutingTests`, `ProgramCallSweepTests`, `WindowScriptingTests`,
+`ScriptUncheckedDirectoryTests`, `PaneControlTests`, and `FileExplorerWindowTests`. No UI class drives
+`checkDirectory`, since no script under `UITests/` passes a directory, so the package tests alone cover that guard. The
+UI run printed "The UI run opened no session outside the build, in 12 endpoint request(s)." No run left a crash report.
+
+**The row's finish.** UTERM-092 is `implemented`, its queue row is at the end of `history.md`, and the bug
+`20261224-a-name-that-starts-with-a-combining-mark-hides-a-slash-from-path-checks` is `fixed`.
+
+## Open after this row
+
+- Three bugs are filed and open: the `@rpath` spellings that load an unchecked packaged library, which needs two design
+  calls; a dot file with a mark after its dot that a deck lists; and a Photos library whose name ends in U+0600.
+- One ADR candidate is `Undecided` in the proposal's Decision Log: a check on a path judges the same names the kernel
+  will act on.
+- NSString and URL path calls are outside the proposal. 63 files under `Sources/` and `App/` use them. Two probes on
+  the host show they cut at the slash and keep a mark with its name.
+
 ## Status of this report
 
-UTERM-092 M1, M2, and M3 are committed. The row review has not run. UTERM-088 is not started.
+The UTERM-092 row is finished. UTERM-088 is not started.

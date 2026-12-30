@@ -1,6 +1,10 @@
 # A name that starts with a combining mark hides the slash before it from path checks
 
-**Status:** proposed. [UTERM-092](../proposals/UTERM-092-split-paths-by-bytes.md), a draft, holds the plan and the open questions.
+**Status:** fixed
+**Fixed:** 2026-12-30. [UTERM-092](../proposals/UTERM-092-split-paths-by-bytes.md) built the fix. Every place that
+reads a string as a file path now splits it on the slash byte, through one helper, and `make check` fails on a new
+place that splits or tests text at a slash by characters. Two tests of a name that a mark or U+0600 defeats are bugs of
+their own, and stay open.
 **Observed:** 2026-12-24
 **Estimate:** large; about 25 files in over a dozen targets, checked again on 2026-12-30 by a search for the split and
 prefix forms. One open design decision: how an approval already recorded for a marked folder behind a link stays

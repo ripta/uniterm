@@ -120,3 +120,4 @@
 | UTERM-087 M3-M6 | UTERM-087 M2 | A browsing explorer: listing, navigation, tabs, and refresh. Nothing in it changes a file |
 | UTERM-087 M7-M8 | UTERM-087 M6 | Folder routing and dragging out. Split from the rows that write files |
 | UTERM-089 M1-M9 | None | Every milestone an agent can build. M10 is a row of its own, since it needs the user |
+| UTERM-092 M1-M3 | None | |

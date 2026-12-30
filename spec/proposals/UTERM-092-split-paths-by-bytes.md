@@ -1,6 +1,6 @@
 # UTERM-092: Split Paths by Bytes
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-30
 **Updated:** 2026-12-30
 
