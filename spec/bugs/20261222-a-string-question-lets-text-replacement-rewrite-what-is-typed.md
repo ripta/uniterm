@@ -1,8 +1,10 @@
 # A `string` question's field lets text replacement rewrite what the user types
 
-**Status:** open
-**Validation:** confirmed by a probe during the build of the `email` and `url` question types. No test in the repo
-shows it for a `string` question.
+**Status:** by-design 2026-12-29
+**Resolution:** the user confirmed on 2026-12-29 that a `string` field keeps the user's text settings. "Other fields
+keep the user's settings." (`spec/proposals/UTERM-084-form-choices-carry-a-label-and-a-detail-and-forms-ask-for-dates-and-links.md`,
+line 380), and `testAnEmailOrURLFieldKeepsItsTextAsTyped` asserts it. The rewritten text shows in the field before the
+answer is sent. A script that needs exact text sets a `pattern`, or asks with an `email` or `url` question.
 **Observed:** 2026-12-22
 
 ## Observed
