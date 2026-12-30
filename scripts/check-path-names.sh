@@ -29,6 +29,7 @@
 #   - a comparison outside a closure of a character held in a name, such as `character == "/"`,
 #     `case "/"`, or `where c == "/"`
 #   - a slash reached through a constant another file declares, or computed by a call
+#   - a test through an exempted constant, even in the same file, as `contains { path.hasPrefix($0) }`
 #   - a literal that a property or function returns, or that a call is handed, outside the tests
 #     above
 #   - a slash added with append(_:), which also adds one element to a list

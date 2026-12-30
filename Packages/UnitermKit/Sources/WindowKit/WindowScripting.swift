@@ -6,6 +6,7 @@ import FileRouting
 import Foundation
 import LookupPool
 import PaneModel
+import PathNames
 import QuestionForm
 import QuestionsApplet
 import ScriptHost
@@ -977,8 +978,8 @@ public final class WindowScripting: ScriptWindowAPI {
   ) async throws -> ScriptValue {
     let bytes = Array(path.utf8)
 
-    guard !bytes.isEmpty, bytes.count <= ScriptProtocol.maxDirectoryBytes, !bytes.contains(0),
-      bytes[0] == UInt8(ascii: "/")
+    guard PathNames.isAbsolute(path), bytes.count <= ScriptProtocol.maxDirectoryBytes,
+      !bytes.contains(0)
     else { throw ScriptCallError.badArgument("the path must be an absolute path") }
 
     guard let router = windows.routedOpener else {
@@ -2353,8 +2354,8 @@ public final class WindowScripting: ScriptWindowAPI {
   ) async throws -> ResolvedDirectory {
     let bytes = Array(directory.utf8)
 
-    guard !bytes.isEmpty, bytes.count <= ScriptProtocol.maxDirectoryBytes, !bytes.contains(0),
-      bytes[0] == UInt8(ascii: "/")
+    guard PathNames.isAbsolute(directory), bytes.count <= ScriptProtocol.maxDirectoryBytes,
+      !bytes.contains(0)
     else { throw ScriptCallError.badArgument("the directory must be an absolute path") }
 
     return try await directories.named(

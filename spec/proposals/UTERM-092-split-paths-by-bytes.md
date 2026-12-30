@@ -299,6 +299,8 @@ Closes the protected-places hole and the lookup across a mount.
   splits. The rest are strings that are not paths.
 - `NSString` and `URL` path calls are outside this proposal and the check does not see them. A probe on macOS 27.0 found
   that they keep a mark with its name after a slash.
+- A driver's path of `/<mark>x` resolved under the driver's start folder before, and now resolves to `/<mark>x`, which is
+  read as correcting a misreading under ADR-13; see the Decision Log entry of 2026-12-30 on that reading.
 
 ## Decision Log
 
@@ -346,6 +348,11 @@ Closes the protected-places hole and the lookup across a mount.
   flags a path written into a variable or a list, as a prefix put in a variable first would be. A path used whole takes
   an exemption, so the check now says "why its expression reads no path by characters". The mitigation of "A site is
   missed" said "why the string is not a path", and changed with it.
+- 2026-12-30 (run best guess): a driver's path of `/<mark>x` was read as relative and resolved under the driver's start
+  folder. It now resolves to `/<mark>x`. This corrects a misreading and does not reinterpret an older program's message
+  under ADR-13 C1: `docs/scripting.md` gives the start-folder rule only to a relative directory, and a string whose first
+  byte is a slash was never relative. ADR-13 has no carve-out for a bug fix, so this rests on reading "old meaning" as
+  the wire's documented meaning. Both wires are at version 0.
 
 ## References
 
