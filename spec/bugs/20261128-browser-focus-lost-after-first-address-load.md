@@ -1,7 +1,7 @@
 # Focus may leave a new browser pane after its first address loads
 
 **Status:** open, not confirmed
-**Triaged:** 2026-11-28 (not reproducible; see investigation notes)
+**Triaged:** 2026-12-29 (not reproducible on three more paths; see investigation notes)
 **Estimate:** unknown until reproduced.
 
 ## Observed
@@ -39,3 +39,19 @@ Triage run, 2026-11-28.
   tester's session is a plausible cause, as the report already suspects.
 - Next step if it recurs: repeat the probe against a page that fails a certificate check, or a page whose content
   process ends, and read which pane holds focus.
+
+Triage run, 2026-12-29.
+
+- A temporary UI probe in `BrowserPageUITests` ran three cases in the VM, each with a browser pane opened beside the
+  terminal from the launcher and an address typed with Cmd-L. Each case waited 4 seconds after the load settled. In
+  each, the browser pane (`pane-2`) held focus, the terminal pane (`pane-1`) did not, and the first Cmd-L took typed
+  text in the address bar. All three passed. The probe was removed afterwards.
+- The first case loaded a loopback server with a self-signed certificate and waited for the certificate message.
+- The second case loaded a loopback page, ended its content process through the debug hook, and waited for "This page
+  stopped".
+- The third case loaded `https://very.badssl.com/` itself, over the VM's network. The page loaded with no error page.
+- This covers the two paths the last run named as next steps, and the reported site. It ran once per case, in the VM,
+  with nothing else taking the keyboard. It does not cover a click or an app switch in the tester's session, which
+  stays the most plausible cause.
+- Next step if it recurs: read the frontmost record and the focus report at the moment the key press is lost, before
+  anything else is pressed.

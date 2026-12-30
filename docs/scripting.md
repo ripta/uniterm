@@ -452,6 +452,8 @@ again can ask to take that group back, so its next layout places the restored pa
   [Viewer Tabs](#viewer-tabs). The request row names the tabs it gives under each pane, and the Give Group item names
   them in its subtitle. A terminal, browser, or File Explorer with no marked tab says the program gets no tab there and
   can open its own, with `open-tab` in a terminal or a File Explorer and with `open` in a browser.
+- Past 10 tabs, or 800 characters of subtitle, the Give Group item counts the tabs. Choosing it then shows a sheet that
+  names every tab, and gives nothing until the user chooses Give Group there. Cancel takes Return and Escape.
 - While a terminal, browser, or File Explorer pane is remote-controlled, a marked tab belongs to the group's owner. Every
   change of the pane's control, such as the user's Disconnect and Enable or a driver's attach and detach, ends the
   owners and the run state of the tabs, and the app then gives the marked tabs back. While the pane is disconnected its

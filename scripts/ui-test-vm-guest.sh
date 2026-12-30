@@ -54,6 +54,10 @@ if [[ "$symbols_size" -gt "$symbols_limit" ]]; then
   fi
 fi
 
+# A cleanup that fails never fails the run.
+/bin/bash scripts/ui-test-vm-clean-builds.sh "$checkout" "$@" ||
+  echo "warning: could not clean up old build folders in the VM, so its disk may stay large." >&2
+
 # The agent that runs this answers before the desktop is up, and UI tests need the desktop.
 for _ in $(seq 1 60); do
   if pgrep -x Dock >/dev/null; then

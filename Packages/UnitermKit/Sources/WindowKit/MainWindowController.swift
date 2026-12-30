@@ -348,6 +348,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Asks the user before something is ended that undo cannot bring back. Tests replace it.
   var confirmer: CloseConfirmer = CloseDialog.present
 
+  /// Asks before Give Group gives a list of tabs too long for its menu item. Tests replace it.
+  var giveGroupConfirmer: GiveGroupConfirmer = GiveGroupSheet.present
+
   /// Asks a question that carries a lifetime, and ends it as a cancel when the lifetime ends.
   var endingConfirmer: HandoffConfirmer = CloseDialog.presentEnding
 

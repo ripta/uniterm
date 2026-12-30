@@ -758,8 +758,8 @@ final class BrowserPageUITests: UnitermUITestCase {
   /// opener's tab closes, which dismisses its alert, with the pop-up still selected. The user's click
   /// on the waiting page leaves the keyboard on the note, and WebKit holds it and delivers it with
   /// activation once the alert ends. A wheel on the waiting page is held and delivered the same way.
-  /// The wheel follows the click: in the VM, a wheel on a pop-up that no click has reached was lost
-  /// whether or not the page waited, for a reason not found.
+  /// The wheel follows the click, which puts the pointer on the page. The pop-up's tab bar appears
+  /// under a pointer left on the opener's link, and a wheel there never reaches the page.
   ///
   /// The test asks the app nothing between the alert and the moment the hook sees the keyboard on
   /// the note. A query in between could reach the pop-up's page while its process still runs, and

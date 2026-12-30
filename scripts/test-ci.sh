@@ -1650,6 +1650,37 @@ mv "$pool/list" "$pool/list-aside"
 expect_pool_vm "a machine with no list uses one VM" uniterm-ui
 echo "PASS: a UI run takes the first free VM in the list, and cannot name one"
 
+# The VM cleanup must never delete a build folder someone still uses, since that costs a cold build.
+builds="$scratch/vm-builds"
+mkdir -p "$builds/.build" "$builds/elsewhere"
+cp "$root/Makefile" "$builds/"
+for name in swiftpm swiftpm-fuzz swiftpm-release swiftpm-release-c swiftpm-old swiftpm-named swiftpm-reused DerivedData; do
+  mkdir "$builds/.build/$name"
+  touch "$builds/.build/$name/.lock"
+done
+ln -s "$builds/elsewhere" "$builds/.build/swiftpm-link"
+find "$builds/.build" "$builds/elsewhere" -exec touch -h -t 202001010000 {} +
+touch "$builds/.build/swiftpm-reused/.lock"
+
+/bin/bash "$root/scripts/ui-test-vm-clean-builds.sh" "$builds" test-package SWIFTPM_SCRATCH=.build/swiftpm-named \
+  >"$builds/out" 2>&1 || { echo "FAIL: the VM build cleanup failed:" >&2; cat "$builds/out" >&2; exit 1; }
+left="$(ls "$builds/.build" | tr '\n' ' ')"
+expected="DerivedData swiftpm swiftpm-fuzz swiftpm-link swiftpm-named swiftpm-release swiftpm-release-c swiftpm-reused "
+if [[ "$left" != "$expected" ]]; then
+  echo "FAIL: the VM build cleanup: expected '$expected' to stay, got '$left'" >&2
+  exit 1
+fi
+
+mkdir "$builds/.build/swiftpm-old"
+touch -t 202001010000 "$builds/.build/swiftpm-old"
+: >"$builds/Makefile"
+if /bin/bash "$root/scripts/ui-test-vm-clean-builds.sh" "$builds" test-package >"$builds/out" 2>&1 ||
+  [[ ! -d "$builds/.build/swiftpm-old" ]]; then
+  echo "FAIL: the VM build cleanup went on without knowing the Makefile's folders" >&2
+  exit 1
+fi
+echo "PASS: the VM build cleanup deletes only unused one-off folders"
+
 # Setup copies the first VM's files, so the stand-in needs them.
 mkdir -p "$pool/home/.tart/vms/uniterm-ui"
 for name in config.json disk.img nvram.bin; do
