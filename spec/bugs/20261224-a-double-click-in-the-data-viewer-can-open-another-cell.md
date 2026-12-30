@@ -1,8 +1,10 @@
 # A double-click in the data viewer can open another cell
 
-**Status:** open
+**Status:** fixed 2026-12-30
+**Fixed:** 2026-12-30
 **Observed:** 2026-12-24
-**Estimate:** small if fixed. One open decision: is this a bug at all?
+**Estimate:** small; no open design decisions. The fix follows the File Explorer: keep the cell of the first click, and
+open only when the second click is on the same cell. Whether to fix it at all is the user's call.
 
 ## Observed
 
@@ -54,3 +56,21 @@ The window is one double-click, at the moment rows move.
 The case that it is a bug: the user can read, or copy with the popover's button, a value from another row than the one
 they first clicked. The popover names the column and no row. In the File Explorer the project chose not to act on what
 moved under the pointer.
+
+## Fix on 2026-12-30
+
+The user chose to fix it, the way the File Explorer does.
+
+- `DataViewerApplet/DataViewerView.swift`: the table reports each press, and the view keeps the cell under the first
+  click by session, rows revision, source row, and column. The double action opens only that cell, and nothing
+  otherwise.
+- `DataViewerAppletTests/DataViewerDoubleClickTests.swift`, new: a sort, a filter, and a second click on another row
+  each open nothing. Both clicks on one cell open it, and so does a second click on the same row at the place a sort
+  moved it to.
+
+The tests call what the table calls for a press and for the double action, as the File Explorer's tests do. Three of
+them failed against the old behavior at those calls. A mouse event sent to the table in the package test process did
+not run AppKit's tracking, in six tries, so no package test proves that a real click reaches the calls. The harness of
+2026-12-28 that did was not kept. `DataViewerUITests` double-clicks real cells, and its two double-click tests pass.
+
+A double-click whose rows moved between its clicks now opens nothing.

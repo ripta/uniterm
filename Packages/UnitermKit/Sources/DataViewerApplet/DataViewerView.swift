@@ -51,8 +51,14 @@ struct NestedRequest {
 private final class DataTable: NSTableView {
   var onClick: (() -> Void)?
 
+  /// Gets the row and column under each press, -1 for none, and which click of a run it is.
+  var onPressBegan: ((Int, Int, Int) -> Void)?
+
   override func mouseDown(with event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
+
     onClick?()
+    onPressBegan?(row(at: point), column(at: point), event.clickCount)
     super.mouseDown(with: event)
   }
 }
@@ -199,6 +205,9 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     tableView.target = self
     tableView.doubleAction = #selector(cellDoubleClicked)
     (tableView as? DataTable)?.onClick = { [weak self] in self?.highlight = nil }
+    (tableView as? DataTable)?.onPressBegan = { [weak self] row, column, clicks in
+      self?.pressBegan(row: row, column: column, clicks: clicks)
+    }
 
     scrollView.documentView = tableView
     scrollView.contentView.postsBoundsChangedNotifications = true
@@ -1050,7 +1059,47 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
   }
 
   @objc private func cellDoubleClicked() {
-    openCell(row: tableView.clickedRow, column: tableView.clickedColumn)
+    openClicked(row: tableView.clickedRow, column: tableView.clickedColumn)
+  }
+
+  /// A cell by what it holds, not by where it shows: its session and that session's rows, its row
+  /// in the source, and its column.
+  private struct PressedCell: Equatable {
+    let session: ObjectIdentifier
+    let rowsRevision: Int
+    let sourceRow: Int
+    let column: NSUserInterfaceItemIdentifier
+  }
+
+  /// The cell under the first click of a run of clicks. Nil until a first click, and a first click
+  /// on no cell holds nil inside.
+  private var firstPressed: PressedCell??
+
+  private func pressedCell(row: Int, column: Int) -> PressedCell? {
+    guard let session, row >= 0, row < session.visibleCount, column >= 0,
+      column < tableView.numberOfColumns
+    else { return nil }
+
+    return PressedCell(
+      session: ObjectIdentifier(session), rowsRevision: session.rowsRevision,
+      sourceRow: session.selection.row(at: row), column: tableView.tableColumns[column].identifier)
+  }
+
+  /// Takes a press on the cell at a visible row and column, or on no cell for -1, before the table
+  /// tracks it.
+  func pressBegan(row: Int, column: Int, clicks: Int) {
+    if clicks == 1 { firstPressed = .some(pressedCell(row: row, column: column)) }
+  }
+
+  /// Opens the cell under the second click of a double-click.
+  ///
+  /// A sort, a filter, or rows that arrive between the two clicks can put another row under the
+  /// pointer, and AppKit does not compare the clicks. So this opens only the cell the first click
+  /// was on, and nothing otherwise.
+  func openClicked(row: Int, column: Int) {
+    if let first = firstPressed, first != pressedCell(row: row, column: column) { return }
+
+    openCell(row: row, column: column)
   }
 
   /// Opens the cell at a visible row and column. A nested cell opens as a table of its own. Text,
