@@ -149,9 +149,6 @@ final class FakeSession: TerminalSession {
     scrollback.map { TerminalScrollback(text: $0, commands: savedCommands) }
   }
 
-  /// The replay the fake engine could not show, when the engine was told to show none.
-  var undeliveredReplay: TerminalScrollback?
-
   /// What `captureFrame` gives, and how many times it was asked. A test sets `holdsFrames` to
   /// finish the requests itself, in any order.
   var frameResult: Result<TerminalFrame, TerminalFrameFailure> = .failure(.empty)
@@ -197,22 +194,12 @@ final class FakeEngine: TerminalEngine {
   /// The area each session was started for, in order.
   var areas: [TerminalArea] = []
 
-  /// When true, each session starts without its replay and hands it back, as the real engine does
-  /// when the replay file cannot be written.
-  var showsNoReplay = false
-
   func makeSession(
     launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy, area: TerminalArea
   ) throws -> any TerminalSession {
     if let failure { throw failure }
 
     let session = FakeSession(launch: launch)
-
-    if showsNoReplay {
-      session.undeliveredReplay = launch.replay
-      session.launch.replay = nil
-    }
-
     session.clipboardPolicies = [clipboardPolicy]
     sessions.append(session)
     areas.append(area)

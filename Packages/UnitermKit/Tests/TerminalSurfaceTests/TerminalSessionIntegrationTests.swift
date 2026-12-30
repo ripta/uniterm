@@ -478,11 +478,13 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     XCTAssertTrue(text.contains("SB:200:\n"))
   }
 
-  /// Catches a replay that loses shell integration, shows its text after the prompt, or leaks its
-  /// variables and file. The shell reports its directory with OSC 7, which only integration does.
-  /// The saved lines sit above the first prompt. The shell is a login shell, sees none of the
-  /// launcher's variables, and the file is gone.
-  func testAReplayShowsAboveThePromptAndKeepsShellIntegration() async throws {
+  /// Catches a restored tab whose new session's lines land above its saved output, a replay that
+  /// loses shell integration, and one that changes how the shell starts. The saved lines are first
+  /// on the screen. What `login` prints for the new session comes below them, then the prompt. The
+  /// shell reports its directory with OSC 7, which only integration does, and is a login shell.
+  ///
+  /// Cost: only a real `login` and a real shell show the order of their output on a real terminal.
+  func testAReplayShowsAboveTheNewSessionsOwnLinesAndKeepsShellIntegration() async throws {
     var directories: [String] = []
     let session = try startShell(replay: "EARLIER-ONE\nEARLIER-TWO\n")
     session.onEvent = { event in
@@ -495,74 +497,46 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     let lines = screen(session).split(separator: "\n", omittingEmptySubsequences: false)
     let saved = try XCTUnwrap(lines.firstIndex { $0.contains("EARLIER-TWO") }, "\(lines)")
     let prompt = try XCTUnwrap(lines.lastIndex { $0.contains("%") }, "\(lines)")
-    XCTAssertEqual(lines.firstIndex { $0.contains("EARLIER-ONE") }, saved - 1)
+
+    XCTAssertEqual(lines.firstIndex { $0.contains("EARLIER-ONE") }, 0, "\(lines)")
+    XCTAssertEqual(saved, 1, "\(lines)")
     XCTAssertLessThan(saved, prompt)
 
-    try run(
-      #"echo "V:${UNITERM_REPLAY_FILE-unset}:${UNITERM_REPLAY_SHELL-unset}:$0:""#, in: session)
-    try await waitUntil("the shell's report") {
-      self.screen(session).contains("V:unset:unset:-zsh:")
+    // `login` prints this line unless the account's home holds a .hushlogin file.
+    let hushed = FileManager.default.fileExists(
+      atPath: NSHomeDirectoryForUser(NSUserName()).map { $0 + "/.hushlogin" } ?? "")
+
+    if !hushed {
+      let login = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("Last login") }, "\(lines)")
+
+      XCTAssertGreaterThan(login, saved, "the new session's line is above the saved output")
+      XCTAssertLessThan(login, prompt)
     }
 
-    let left = try FileManager.default.contentsOfDirectory(atPath: engine.replayDirectory.path)
-    XCTAssertFalse(left.contains { $0.hasPrefix("replay-") }, "the replay file was kept: \(left)")
+    // libghostty starts the shell by its whole path with a login name, with or without a replay.
+    try run(#"echo "V:$0:""#, in: session)
+    try await waitUntil("the shell's report") { self.screen(session).contains("V:-/bin/zsh:") }
   }
 
-  /// Catches a shell that starts without its saved output and tells nobody. A plain file sits where
-  /// the replay folder goes, so the replay file cannot be written. The tab still opens, and the
-  /// session hands the output back for its owner to keep.
-  ///
-  /// Cost: only a real engine writes the replay file, so only it shows what a failed write leaves.
-  func testAReplayThatCannotBeWrittenIsHandedBackAndTheShellStillStarts() async throws {
-    let folder = engine.replayDirectory
-
-    try FileManager.default.createDirectory(
-      at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try? FileManager.default.removeItem(at: folder)
-    try Data("in the way".utf8).write(to: URL(fileURLWithPath: folder.path))
-
-    let session = try startShell(replay: "EARLIER-OUTPUT\n")
-
-    XCTAssertEqual(session.undeliveredReplay?.text, "EARLIER-OUTPUT\n")
-
-    try await waitUntil("an idle prompt") {
-      !session.isRunningSomething && self.screen(session).contains("%")
-    }
-
-    XCTAssertFalse(screen(session).contains("EARLIER-OUTPUT"))
-
-    let shown = try startShell()
-
-    XCTAssertNil(shown.undeliveredReplay, "a launch with no replay handed one back")
-  }
-
-  /// Catches a quit right after a launch that loses the saved output. The launcher has not printed it
-  /// yet, so the screen holds nothing. A start-up file of the launcher waits on a pipe, which stands
-  /// in for a slow start.
+  /// Catches a quit right after a launch that loses the saved output. The terminal may not have
+  /// been fed it yet, so the screen may hold nothing. Whether it has or not, the scrollback holds
+  /// the saved text and its command.
   func testOutputStillBeingReplayedIsStillTheScrollback() async throws {
-    let gate = sandbox.appending(path: "gate")
-    XCTAssertEqual(mkfifo(gate.path, 0o600), 0)
-
-    let wait = sandbox.appending(path: "wait.sh")
-    try Data("unset BASH_ENV\nread -r _ < '\(gate.path)'\n".utf8).write(to: wait)
-
     let replay = TerminalScrollback(
       text: "% false\nEARLIER\n",
       commands: [
         TerminalSavedCommand(
           prompt: 0, input: [2], output: 8, end: 16, exitCode: 3, nanoseconds: 1, line: "false")
       ])
-    let session = try startShell(restoring: replay, environment: ["BASH_ENV": wait.path])
+    let session = try startShell(restoring: replay)
 
     // A quit and a tab close read the commands too.
-    XCTAssertEqual(session.scrollbackWithCommands(), replay)
-    XCTAssertEqual(session.scrollbackText(), replay.text)
+    let atOnce = try XCTUnwrap(session.scrollbackWithCommands())
 
-    DispatchQueue.global().async {
-      let writer = FileHandle(forWritingAtPath: gate.path)
-      try? writer?.write(contentsOf: Data("go\n".utf8))
-      try? writer?.close()
-    }
+    XCTAssertTrue(atOnce.text.hasPrefix(replay.text), atOnce.text)
+    XCTAssertEqual(atOnce.commands.first?.exitCode, 3)
+    XCTAssertEqual(atOnce.commands.first?.line, "false")
+    XCTAssertEqual(session.scrollbackText()?.hasPrefix(replay.text), true)
 
     // Once the replay is shown, the scrollback is the terminal's own text again.
     try await waitUntil("the replay and a prompt") {

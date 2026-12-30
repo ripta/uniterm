@@ -446,63 +446,6 @@ final class TerminalScrollbackTests: XCTestCase {
     XCTAssertEqual(store.take(saved)?.text, "carried\n")
   }
 
-  /// Catches a restored tab that loses its earlier output for good when the session could not show
-  /// it, and a loss the user is never told of. The engine hands the replay back. The quit saves the
-  /// earlier output and then the new session's, with the new command's marks moved past the earlier
-  /// text, and the status bar warned once.
-  func testAReplayTheSessionCouldNotShowIsSavedAgainAheadOfTheNewOutput() async throws {
-    let id = try store.write(TerminalScrollback(text: "EARLIER-OUTPUT\n"))
-    let description = try TerminalDescription(
-      mode: .shell, tabs: [.init(workingDirectory: "/tmp", scrollback: id)]
-    ).appletDescription()
-
-    let engine = FakeEngine()
-    engine.showsNoReplay = true
-
-    let applet = try await restore(description, engine: engine)
-
-    XCTAssertEqual(engine.sessions.count, 1)
-    XCTAssertEqual(files(), [], "the restore left the saved file")
-
-    engine.sessions[0].scrollback = "% new\n"
-    engine.sessions[0].savedCommands = [TerminalSavedCommand(prompt: 0, end: 6)]
-
-    applet.willQuit()
-
-    let saved = try XCTUnwrap(TerminalDescription.decode(applet.describe()).tabs[0].scrollback)
-    let kept = try XCTUnwrap(store.take(saved))
-
-    XCTAssertEqual(kept.text, "EARLIER-OUTPUT\n% new\n")
-    XCTAssertEqual(kept.commands, [TerminalSavedCommand(prompt: 15, end: 21)])
-
-    let warnings = try XCTUnwrap(hosts.last).posts.filter { $0.level == .warning }
-
-    XCTAssertEqual(warnings.map(\.text), [TerminalApplet.undeliveredReplayNotice])
-  }
-
-  /// Catches a join that leaves the later commands' marks where they were, or lets the earlier
-  /// text's last command claim the later rows. The later marks move by the earlier text's bytes,
-  /// counted after its last line is ended.
-  func testOutputFollowedByLaterOutputMovesTheLaterMarks() {
-    let earlier = TerminalScrollback(
-      text: "% é\nout",
-      commands: [TerminalSavedCommand(prompt: 0, input: [2, 4], output: 5, end: 8)])
-    let later = TerminalScrollback(
-      text: "% ls\na\n",
-      commands: [TerminalSavedCommand(prompt: 0, input: [2, 4], output: 5, end: 7, release: 7)])
-
-    let joined = earlier.followed(by: later)
-
-    XCTAssertEqual(joined.text, "% é\nout\n% ls\na\n")
-    XCTAssertEqual(
-      joined.commands,
-      [
-        TerminalSavedCommand(prompt: 0, input: [2, 4], output: 5, end: 8, release: 9),
-        TerminalSavedCommand(prompt: 9, input: [11, 13], output: 14, end: 16, release: 16),
-      ])
-    XCTAssertTrue(joined.commandsFitText)
-  }
-
   /// Catches a restore build that reads the scrollback file on the main thread. The registered step
   /// reads the file and leaves it on disk. The file is then deleted by hand, so a build that read
   /// it again would find nothing. The text still reaches the shell. This shows where the read

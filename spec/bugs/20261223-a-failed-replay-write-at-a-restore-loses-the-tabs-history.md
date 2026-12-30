@@ -86,3 +86,10 @@ replay folder goes.
 
 Checked in the test VM: 454 terminal package tests in the classes the change reaches, and `TerminalUITests`,
 `TabsUITests`, and `CommandMarksUITests`, 37 tests. No test restarts a session in a tab that still holds the text.
+
+## Superseded the same day
+
+The fix of [the stacked "Last login" lines](20261223-a-restored-terminal-tab-gains-a-last-login-line-at-each-relaunch.md)
+removed the replay file and its launcher. The saved output now goes to libghostty with the surface, so there is no
+file whose write can fail. The `undeliveredReplay` report, the join at a quit, and the status bar warning described
+above were removed with it, since nothing could raise them. This bug stays fixed, by the removal of its cause.

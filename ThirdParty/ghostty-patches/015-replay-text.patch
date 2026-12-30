@@ -1,0 +1,131 @@
+diff --git i/include/ghostty.h w/include/ghostty.h
+--- i/include/ghostty.h
++++ w/include/ghostty.h
+@@ -554,6 +554,11 @@ typedef struct {
+   // reaches the child's environment. It is forgotten at the replay's end, or at the first mark
+   // without it.
+   const char* replay_nonce;
++  // The saved output itself, or null. It is terminal output, never input to the child.
++  // libghostty feeds it to the terminal after the child has started and before it reads the
++  // child's first byte, so whatever the child writes first comes after it. Its lines end with
++  // CR LF. The pointer need only outlive the call that makes the surface.
++  const char* replay_text;
+ } ghostty_surface_config_s;
+ 
+ // The options of ghostty_init_with_options. Every field may be zero.
+diff --git i/src/Surface.zig w/src/Surface.zig
+--- i/src/Surface.zig
++++ w/src/Surface.zig
+@@ -515,6 +515,7 @@ pub fn init(
+         c.@"working-directory" = config_original.@"working-directory";
+         c._fallback_directory = config_original._fallback_directory;
+         c._replay_nonce = config_original._replay_nonce;
++        c._replay_text = config_original._replay_text;
+         break :config c;
+     } else config_original;
+ 
+diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
+--- i/src/apprt/embedded.zig
++++ w/src/apprt/embedded.zig
+@@ -522,6 +522,9 @@ pub const Surface = struct {
+ 
+         /// The nonce on the marks of the saved output the command shows first. See the header.
+         replay_nonce: ?[*:0]const u8 = null,
++
++        /// The saved output the terminal shows before the child's own. See the header.
++        replay_text: ?[*:0]const u8 = null,
+     };
+ 
+     pub fn init(self: *Surface, app: *App, opts: Options) !void {
+@@ -605,6 +608,9 @@ pub const Surface = struct {
+         // Termio reads the nonce as it starts, so the pointer need only outlive this call.
+         if (opts.replay_nonce) |c_nonce| config._replay_nonce = std.mem.sliceTo(c_nonce, 0);
+ 
++        // Termio copies the text as it starts, so this pointer need only outlive this call too.
++        if (opts.replay_text) |c_text| config._replay_text = std.mem.sliceTo(c_text, 0);
++
+         // If we have a command from the options then we set it.
+         if (opts.command) |c_command| {
+             const cmd = std.mem.sliceTo(c_command, 0);
+diff --git i/src/config/Config.zig w/src/config/Config.zig
+--- i/src/config/Config.zig
++++ w/src/config/Config.zig
+@@ -4048,6 +4048,10 @@ _fallback_directory: ?[]const u8 = null,
+ /// terminal.Commands.Filter. It is borrowed, as the fallback directory is.
+ _replay_nonce: ?[]const u8 = null,
+ 
++/// The saved output the terminal shows before the child's own. Termio copies it as it starts.
++/// It is borrowed, as the nonce is.
++_replay_text: ?[]const u8 = null,
++
+ pub fn deinit(self: *Config) void {
+     if (self._arena) |arena| arena.deinit();
+     self.* = undefined;
+diff --git i/src/termio/Exec.zig w/src/termio/Exec.zig
+--- i/src/termio/Exec.zig
++++ w/src/termio/Exec.zig
+@@ -1490,6 +1490,9 @@ pub const ReadThread = struct {
+             return;
+         }
+ 
++        // Saved output goes to the terminal before the first byte the child wrote.
++        io.processReplay();
++
+         // Shared pipeline
+         var pipeline: Pipeline = .{};
+ 
+diff --git i/src/termio/Termio.zig w/src/termio/Termio.zig
+--- i/src/termio/Termio.zig
++++ w/src/termio/Termio.zig
+@@ -77,6 +77,10 @@ last_cursor_reset: ?std.Io.Timestamp = null,
+ /// to keep track of any state or if its already been freed.
+ thread_enter_state: ?*ThreadEnterState = null,
+ 
++/// The saved output to show before the child's own, until the read thread has fed it to the
++/// terminal. Owned.
++replay_text: ?[]u8 = null,
++
+ /// The state we need to keep around only until we enter the IO
+ /// thread. Then we can throw it all away.
+ const ThreadEnterState = struct {
+@@ -339,6 +343,12 @@ pub fn init(self: *Termio, alloc: Allocator, opts: termio.Options) !void {
+         alloc,
+         opts.full_config,
+     );
++    errdefer if (thread_enter_state) |v| v.destroy();
++
++    const replay_text: ?[]u8 = if (opts.full_config._replay_text) |text|
++        try alloc.dupe(u8, text)
++    else
++        null;
+ 
+     self.* = .{
+         .alloc = alloc,
+@@ -356,6 +366,7 @@ pub fn init(self: *Termio, alloc: Allocator, opts: termio.Options) !void {
+             .handler = handler,
+         }),
+         .thread_enter_state = thread_enter_state,
++        .replay_text = replay_text,
+     };
+ }
+ 
+@@ -370,6 +381,19 @@ pub fn deinit(self: *Termio) void {
+ 
+     // Clear any initial state if we have it
+     if (self.thread_enter_state) |v| v.destroy();
++
++    if (self.replay_text) |v| self.alloc.free(v);
++}
++
++/// Feeds the saved output to the terminal, once. The read thread calls this before it reads the
++/// child's first byte, so the child's own first lines come after the saved output. The child has
++/// started by then, and what it wrote waits in the pty.
++pub fn processReplay(self: *Termio) void {
++    const text = self.replay_text orelse return;
++    self.replay_text = null;
++    defer self.alloc.free(text);
++
++    self.processOutput(text);
+ }
+ 
+ pub fn threadEnter(

@@ -47,10 +47,6 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   /// stands for the scrollback until then, so a quit or a close right after a launch keeps it.
   private var unshownReplay: TerminalScrollback?
 
-  /// The output the launch asked for and the engine could not hand to the child. The engine sets
-  /// it as the session starts.
-  var undeliveredReplay: TerminalScrollback?
-
   /// A counter that increments each time a session starts in this view. It identifies the session
   /// instance for authority checks.
   private var sessionGeneration: UInt64 = 0
@@ -96,12 +92,12 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   /// The child starts on the grid that fits `area`. An empty area leaves the first grid to
   /// libghostty.
   ///
-  /// `replayNonce` is the nonce on the marks of the replay that `shellCommand` prints, which is
-  /// `launch.replay`.
+  /// `replay` is `launch.replay` as the terminal is fed it, with the nonce on its marks. libghostty
+  /// shows it before the child's first output.
   init(
     app: ghostty_app_t, launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy,
     area: TerminalArea, pasteboard: NSPasteboard, copier: TerminalCommandCopier,
-    shellCommand: String? = nil, replayNonce: String? = nil,
+    shellCommand: String? = nil, replay: (text: String, nonce: String)? = nil,
     baseEnvironment: BaseEnvironment? = nil, registrar: (any ChildRegistrar)? = nil
   ) throws {
     self.clipboardPolicy = clipboardPolicy
@@ -156,8 +152,9 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
       config.command = UnsafePointer(copy(shellCommand))
     }
 
-    if let replayNonce {
-      config.replay_nonce = UnsafePointer(copy(replayNonce))
+    if let replay {
+      config.replay_nonce = UnsafePointer(copy(replay.nonce))
+      config.replay_text = UnsafePointer(copy(replay.text))
       unshownReplay = launch.replay
     }
 

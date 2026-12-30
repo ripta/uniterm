@@ -1,9 +1,10 @@
 # A restored terminal tab gains one more "Last login" line at each relaunch
 
-**Status:** open
+**Status:** fixed 2026-12-29
+**Fixed:** 2026-12-29
 **Observed:** 2026-12-23
-**Estimate:** small to medium, by the option chosen. Open decisions: is this a bug at all, and if so, which lines a
-restored tab shows.
+**Estimate:** medium; no open design decisions. The user chose: the tab comes back with its earlier output already
+there, and the new session's own lines follow it. Hiding the message of the day was ruled out.
 
 ## Observed
 
@@ -66,3 +67,27 @@ older history.
 `login` prints the line before the launcher runs, and libghostty starts `login`. So hiding or moving the line may
 need a Ghostty patch. The launcher erasing the screen before it prints might also work, and might erase a message of
 the day with it. Neither was tried.
+
+## Fix, 2026-12-29
+
+A restored tab's saved output is now on the terminal before anything the new session writes. So `login`'s "Last
+login" line and the message of the day come below the earlier output, in order, and each relaunch adds its line at the
+bottom of the history.
+
+- `ThirdParty/ghostty-patches/015-replay-text.patch` adds `replay_text` to the surface config. libghostty copies it,
+  and its read thread feeds it to the terminal before it reads the child's first byte.
+- `GhosttyTerminalEngine.makeSession` hands the composed text over with the surface. `ScrollbackReplay.compose` ends
+  each line with a return and a line feed, since the text no longer goes through a pty.
+- The launcher scripts and the replay files are gone, with their code in `ScrollbackReplay.swift`. The shell starts
+  the way it does in a new tab. An engine removes the `replay` folder an earlier build left in the config folder.
+- The new session's login lines belong to no command. They are listed as a stretch with no prompt and no result, as
+  rows after a replay already were for a shell with no marks.
+
+Checked in the test VM: `testAReplayShowsAboveTheNewSessionsOwnLinesAndKeepsShellIntegration` failed on the old code
+with "Last login" on the first row, and passes. All 544 tests of the terminal applet and terminal surface test
+targets, `make test-ghostty-patches`, and `TerminalUITests`, `TabsUITests`, and `CommandMarksUITests` passed.
+`make ghostty-offline-check` was not run.
+
+Not done: saved output is still plain text. Ghostty's source has a `src/terminal/snapshot` module that encodes a whole
+terminal, colors included. The library uniterm embeds does not expose it. Using it would change the saved format and
+is a design of its own.

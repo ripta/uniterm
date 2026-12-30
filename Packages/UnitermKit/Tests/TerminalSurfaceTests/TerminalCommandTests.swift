@@ -766,7 +766,11 @@ final class TerminalCommandTests: XCTestCase {
 
     XCTAssertEqual(shown.exitCode, 0)
     XCTAssertEqual(try text(.output, of: shown.number, in: session), "fake forged\n")
-    XCTAssertEqual(session.commands()?.visible.map(\.result.exitCode), [3, 0, nil])
+    // The restored command, the new session's login lines, which belong to no command, the cat, and
+    // the prompt.
+    XCTAssertEqual(session.commands()?.visible.map(\.result.exitCode), [3, nil, 0, nil])
+    XCTAssertEqual(
+      session.commands()?.visible.map(\.state), [.finished, .prompt, .finished, .prompt])
   }
 
   /// Catches a replay that switches the token filter on for a shell that never sends the token. zsh
@@ -880,13 +884,9 @@ final class TerminalCommandTests: XCTestCase {
         prepared, nonce: "0123456789abcdef0123456789abcdef")
       let composing = start.duration(to: .now)
 
-      start = .now
-      _ = try ScrollbackReplay.writeReplayFile(composed, in: sandbox.appending(path: "timed"))
-      let writing = start.duration(to: .now)
-
-      slowest = max(slowest, preparing + composing + writing)
+      slowest = max(slowest, preparing + composing)
       print(
-        "restore cost: \(label): prepared \(preparing), compose \(composing), write \(writing), "
+        "restore cost: \(label): prepared \(preparing), compose \(composing), "
           + "\(composed.utf8.count) bytes")
     }
 

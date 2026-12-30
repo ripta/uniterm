@@ -2,9 +2,8 @@ import XCTest
 
 @testable import TerminalSurface
 
-/// The text a new tab shows again, and the launchers that show it. The integration test proves a
-/// real shell shows it. These cover what it cannot set up: hostile text, the size limit, every
-/// shell name, and paths that cannot be quoted.
+/// The text a new tab shows again, as the terminal is fed it. The integration test proves a real
+/// terminal shows it. These cover what it cannot set up: hostile text and the size limit.
 final class ScrollbackReplayTests: XCTestCase {
   private var sandbox: URL!
 
@@ -132,9 +131,9 @@ final class ScrollbackReplayTests: XCTestCase {
     let z = ";replay=n\u{07}"
     XCTAssertEqual(
       composed,
-      "\(a)A\(z)$ \(a)B\(z)x\n\(a)P;k=s\(z)> \(a)B\(z)y\n"
-        + "\(a)C;cmdline_url=a%3Bb%25%0A%C3%A9\(z)out\n\(a)D;2;duration=5\(z)"
-        + "\(a)P;replay_detach=n\u{07}hi\n\(a)A\(z)$ \n\(a)D\(z)"
+      "\(a)A\(z)$ \(a)B\(z)x\r\n\(a)P;k=s\(z)> \(a)B\(z)y\r\n"
+        + "\(a)C;cmdline_url=a%3Bb%25%0A%C3%A9\(z)out\r\n\(a)D;2;duration=5\(z)"
+        + "\(a)P;replay_detach=n\u{07}hi\r\n\(a)A\(z)$ \r\n\(a)D\(z)"
         + "\(a)P;replay_done=n\u{07}")
   }
 
@@ -144,7 +143,8 @@ final class ScrollbackReplayTests: XCTestCase {
 
     let composed = ScrollbackReplay.compose(TerminalScrollback(text: text), nonce: "n")
 
-    XCTAssertEqual(composed, "\(text)\u{1B}]133;P;replay_done=n\u{07}")
+    XCTAssertEqual(
+      composed, "]133;D;0\r\n\\e]133;A\\a\r\n\u{1B}]133;P;replay_done=n\u{07}")
   }
 
   /// Catches a replay that marks commands which do not fit the text. Any doubt gives plain text,
@@ -168,8 +168,31 @@ final class ScrollbackReplayTests: XCTestCase {
       XCTAssertFalse(scrollback.commandsFitText, "\(commands)")
       XCTAssertEqual(
         ScrollbackReplay.compose(scrollback, nonce: "n"),
-        "\(text)\u{1B}]133;P;replay_done=n\u{07}", "\(commands)")
+        "é\r\n$ a\r\nout\r\n\u{1B}]133;P;replay_done=n\u{07}", "\(commands)")
     }
+  }
+
+  /// Catches saved lines that stair-step across the screen. The terminal is fed the text itself,
+  /// with no pty to turn a line feed into a return and a line feed, so each line ends with both.
+  func testEachLineEndsWithAReturnAndALineFeed() {
+    let composed = ScrollbackReplay.compose(TerminalScrollback(text: "one\ntwo\n"), nonce: "n")
+
+    XCTAssertEqual(composed, "one\r\ntwo\r\n\u{1B}]133;P;replay_done=n\u{07}")
+  }
+
+  /// Catches the launcher scripts of an earlier build staying in the config folder for good. The
+  /// folder goes whole, and a config folder that never had one is left as it is.
+  func testTheOldLauncherFolderIsRemoved() throws {
+    let old = sandbox.appending(path: "replay", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+    try Data("#!/bin/bash\n".utf8).write(to: old.appending(path: "zsh"))
+    try Data("kept\n".utf8).write(to: sandbox.appending(path: "ghostty.conf"))
+
+    ScrollbackReplay.removeOldLaunchers(in: sandbox)
+    ScrollbackReplay.removeOldLaunchers(in: sandbox)
+
+    XCTAssertEqual(
+      try FileManager.default.contentsOfDirectory(atPath: sandbox.path), ["ghostty.conf"])
   }
 
   /// Catches a command line that makes its mark too long for libghostty, which drops such a mark
@@ -187,108 +210,5 @@ final class ScrollbackReplayTests: XCTestCase {
     )
     XCTAssertTrue(
       ScrollbackReplay.compose(scrollback(fits), nonce: "n").contains("cmdline_url=\(fits);"))
-  }
-
-  /// Catches a launcher whose name would turn on the wrong shell integration. Each shell that
-  /// libghostty integrates gets its own name. Apple's `/bin/bash`, which libghostty skips, and any
-  /// other shell get a name that matches none.
-  func testLauncherNamesFollowTheShell() {
-    XCTAssertEqual(ScrollbackReplay.launcherName(forShell: "/bin/zsh"), "zsh")
-    XCTAssertEqual(ScrollbackReplay.launcherName(forShell: "/opt/homebrew/bin/fish"), "fish")
-    XCTAssertEqual(ScrollbackReplay.launcherName(forShell: "/opt/homebrew/bin/bash"), "bash")
-    XCTAssertEqual(ScrollbackReplay.launcherName(forShell: "/usr/local/bin/nu"), "nu")
-    XCTAssertEqual(ScrollbackReplay.launcherName(forShell: "/bin/bash"), "login-shell")
-    XCTAssertEqual(ScrollbackReplay.launcherName(forShell: "/bin/tcsh"), "login-shell")
-    XCTAssertEqual(ScrollbackReplay.launcherName(forShell: "/bin/sh"), "login-shell")
-  }
-
-  /// Catches a path that bash would expand inside libghostty's `exec -l "…"`. A space is safe in
-  /// double quotes. A quote, a backslash, a dollar sign, or a backtick is refused.
-  func testTheCommandQuotesSafePathsAndRefusesOthers() {
-    XCTAssertEqual(
-      ScrollbackReplay.command(launcher: URL(fileURLWithPath: "/Users/a/Application Support/zsh")),
-      "\"/Users/a/Application Support/zsh\"")
-
-    for bad in ["/a\"b/zsh", "/a\\b/zsh", "/a$HOME/zsh", "/a`id`/zsh"] {
-      XCTAssertNil(ScrollbackReplay.command(launcher: URL(fileURLWithPath: bad)), bad)
-    }
-  }
-
-  /// Catches launchers that cannot run, or that other users could read or change.
-  func testLaunchersAreExecutableAndPrivate() throws {
-    try ScrollbackReplay.installLaunchers(in: sandbox)
-
-    for name in ScrollbackReplay.launcherNames {
-      let path = sandbox.appending(path: name).path
-      XCTAssertTrue(FileManager.default.isExecutableFile(atPath: path), name)
-      XCTAssertEqual(try permissions(path), 0o700, name)
-      XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), ScrollbackReplay.script)
-    }
-
-    XCTAssertEqual(try permissions(sandbox.path), 0o700)
-  }
-
-  /// Catches saved output that other users could read.
-  func testReplayFilesArePrivate() throws {
-    let file = try ScrollbackReplay.writeReplayFile("secret\n", in: sandbox)
-
-    XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "secret\n")
-    XCTAssertEqual(try permissions(file.path), 0o600)
-  }
-
-  /// Catches replay files that pile up after sessions that never started, and a sweep that takes a
-  /// file a launch is about to show. Launchers are never swept.
-  func testOnlyStaleReplayFilesAreRemoved() throws {
-    try ScrollbackReplay.installLaunchers(in: sandbox)
-    let old = try ScrollbackReplay.writeReplayFile("old\n", in: sandbox)
-    let fresh = try ScrollbackReplay.writeReplayFile("fresh\n", in: sandbox)
-    try FileManager.default.setAttributes(
-      [.modificationDate: Date().addingTimeInterval(-ScrollbackReplay.staleAge - 60)],
-      ofItemAtPath: old.path)
-
-    ScrollbackReplay.removeStaleFiles(in: sandbox)
-
-    XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
-    XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.path))
-    XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.appending(path: "zsh").path))
-  }
-
-  /// Catches a launcher that leaves its variables for the shell, keeps the file, loses the shell's
-  /// arguments, or starts a shell that is not a login shell. A stand-in shell reports what it got.
-  func testTheLauncherShowsTheFileThenStartsTheShell() throws {
-    try ScrollbackReplay.installLaunchers(in: sandbox)
-    let file = try ScrollbackReplay.writeReplayFile("EARLIER-OUTPUT\n", in: sandbox)
-
-    let shell = sandbox.appending(path: "fake-shell")
-    try """
-    #!/bin/sh
-    echo "ARGS:$*"
-    echo "FILE:${UNITERM_REPLAY_FILE-unset}:SHELL:${UNITERM_REPLAY_SHELL-unset}"
-
-    """.write(to: shell, atomically: true, encoding: .utf8)
-    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shell.path)
-
-    let process = Process()
-    let output = Pipe()
-    process.executableURL = sandbox.appending(path: "zsh")
-    process.arguments = ["--posix", "-i"]
-    process.environment = [
-      "PATH": "/usr/bin:/bin",
-      ScrollbackReplay.fileVariable: file.path,
-      ScrollbackReplay.shellVariable: shell.path,
-    ]
-    process.standardOutput = output
-    try process.run()
-    process.waitUntilExit()
-
-    let printed = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-
-    XCTAssertEqual(printed, "EARLIER-OUTPUT\nARGS:--posix -i\nFILE:unset:SHELL:unset\n")
-    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "the launcher kept the file")
-  }
-
-  private func permissions(_ path: String) throws -> Int {
-    let attributes = try FileManager.default.attributesOfItem(atPath: path)
-    return (attributes[.posixPermissions] as? NSNumber)?.intValue ?? -1
   }
 }

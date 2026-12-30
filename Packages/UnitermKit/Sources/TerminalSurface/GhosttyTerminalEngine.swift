@@ -132,7 +132,6 @@ enum GhosttyGlobal {
 /// config goes in a per-instance file because libghostty reads config only from a file path.
 @MainActor
 public final class GhosttyTerminalEngine: TerminalEngine {
-  private let logger = Logger(subsystem: "dev.uniterm.app", category: "terminal")
   private let store: TerminalConfigStore
   private let pasteboard: NSPasteboard
 
@@ -148,9 +147,9 @@ public final class GhosttyTerminalEngine: TerminalEngine {
   private let scriptAddress: String?
   private let registrar: (any ChildRegistrar)?
 
-  /// True once this instance has written the replay launchers. A later uniterm build may change
-  /// them, so each instance writes them once before its first replay.
-  private var launchersInstalled = false
+  /// True once this instance has removed the launcher folder an earlier build left in the config
+  /// directory. The check runs before the first session.
+  private var removedOldLaunchers = false
 
   /// The shell every tab runs, new or restored. It is chosen once, as the engine starts.
   private let shell: String
@@ -262,82 +261,35 @@ public final class GhosttyTerminalEngine: TerminalEngine {
       launch.environment, paneCommandDirectory: paneCommandDirectory, inheritedPath: basePath,
       scriptAddress: scriptAddress)
 
-    let wanted = launch.program == nil ? launch.replay.flatMap { ScrollbackText.prepared($0) } : nil
-    let replay = wanted.flatMap(prepareReplay)
-
-    if let replay {
-      launch.environment.merge(replay.environment) { $1 }
+    if !removedOldLaunchers {
+      ScrollbackReplay.removeOldLaunchers(in: store.directory)
+      removedOldLaunchers = true
     }
 
-    launch.replay = replay?.scrollback
+    // The saved output goes to libghostty with the surface, which shows it before anything the
+    // child writes. The nonce on its marks goes the same way. Neither reaches the child.
+    let saved = launch.program == nil ? launch.replay.flatMap { ScrollbackText.prepared($0) } : nil
+    let replay = saved.map { scrollback in
+      let nonce = makeReplayNonce()
 
-    let view: GhosttySurfaceView
-    do {
-      view = try GhosttySurfaceView(
-        app: app, launch: launch, clipboardPolicy: clipboardPolicy, area: area,
-        pasteboard: pasteboard, copier: copier,
-        shellCommand: replay?.command ?? ShellPick.command(path: shell),
-        replayNonce: replay?.nonce, baseEnvironment: childBase, registrar: registrar)
-    } catch {
-      if let file = replay?.file { try? FileManager.default.removeItem(at: file) }
-      throw error
+      return (text: ScrollbackReplay.compose(scrollback, nonce: nonce), nonce: nonce)
     }
 
-    // The shell started without the output it was to show. The session says so, and the owner
-    // keeps the text.
-    if replay == nil { view.undeliveredReplay = wanted }
+    launch.replay = saved
+
+    let view = try GhosttySurfaceView(
+      app: app, launch: launch, clipboardPolicy: clipboardPolicy, area: area,
+      pasteboard: pasteboard, copier: copier, shellCommand: ShellPick.command(path: shell),
+      replay: replay, baseEnvironment: childBase, registrar: registrar)
 
     sessions.add(view)
     return view
-  }
-
-  /// Where the replay launchers and the files they show live, inside the config directory.
-  var replayDirectory: URL {
-    store.directory.appending(path: "replay", directoryHint: .isDirectory)
   }
 
   /// Makes the nonce of one replay's marks, 32 lowercase hex digits. A test sets it to know what to
   /// look for.
   var makeReplayNonce: () -> String = {
     (0..<16).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
-  }
-
-  /// Writes the launch's prepared output and picks the launcher that shows it. Nil when the files
-  /// cannot be written. The shell then starts without it, since saved output is never worth a tab
-  /// that fails to open.
-  private func prepareReplay(_ scrollback: TerminalScrollback) -> (
-    command: String, environment: [String: String], file: URL, nonce: String,
-    scrollback: TerminalScrollback
-  )? {
-    let launcher = replayDirectory.appending(path: ScrollbackReplay.launcherName(forShell: shell))
-
-    guard let command = ScrollbackReplay.command(launcher: launcher) else {
-      logger.warning("the replay folder's path cannot be quoted, so no output is shown")
-      return nil
-    }
-
-    do {
-      if !launchersInstalled {
-        ScrollbackReplay.removeStaleFiles(in: replayDirectory)
-        try ScrollbackReplay.installLaunchers(in: replayDirectory)
-        launchersInstalled = true
-      }
-
-      // The nonce reaches libghostty in the surface's config, and the marks in the file that the
-      // launcher deletes before it becomes the shell. No environment holds it.
-      let nonce = makeReplayNonce()
-      let file = try ScrollbackReplay.writeReplayFile(
-        ScrollbackReplay.compose(scrollback, nonce: nonce), in: replayDirectory)
-
-      return (
-        command,
-        [ScrollbackReplay.fileVariable: file.path, ScrollbackReplay.shellVariable: shell],
-        file, nonce, scrollback
-      )
-    } catch {
-      logger.error("the saved output was not written: \(String(describing: error))")
-      return nil
-    }
   }
 
   /// libghostty points `GHOSTTY_BIN_DIR` at the host executable's directory and appends that

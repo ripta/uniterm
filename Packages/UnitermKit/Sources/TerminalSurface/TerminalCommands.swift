@@ -161,36 +161,6 @@ public struct TerminalScrollback: Sendable, Equatable {
     self.commands = commands
   }
 
-  /// This output followed by `later`, with each of `later`'s commands moved past this text. This
-  /// text ends its last line first, so a prompt of `later` still starts a line. This text's last
-  /// command gives up the rows after it, which are `later`'s.
-  public func followed(by later: TerminalScrollback) -> TerminalScrollback {
-    var text = self.text
-
-    if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
-
-    let shift = text.utf8.count
-    var earlier = commands
-
-    if let last = earlier.indices.last, earlier[last].release == nil {
-      earlier[last].release = shift
-    }
-
-    let moved = later.commands.map { command in
-      var command = command
-
-      command.prompt += shift
-      command.input = command.input.map { $0 + shift }
-      command.output = command.output.map { $0 + shift }
-      command.end += shift
-      command.release = command.release.map { $0 + shift }
-
-      return command
-    }
-
-    return TerminalScrollback(text: text + later.text, commands: earlier + moved)
-  }
-
   /// True when the commands fit the text: in order, not overlapping, each offset inside the text
   /// and between two characters, and each prompt at the start of a line. A replay marks nothing
   /// otherwise, since a mark in a wrong place gives a wrong result.

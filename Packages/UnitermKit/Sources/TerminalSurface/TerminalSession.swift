@@ -326,11 +326,6 @@ public protocol TerminalSession: AnyObject {
   /// the alternate screen's text. It walks the whole scrollback.
   func scrollbackWithCommands() -> TerminalScrollback?
 
-  /// The earlier output the launch asked the session to show, when the session started without
-  /// it, such as when its replay file could not be written. Nil when the output was shown, or none
-  /// was asked for. The session's scrollback never holds it, so the owner keeps it.
-  var undeliveredReplay: TerminalScrollback? { get }
-
   /// The shell commands in view and their results. It reads only the rows in view, so its cost does
   /// not grow with the scrollback. Nil when the session cannot tell, or is closed.
   func commands() -> TerminalCommands?
@@ -392,9 +387,6 @@ public protocol TerminalSession: AnyObject {
 
 extension TerminalSession {
   public func reportNotificationDrops() {}
-
-  /// A session that takes no replay has none to hand back.
-  public var undeliveredReplay: TerminalScrollback? { nil }
 
   /// A session that knows no commands keeps its text.
   public func scrollbackWithCommands() -> TerminalScrollback? {
