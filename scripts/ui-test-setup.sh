@@ -4,8 +4,9 @@
 #
 # Usage: ui-test-setup.sh [vm|host]
 #
-# With no argument it asks, so it needs a terminal. For vm it installs Tart when it is missing, then
-# gets a VM from the first of these that works:
+# With no argument it asks, so it needs a terminal. For vm it installs Tart when it is missing, with
+# Homebrew, or from the release tart.pin names when Homebrew will not install it. It then gets a VM
+# from the first of these that works:
 #   1. the VM that is already here
 #   2. a clone of a uniterm-ci VM in any account on this machine, which shares its disk blocks
 #   3. a new VM, from a plain macOS image and an Xcode archive from Apple
@@ -31,6 +32,8 @@ export PATH="$PATH:${UNITERM_HOMEBREW_BIN:-/opt/homebrew/bin}"
 
 # shellcheck source=scripts/ui-test-vm-pool.sh
 source "$root/scripts/ui-test-vm-pool.sh"
+export PATH="$PATH:$ui_test_tart_dir/bin"
+tart_pin="${UNITERM_TART_PIN:-$root/tart.pin}"
 vm="$ui_test_first_vm"
 building="$vm-setup"
 
@@ -99,7 +102,52 @@ install_tart() {
     brew trust --formula openai/tools/softnet
   fi
 
-  brew install openai/tools/tart || die "Homebrew could not install Tart. Its message is above. Fix that, then run this again."
+  if brew install openai/tools/tart; then
+    return
+  fi
+
+  echo "Homebrew could not install Tart. Its message is above. Installing the Tart release from tart.pin instead."
+  download_tart
+}
+
+# Homebrew refuses Tart on a Mac whose Xcode is older than it accepts, and the build pins its Xcode. So
+# this installs the release tart.pin names under the user's home, and checks its hash first.
+download_tart() {
+  local version url expected actual scratch release
+  version="$(sed -n 's/^TART_VERSION=//p' "$tart_pin")"
+  url="$(sed -n 's/^TART_URL=//p' "$tart_pin")"
+  expected="$(sed -n 's/^TART_SHA256=//p' "$tart_pin")"
+  [[ -n "$version" && -n "$url" && -n "$expected" ]] || die "$tart_pin does not name a Tart version, URL, and hash."
+
+  scratch="$(mktemp -d)"
+  if ! curl --fail --silent --show-error --location --output "$scratch/tart.tar.gz" "$url"; then
+    rm -rf "$scratch"
+    die "could not download Tart $version from $url."
+  fi
+
+  actual="$(shasum -a 256 "$scratch/tart.tar.gz" | awk '{ print $1 }')"
+  if [[ "$actual" != "$expected" ]]; then
+    rm -rf "$scratch"
+    die "the Tart $version download hashes to $actual, but tart.pin expects $expected. Nothing was installed."
+  fi
+
+  mkdir -p "$scratch/release"
+  tar -xzf "$scratch/tart.tar.gz" -C "$scratch/release"
+  if [[ ! -x "$scratch/release/tart.app/Contents/MacOS/tart" ]]; then
+    rm -rf "$scratch"
+    die "the Tart $version archive holds no tart.app."
+  fi
+
+  release="$ui_test_tart_dir/$version"
+  mkdir -p "$ui_test_tart_dir/bin"
+  rm -rf "$release"
+  mv "$scratch/release" "$release"
+  rm -rf "$scratch"
+
+  printf '#!/bin/bash\nexec "%s" "$@"\n' "$release/tart.app/Contents/MacOS/tart" >"$ui_test_tart_dir/bin/tart.new"
+  chmod +x "$ui_test_tart_dir/bin/tart.new"
+  mv "$ui_test_tart_dir/bin/tart.new" "$ui_test_tart_dir/bin/tart"
+  echo "Installed Tart $version in $ui_test_tart_dir."
 }
 
 # Prints the folder of a stopped uniterm-ci VM this user can read, on the same volume as this user's

@@ -1,0 +1,6 @@
+# The Tart release that scripts/ui-test-setup.sh installs itself on a Mac where Homebrew will not
+# install Tart. Bump the three lines together.
+TART_VERSION=2.43.0
+TART_URL=https://github.com/openai/tart/releases/download/2.43.0/tart.tar.gz
+# The sha256 of that archive.
+TART_SHA256=5816bc7d7c292bea1255a0f6a394d3765b07fe776ed899cf8e8de4459a2c1411

@@ -23,6 +23,7 @@ export PATH="$PATH:/opt/homebrew/bin"
 
 # shellcheck source=scripts/ui-test-vm-pool.sh
 source "$root/scripts/ui-test-vm-pool.sh"
+export PATH="$PATH:$ui_test_tart_dir/bin"
 
 die() {
   echo "error: $*" >&2

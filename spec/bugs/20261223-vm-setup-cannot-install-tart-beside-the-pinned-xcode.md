@@ -1,8 +1,9 @@
 # `make ui-test-setup UI_TEST_RUNNER=vm` cannot install Tart on a Mac that holds the pinned Xcode
 
-**Status:** open
+**Status:** fixed 2026-12-29
+**Fixed:** 2026-12-29
 **Observed:** 2026-12-23, once, on macOS 27.3 with Xcode 26.6 and no Tart
-**Estimate:** medium; one open design decision, how setup gets Tart when Homebrew refuses it
+**Estimate:** medium; no open design decisions. When Homebrew refuses, setup installs the pinned release itself.
 
 ## Observed
 
@@ -95,3 +96,17 @@ How setup gets Tart when Homebrew refuses it. The options under "Fix" stand, wit
   `/opt/homebrew/bin`. No script in the repo uses `softnet`.
 - A message from setup leaves the install to the user, and narrows what the README and the script header promise.
 - Moving the pin to Xcode 27 changes the toolchain of every build.
+
+## Fix, 2026-12-29
+
+When `brew install openai/tools/tart` fails, `install_tart` in `scripts/ui-test-setup.sh` now downloads the release
+that the new `tart.pin` names, checks its SHA-256, and installs it in `~/.local/share/uniterm/tart`. A download whose
+hash differs installs nothing. `scripts/ui-test-vm-pool.sh` names that folder, and `scripts/run-ui-tests-in-vm.sh`
+puts its `bin` on `PATH` after Homebrew's, so a Tart from Homebrew wins. `README.md` "Where UI tests run" says so.
+
+The refusal itself was not rerun. It needs macOS 27 with an Xcode older than 27.0. It was confirmed in the source of
+Homebrew 7.0.22: `check_xcode_minimum_version` is among `fatal_build_from_source_checks`, and nothing skips it.
+
+Checked: the fixture in `scripts/test-ci.sh` failed with the refusal before the fix. A run with a `brew` that always
+fails downloaded the real Tart 2.43.0 archive, matched the pinned hash, and found the `uniterm-ui` VM with it. One UI
+class ran in the VM through the changed run script.

@@ -3661,6 +3661,9 @@ echo "PASS: the signature report names a changed method with the signature this 
 # Setup installs Tart with Homebrew on a Mac that has none. Homebrew trusts only the formula a command
 # names, and Tart depends on softnet from the same tap. This fake brew refuses the install until softnet
 # is trusted, as Homebrew does, and the fake tart it installs says the VM is already here.
+#
+# Homebrew also refuses Tart on a Mac whose Xcode is older than it accepts, which the pinned Xcode can
+# be. Setup then installs the release that tart.pin names. The fake release here is a local archive.
 if [[ "$(uname -m)" != arm64 ]]; then
   echo "SKIP: VM setup runs only on Apple silicon"
   exit 0
@@ -3676,7 +3679,7 @@ case "$1" in
   trust) echo "$3" >>"$here/trusted" ;;
   install)
     if [[ -n "${FAKE_BREW_BROKEN:-}" ]]; then
-      echo "Error: the download failed." >&2
+      echo "Error: Your Xcode (26.6) at /Applications/Xcode.app is too outdated." >&2
       exit 1
     fi
     if ! grep -qxF openai/tools/softnet "$here/trusted" 2>/dev/null; then
@@ -3690,26 +3693,50 @@ esac
 EOF
 chmod +x "$setup_bin/brew"
 
+mkdir -p "$scratch/setup-release/tart.app/Contents/MacOS"
+printf '#!/bin/bash\nexit 0\n' >"$scratch/setup-release/tart.app/Contents/MacOS/tart"
+chmod +x "$scratch/setup-release/tart.app/Contents/MacOS/tart"
+tar -czf "$scratch/setup-release.tar.gz" -C "$scratch/setup-release" tart.app
+setup_sha="$(shasum -a 256 "$scratch/setup-release.tar.gz" | awk '{ print $1 }')"
+
+write_tart_pin() {
+  printf 'TART_VERSION=9.9.9\nTART_URL=file://%s\nTART_SHA256=%s\n' "$scratch/setup-release.tar.gz" "$1" >"$scratch/setup-tart.pin"
+}
+
 run_setup() {
+  rm -rf "$scratch/setup-choice" "$scratch/setup-tart"
   status=0
   PATH="$setup_bin:/usr/bin:/bin" UNITERM_HOMEBREW_BIN="$setup_bin" \
+    UNITERM_TART_PIN="$scratch/setup-tart.pin" UNITERM_TART_DIR="$scratch/setup-tart" \
     UNITERM_UI_RUNNER_FILE="$scratch/setup-choice" UNITERM_UI_VM_LIST="$scratch/setup-vms" \
     bash "$root/scripts/ui-test-setup.sh" vm >"$scratch/setup-out" 2>&1 </dev/null || status=$?
 }
 
+write_tart_pin 0000000000000000000000000000000000000000000000000000000000000000
 FAKE_BREW_BROKEN=1 run_setup
-if [[ "$status" != 1 ]] || [[ -e "$scratch/setup-choice" ]] ||
-  ! grep -qF "error: Homebrew could not install Tart." "$scratch/setup-out"; then
-  echo "FAIL: setup did not say that Homebrew could not install Tart; exit $status" >&2
+if [[ "$status" != 1 ]] || [[ -e "$scratch/setup-choice" ]] || [[ -e "$scratch/setup-tart/bin/tart" ]] ||
+  ! grep -qF "but tart.pin expects" "$scratch/setup-out"; then
+  echo "FAIL: setup installed a Tart release that tart.pin does not name, or did not say why it stopped; exit $status" >&2
   cat "$scratch/setup-out" >&2
   exit 1
 fi
-echo "PASS: setup says so in its own words when Homebrew cannot install Tart, and saves no choice"
+echo "PASS: setup refuses a Tart release whose hash is not the pinned one, and saves no choice"
+
+write_tart_pin "$setup_sha"
+FAKE_BREW_BROKEN=1 run_setup
+if [[ "$status" != 0 ]] || [[ "$(cat "$scratch/setup-choice" 2>/dev/null)" != vm ]] ||
+  [[ ! -x "$scratch/setup-tart/bin/tart" ]] || ! "$scratch/setup-tart/bin/tart" get anything; then
+  echo "FAIL: setup did not install the pinned Tart release when Homebrew refused; exit $status" >&2
+  cat "$scratch/setup-out" >&2
+  exit 1
+fi
+echo "PASS: setup installs the pinned Tart release when Homebrew refuses, and saves the choice"
 
 run_setup
-if [[ "$status" != 0 ]] || [[ "$(cat "$scratch/setup-choice" 2>/dev/null)" != vm ]]; then
+if [[ "$status" != 0 ]] || [[ "$(cat "$scratch/setup-choice" 2>/dev/null)" != vm ]] ||
+  [[ -e "$scratch/setup-tart/bin/tart" ]]; then
   echo "FAIL: setup did not install Tart past Homebrew's tap trust; exit $status" >&2
   cat "$scratch/setup-out" >&2
   exit 1
 fi
-echo "PASS: setup trusts Tart's dependency before it installs Tart, and saves the choice"
+echo "PASS: setup trusts Tart's dependency before it installs Tart with Homebrew, and saves the choice"
