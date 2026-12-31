@@ -180,3 +180,36 @@ So three design calls are not settled:
   "permission" for the user's approval of it.
 - Whether the names an author types follow the words. No choice is recorded. See "Open decision".
 - What names a feature a build has. Recorded choice: "capability" stays for a browser feature only.
+
+## Critique 2026-12-30
+
+A second reading upheld the report. It corrects one line of the triage above.
+
+The triage says no choice is recorded on whether the names an author types follow the words. One is. The Decision Log
+of `spec/proposals/UTERM-021-declared-script-permissions.md`, lines 672-674, dated 2026-11-13, says the user chose
+`declare-permissions` and `controller.json`'s vocabulary. It predates the word definitions of 2026-12-24. So a rename of
+either overrides a decision recorded as the user's, and the question to the user says so.
+
+The fix is more than a medium one. It spans several modules, the C shim, and the docs. A rename also reaches
+`controller.json` and `policy.json`.
+
+The REPL menu title is recorded as built in `spec/proposals/UTERM-004-control-and-trust.md`, line 753. That is no
+decision on the word. A new title breaks a remap made in App Shortcuts under the old one, which ADR-17 names under
+Consequences.
+
+Tests that assert the present wording, and change with it:
+
+- `WindowKitTests/ControllersWindowTests.swift`, line 354
+- `ScriptRuntimeTests/ScriptInputKindTests.swift`, line 353
+- `ScriptRuntimeTests/ScriptInputFileTests.swift`, line 449
+- `ScriptHostTests/ControllerRunTests.swift`, line 235
+- `ScriptHostTests/ScriptLintCommandTests.swift`, line 110
+- `ControllerPackageTests/ControllerDescriptorTests.swift`, line 215
+- `UITests/ReplCapabilityUITests.swift`, line 60
+
+Strings the lists above leave out, which say "permission" where a power seems meant:
+
+- `BrowserApplet/BrowserApplet+Remote.swift`, lines 262, 287, and 562
+- `BrowserApplet/BrowserEventHub.swift`, line 280
+
+The capture refusal sits at lines 1666-1668 of `WindowKit/WindowScripting.swift`, thrown from lines 1677 and 1692.
