@@ -433,7 +433,7 @@ select_case "a Ghostty patch runs everything" \
   'other_change $(ls ThirdParty/ghostty-patches/*.patch | head -1)' "$all"
 expect_plan "a changed proof input starts the offline Ghostty job" '$plan.ghostty_offline'
 select_case "the files known to reach no test run none" \
-  'other_change tart.pin; other_change .gitignore; other_change .rumdl.toml; other_change docs/glossary.md; echo x >Support/Branding/new.txt' \
+  'other_change tart.pin; other_change .gitignore; other_change .rumdl.toml; other_change .cg.yaml; mkdir -p .claude/skills; echo x >.claude/skills/new.swift; other_change docs/glossary.md; echo x >Support/Branding/new.txt' \
   "$nothing"
 
 # The Makefile and the workflows are compared by what each kind of job runs.

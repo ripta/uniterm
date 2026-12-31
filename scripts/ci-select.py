@@ -80,7 +80,7 @@ NO_TEST_SCRIPTS = re.compile(
 SOURCE_FOLDERS = (f"{PACKAGE}/Sources/", "App/", "Helpers/", "UITestFixtures/", "Support/", "Licenses/")
 
 # The files known to reach no test. A declared read of one still runs its test.
-NO_TEST_FILES = {"tart.pin", ".rumdl.toml", ".gitignore", ".swift-format"}
+NO_TEST_FILES = {"tart.pin", ".rumdl.toml", ".gitignore", ".swift-format", ".cg.yaml"}
 
 MAKE_GOALS = {
     "package": [
@@ -942,6 +942,8 @@ def place(root, base, layout, declared, ui_paths, ui_map, changed, selection):
             (path.endswith(".md") and (path.startswith("spec/") or "/" not in path))
             or (path.startswith("docs/") and path != "docs/scripting.md")
             or path.startswith("Support/Branding/")
+            # Skills and settings for Claude Code. Neither the app nor a test reads them.
+            or path.startswith(".claude/")
             or path in NO_TEST_FILES
             or NO_TEST_SCRIPTS.fullmatch(path)
             or read
