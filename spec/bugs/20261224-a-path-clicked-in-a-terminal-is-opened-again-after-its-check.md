@@ -2,6 +2,11 @@
 
 **Status:** open
 **Observed:** 2026-12-24
+**Purpose:** a Command-click opens exactly the target uniterm showed, and a path that leads elsewhere opens nothing, per
+`spec/proposals/UTERM-015-cross-applet-file-opening.md:433` and `:834`.
+**Reach:** a user who Command-clicks a folder printed by a local program that is racing to swap a link into its place,
+such as one that may write only inside its own folder. Traced, with the swap probed by a stand-in applet. Not observed
+in use.
 **Estimate:** medium to large; one open design decision: is the clicked folder case a bug at all? Files are by design.
 
 ## Observed
@@ -100,3 +105,15 @@ Is the folder case a bug at all?
    The terminal hands libghostty a path, so it could only compare the shell's folder after the start. This is the
    complete option.
 3. Check again just before the pane is made. The gap gets shorter and stays.
+
+## Triage 2026-12-30
+
+Traced against the current code, with no new run. A folder still goes to its applet by path:
+`RoutedOpener+Wait.swift:203` hands a folder on without the checked folder. The commits since 2026-12-28 do not change
+that. UTERM-089 records the gap at line 748 and says this bug stays open, so no contract makes it by design. No decision
+by the user about folders is recorded.
+
+The ranking differs from the recommendation under "Open decision". Option 2 is the only one that keeps what
+`Applet.swift:212` promises, or detects that it was not kept. Option 1 withdraws the promise for folders. So option 2
+ranks first, then option 3, then option 1. Option 2's limit is that a terminal's shell has already started when its
+folder can be compared.
