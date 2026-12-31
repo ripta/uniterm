@@ -2,7 +2,12 @@
 
 **Status:** open
 **Observed:** 2026-12-24
-**Estimate:** medium; open decision: what Use Selection for Find takes from a data viewer, which selects whole rows
+**Estimate:** medium; open decisions, none settled by a cited answer from the user: whether the data viewer gains Use
+Selection for Find, what it takes there, and whether the shared bar drops the data viewer's tinted strip
+**Purpose:** a built-in applet uses the standard find bar and adds to it, rather than building its own
+(`spec/adr/ADR-17-interface-consistency.md` lines 35-37, accepted; `docs/interface-guidelines.md` line 73)
+**Reach:** anyone who presses Cmd-F in a text viewer and in a data viewer; both declare Find…
+(`TextViewerApplet/TextViewerCommands.swift` from line 33, `DataViewerApplet/DataViewerCommands.swift` line 25)
 
 ## Observed
 
@@ -83,3 +88,33 @@ The missing Cmd-E is weaker on its own. The guidelines name only Find…, Find N
   look recorded as picked on 2026-11-26. Confirm it before building.
 
 Traced in the code, not run in the app. The current tree builds in the VM.
+
+## Triage on 2026-12-30
+
+Still a bug, traced in the code. Not run in the app or the VM. `FindBarView`
+(`TextViewerApplet/FindBarView.swift` line 10) and `FindStrip` (`DataViewerApplet/FilterFindChrome.swift` line 356)
+are still separate classes. `FindStrip` and the data viewer's placeholder have moved since "Cause" was written, to that
+line 356 and to `DataViewerApplet/DataViewerView.swift` line 179.
+
+### Design calls
+
+No Decision Log entry under `spec/proposals/` and no ADR settles any of these. The choices under "Chosen fix" are
+recorded, but they cite no answer from the user, and who made them is not confirmed.
+
+1. Whether the data viewer gains Use Selection for Find. Recorded choice: it does, on Cmd-E. This section of the bug
+   file names it as a design call. `AppletCatalogTests/BuiltInCommandsTests.swift` lines 100 and 130 assert the
+   present find commands of the two viewers.
+2. What the command takes in a data viewer. No choice is recorded. The text of a value popover is selectable
+   (`DataViewerApplet/ValuePopover.swift` line 48), while the table has no text selection.
+3. Whether the shared bar drops the data viewer's amber strip and border. Recorded choice: the shared bar is plain,
+   and the data viewer adds its FIND caption. The As built note at
+   `spec/proposals/UTERM-009-data-viewer-applet.md` lines 433-434, which credits the user, says the user picked a
+   mockup on 2026-11-26 that sets the filter and find apart. A plain bar changes that look.
+
+That one bar serves both viewers needs no further call: ADR-17 P2 and the guidelines say so. The Decision Log entry at
+`spec/proposals/UTERM-009-data-viewer-applet.md` line 647, marked as a work-queue best guess, keeps the data viewer's
+find query in the pane and apart from the filter. A shared bar does not change that.
+
+Recommendation: share one bar class that a viewer can add a caption and a tint to, so the data viewer keeps the look
+recorded as picked. For Use Selection for Find, take the selected text of an open value popover and leave the command
+off otherwise. Whether the menu command can reach the pane while the popover has the keyboard is not checked.
