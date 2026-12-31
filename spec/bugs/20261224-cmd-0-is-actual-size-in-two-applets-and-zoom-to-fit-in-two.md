@@ -1,8 +1,11 @@
 # Cmd-0 is Actual Size in two applets and Zoom to Fit in two others
 
 **Status:** open
-**Estimate:** medium; open design decisions: which zoom the map's Default Zoom returns to, and what the canvas's
-Actual Size does
+**Estimate:** medium; open design decisions: whether the canvas gains Actual Size, what its 100% means, whether the
+map's Select Last Tab gives up Cmd-9, whether the map gains Default Zoom, and which zoom it returns to
+**Purpose:** a key means one action across applets, with Actual Size on Cmd-0 and Zoom to Fit on Cmd-9 and the map's
+Cmd-0 as Default Zoom, per `docs/interface-guidelines.md`, lines 15-31, and ADR-17 P1
+**Reach:** any user who presses Cmd-0 or Cmd-9, or opens the View menu, with a canvas or map pane focused
 **Observed:** 2026-12-24
 
 ## Observed
@@ -92,3 +95,18 @@ Open decisions:
   outside the limit for a very small or very large extent. Which point stays centered is not said either.
 
 Moving both Zoom to Fit commands to Cmd-9 needs neither decision.
+
+## Triage, 2026-12-30
+
+A source trace shows the same keys: `CanvasCommands.swift`, line 31, and `MapViewerCommands.swift`, line 62. Nothing
+was built or run. `BuiltInCommandsTests.swift`, lines 212 and 222, assert the map's Cmd-0 for Zoom to Fit Pins and
+Cmd-9 for Select Last Tab, so a fix changes that test.
+
+The "Chosen fix" text above is recorded. It cites no answer from the user, and who made it is not confirmed. No ADR or
+Decision Log entry settles these calls, so each stays open. The recorded choice for each:
+
+- Canvas Actual Size: it gains one on Cmd-0.
+- What the canvas's 100% means: it "shows the canvas at 100%", with no unit, limit, or anchor point given.
+- Map's Cmd-9: Zoom to Fit Pins takes it, and Select Last Tab stays in the menu and the palette without a key.
+- Map's Default Zoom: it gains one on Cmd-0, and no Actual Size.
+- Default Zoom's zoom: recorded as not defined yet.
