@@ -1,8 +1,13 @@
 # Some messages name a place `pane` and `window` where the rest say `pane-id` and `window-id`
 
 **Status:** open
-**Estimate:** large, since it renames keys in the script interface and the driver wire. One change, with no tie between
-options found.
+**Estimate:** large, since it renames keys in the script interface and the driver wire. Open design calls: which name
+wins, what happens to the losing name, and whether the four places change together.
+**Purpose:** one thing keeps one name in the interfaces scripts and drivers use, per `spec/adr/ADR-17-interface-consistency.md`
+P3, lines 38-41, and `docs/interface-guidelines.md`, lines 113-114.
+**Reach:** authors of Janet scripts that read a command event or call `open-file`, and authors of exec drivers that read an
+`invocation` or send a `capture`, in normal use of those documented calls (`docs/scripting.md`, lines 306, 649, 720, and
+1061).
 **Observed:** 2026-12-24
 
 ## Observed
@@ -109,3 +114,34 @@ Recommended for those two on 2026-12-29, not yet confirmed:
 
 [20261224-capture-uses-different-words-in-janet-and-on-the-driver-wire](20261224-capture-uses-different-words-in-janet-and-on-the-driver-wire.md)
 changes the same `capture` frame.
+
+## Triage 2026-12-30
+
+Traced against the current code. All four places still use the short names. Nothing was built or run.
+
+The "Chosen fix" above is recorded and cites no answer from the user. Who made it is not confirmed.
+
+Earlier proposal entries record the short names. None of them is credited to the user. A fix that renames would amend
+them.
+
+- Command events: `spec/proposals/UTERM-026-screen-control.md`, lines 347-348, under an autonomous decision, keeps
+  `:pane` and adds `:window`, so that scripts that read `:pane` keep working.
+- `invocation`: `spec/proposals/UTERM-028-exec-driver-commands.md`, lines 236-237, under an autonomous decision, sends
+  `pane`.
+- `capture`: `spec/proposals/UTERM-055-exec-drivers-capture-panes.md`, line 199 (autonomous) and lines 503-504 (run
+  best guess), say the key stays `pane`.
+- `open-file`: `spec/proposals/UTERM-018-open-in-nearest-capable-pane.md`, lines 738-739, records `:pane` in an As
+  built note, which is not a decision.
+- The losing name: `spec/proposals/UTERM-064-programs-name-what-they-act-on.md`, lines 236-240 (autonomous), refuses
+  the old numeric `pane` and `window` keys by name in JSON bodies. It does not speak to these four places.
+- Whether the four change together: no entry found.
+
+Tests that assert the present names, under `Packages/UnitermKit/Tests/`:
+
+- `ScriptHostTests/ScriptCommandEventTests.swift`, line 259, and `ScriptHostTests/DeclaredFileRunTests.swift`, line 918.
+- `ExecDriverTests/ExecCommandFramesTests.swift`, line 199.
+- `ExecDriverTests/ExecCaptureFramesTests.swift`, lines 35-41.
+- `ScriptHostTests/Fixtures/open-file.janet` and `bad-open-file.janet`.
+
+The `docs/scripting.md` line numbers above have since moved. Lines 254, 285, 635, 704, and 1049 are now 264, 295, 649,
+720, and 1061.
