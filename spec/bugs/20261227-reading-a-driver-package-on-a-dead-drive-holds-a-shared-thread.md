@@ -3,7 +3,9 @@
 **Status:** open
 **Observed:** 2026-12-27
 **Estimate:** large for the planned fix in UTERM-091; small to medium for a fix ahead of it. Open design decisions:
-whether to fix this now, or leave it to UTERM-091; and, for a fix now, what the pane says while the read waits
+whether to fix this now, or leave it to UTERM-091; and, for a fix now, what the pane says while the read waits. A
+second reading on 2026-12-30 added two for a fix now: what Run does when the package folder's lookup gets no answer,
+and where the interpreter check goes. See "Critique 2026-12-30"
 **Purpose:** Run reads a driver's package once, off the main thread, verifies a copy of it, and starts that copy, per
 `docs/scripting.md:507-521`
 **Reach:** a user whose pane declares a driver package, or a script package's interpreter, on a network drive that
@@ -101,3 +103,33 @@ No ADR or Decision Log entry settles either open decision:
   viewer does.
 
 A fix now covers both the package read and the interpreter check.
+
+## Critique 2026-12-30
+
+A second reading upheld the report, by reading the code. Neither a dead drive nor Run in the app was tried.
+
+No contract covers the stall. ADR-07 P2 applies, and no carve-out is stated. UTERM-089, lines 1226 and 1817, leaves the
+read out of M9 and files it as this bug.
+
+The reach is narrow. Run on a dead drive holds one thread. `isBusy` blocks a second Run on the same attachment. Closing
+the pane, or declaring again, lets the user repeat it, and the old read stays. A stall of the pool takes about as many
+stuck reads as the Mac has cores.
+
+Two design calls for a fix now, which the lists above leave out:
+
+- What Run does when the package folder's lookup gets no answer. A fix needs a helper lookup first, so on a dead drive
+  that lookup comes before any turn. The folder resolver asks as `.noPane`, at line 28 of `LookupFolderResolver.swift`.
+  That request is refused as "drive not answering" while a delayed ended helper remains, at lines 677-679 and 1566-1572
+  of `LookupPool.swift`. So Run can end with Restart, where today the strip stays at "is being verified". The other
+  choice keeps waiting, as a pane does. `docs/scripting.md` ends a launch folder with the reason.
+- Where the interpreter check goes. It is a `stat` and an `access` on another path, which may sit on another drive. It
+  can be a helper lookup or a read turn. Line 174 of UTERM-091 settles its last place only.
+
+The "names the drive" entry in UTERM-089, lines 1823-1824, covers viewers and is a run best guess.
+
+A fix now is a medium change at most.
+
+One trap for the fix, with one answer. Closing the pane cancels the held task, at line 772 of
+`MainWindowController+Exec.swift`. `DriveReads` then drops the late result, at lines 515-527 of `DriveReads.swift`.
+`ControllerSnapshot` is a struct with no cleanup, so its run folder would stay until the next launch. Today's code
+releases it, at lines 413-418 of `MainWindowController+ExecPackage.swift`. The fix needs a test for that.
