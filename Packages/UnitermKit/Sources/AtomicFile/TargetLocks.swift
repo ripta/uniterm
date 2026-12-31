@@ -1,5 +1,4 @@
 import Foundation
-import PathNames
 
 /// One lock for each file this process is writing, so no other write of this process comes between
 /// a write's comparison and its replacement.
@@ -24,9 +23,6 @@ final class TargetLocks: @unchecked Sendable {
     let lock = NSLock()
     var users = 0
   }
-
-  /// As many links as the system follows before it gives up.
-  private static let linkLimit = 32
 
   private let table = NSLock()
   private var entries: [Target: Entry] = [:]
@@ -66,61 +62,19 @@ final class TargetLocks: @unchecked Sendable {
 
   /// The file system is asked outside the table's lock, since it may never answer.
   ///
-  /// The entry name comes from `url` as given, and changes only by reading a link. While a file is
-  /// swapped onto a name, `resolvingSymlinksInPath` can answer with the staged file's name, which
-  /// would give the writer a lock of its own.
+  /// The entry name comes from `url` as given, and changes only by reading a link. A name the system
+  /// reports for a file being swapped can be the staged file's, which would give the writer a lock
+  /// of its own.
   static func target(of url: URL) -> Target {
-    let path = followingLinks(
+    let path = AtomicFile.followingLinks(
       url.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? url.path)
-    let (folder, name) = split(path)
+    let (folder, name) = AtomicFile.split(path)
     var status = stat()
 
     guard stat(folder, &status) == 0 else { return Target(name: folded(path)) }
 
     return Target(
       device: Int64(status.st_dev), folder: UInt64(status.st_ino), name: folded(name))
-  }
-
-  /// Where the chain of links at `path` ends, or the last name reached when it does not end.
-  ///
-  /// A relative link is joined to its own folder as text, and nothing is collapsed. A `..` after a
-  /// link to a folder leads from where that link goes, which only the file system knows.
-  private static func followingLinks(_ path: String) -> String {
-    var path = path
-
-    for _ in 0..<linkLimit {
-      var status = stat()
-
-      guard lstat(path, &status) == 0, status.st_mode & S_IFMT == S_IFLNK,
-        let text = linkText(path)
-      else { break }
-
-      path = PathNames.isAbsolute(text) ? text : split(path).folder + text
-    }
-
-    return path
-  }
-
-  private static func linkText(_ path: String) -> String? {
-    var bytes = [UInt8](repeating: 0, count: Int(PATH_MAX))
-    let count = bytes.withUnsafeMutableBytes { readlink(path, $0.baseAddress, $0.count) }
-
-    return count > 0 ? String(decoding: bytes.prefix(count), as: UTF8.self) : nil
-  }
-
-  /// A path cut before its last name. The folder keeps its slash.
-  private static func split(_ path: String) -> (folder: String, name: String) {
-    var bytes = path.utf8[...]
-
-    while bytes.count > 1, bytes.last == UInt8(ascii: "/") { bytes.removeLast() }
-
-    let name = PathNames.keepingEmpty(bytes).last ?? bytes
-    let folder = bytes.dropLast(name.count)
-
-    return (
-      folder.isEmpty ? "./" : String(decoding: folder, as: UTF8.self),
-      String(decoding: name, as: UTF8.self)
-    )
   }
 
   private static func folded(_ name: String) -> String {

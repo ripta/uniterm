@@ -1,3 +1,4 @@
+import AtomicFile
 import Foundation
 import GeoData
 import SourceAccess
@@ -27,13 +28,12 @@ extension MapOnDisk {
   /// What the read of an open map file says of it. It runs on the drive's thread, since the links of
   /// `path` are followed here.
   ///
-  /// The path is resolved, not taken from the open file, since the system may name a file with
+  /// The place comes from the path, not from the open file, since the system may name a file with
   /// several hard links by another of them, and a save would then write that one.
   init(_ read: Result<Data, FileReadError>, at path: String) {
     switch read {
     case .success(let bytes):
-      self = .bytes(
-        bytes, at: URL(fileURLWithPath: path, isDirectory: false).resolvingSymlinksInPath())
+      self = .bytes(bytes, at: Self.writtenURL(for: path))
 
     // The file is open by now, so only a refusal says anything of it.
     case .failure(.access(let error)):
@@ -55,6 +55,29 @@ extension MapOnDisk {
     case .failure(.tooLarge):
       self = .unchecked(reason: "It changed while it was being read.")
     }
+  }
+
+  /// Where a save of `path` writes: the file its links lead to, there or not, in that file's folder
+  /// with the folder's links resolved. It asks the file system, which may never answer.
+  ///
+  /// The last name is never asked for, since a file being swapped can be reported under the staged
+  /// file's name. So it keeps the letter case the path or the link gave it.
+  static func writtenURL(for path: String) -> URL {
+    let followed = AtomicFile.followingLinks(path) as NSString
+    var folder = followed.deletingLastPathComponent
+
+    // Foundation may drop a `..` as text, so the file system resolves the folder first. Foundation
+    // then spells the result as it spells other paths, such as without a leading `/private`.
+    if let real = realpath(folder, nil) {
+      defer { free(real) }
+
+      folder =
+        URL(fileURLWithPath: String(cString: real), isDirectory: true)
+        .resolvingSymlinksInPath().path
+    }
+
+    return URL(fileURLWithPath: folder, isDirectory: true)
+      .appendingPathComponent(followed.lastPathComponent, isDirectory: false)
   }
 
   /// Reads an open map file whole, however large it is, since a save compares every byte. It stops

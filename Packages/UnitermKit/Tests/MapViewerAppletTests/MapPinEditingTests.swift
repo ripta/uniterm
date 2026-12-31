@@ -1337,4 +1337,41 @@ final class PinEditReviewTests: XCTestCase {
     XCTAssertTrue(saved)
     XCTAssertEqual(asked, 0, "the second save asked about the map's own write")
   }
+
+  /// Catches a save through a link whose file was removed that takes the link for the file. It then
+  /// asks about a changed file, and cannot write over the link.
+  func testSaveThroughALinkToARemovedFileCreatesTheFile() async throws {
+    let scratch = try GeoScratch(self)
+    let target = try scratch.write(
+      "real.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
+    let link = scratch.url.appendingPathComponent("link.geojson")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+    let applet = MapViewerApplet(
+      startDirectory: nil, directories: DirectoryResolver.testing(), sources: .testing())
+    addTeardownBlock { @MainActor in applet.close() }
+    applet.replaceSource(with: link, startDirectory: scratch.url.path)
+    await applet.opening?.value
+
+    var questions: [String] = []
+    applet.resolveConflict = { _, _ -> SaveConflictChoice in
+      questions.append("changed")
+      return .cancel
+    }
+    applet.resolveRemoved = { _, _ -> SaveConflictChoice in
+      questions.append("removed")
+      return .overwrite
+    }
+
+    applet.addPin(at: GeoCoordinate(latitude: 2, longitude: 2))
+    await applet.editing?.value
+    try FileManager.default.removeItem(at: target)
+    let saved = await applet.save()
+
+    XCTAssertEqual(questions, ["removed"])
+    XCTAssertTrue(saved)
+    XCTAssertEqual(
+      try FileManager.default.attributesOfItem(atPath: link.path)[.type] as? FileAttributeType,
+      .typeSymbolicLink)
+    XCTAssertEqual(try? Data(contentsOf: target), applet.document)
+  }
 }

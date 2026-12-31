@@ -439,6 +439,25 @@ final class MapDiskReadTests: XCTestCase {
     await rig.quiet()
   }
 
+  /// Catches a `..` after a link to a folder collapsed as text, which has a save write a file in
+  /// the wrong folder.
+  func testAReadThroughAParentOfALinkedFolderNamesTheFileThere() throws {
+    let scratch = try GeoScratch(self)
+    let manager = FileManager.default
+    let real = scratch.url.appendingPathComponent("real", isDirectory: true)
+
+    try manager.createDirectory(
+      at: real.appendingPathComponent("inner"), withIntermediateDirectories: true)
+    try manager.createSymbolicLink(
+      atPath: scratch.url.path + "/into", withDestinationPath: "real/inner")
+    try manager.createSymbolicLink(
+      atPath: scratch.url.path + "/link.geojson", withDestinationPath: "into/../a.geojson")
+
+    let found = MapOnDisk(.success(Data()), at: scratch.url.path + "/link.geojson")
+
+    XCTAssertEqual(found, .bytes(Data(), at: real.appendingPathComponent("a.geojson")))
+  }
+
   /// Catches a drive that does not answer taken for a missing file.
   func testADriveThatDoesNotAnswerIsNotAMissingFile() async throws {
     var folders = FolderAccess.testing()

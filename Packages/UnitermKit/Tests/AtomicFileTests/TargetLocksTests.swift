@@ -121,4 +121,12 @@ final class TargetLocksTests: XCTestCase {
 
     XCTAssertEqual(TargetLocks.target(of: dangling), TargetLocks.target(of: url))
   }
+
+  /// Catches a link to a missing name left as the link, so a save through it cannot create the file
+  /// it names.
+  func testFollowingALinkToAMissingNameGivesThatName() throws {
+    let dangling = try link("dangling", to: "missing.txt")
+
+    XCTAssertEqual(AtomicFile.followingLinks(dangling.path), folder.path + "/missing.txt")
+  }
 }

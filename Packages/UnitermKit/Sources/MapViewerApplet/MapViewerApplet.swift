@@ -2340,8 +2340,7 @@ extension MapTab {
   {
     let url: URL = await withCheckedContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async {
-        continuation.resume(
-          returning: URL(fileURLWithPath: path, isDirectory: false).resolvingSymlinksInPath())
+        continuation.resume(returning: MapOnDisk.writtenURL(for: path))
       }
     }
 

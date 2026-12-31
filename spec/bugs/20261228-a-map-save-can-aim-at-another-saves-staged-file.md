@@ -1,6 +1,6 @@
 # A map save can aim at another save's staged file
 
-**Status:** open
+**Status:** fixed 2026-12-30
 **Purpose:** A map's Save writes the open file, or the file its link names, per
 `spec/proposals/UTERM-016-map-pin-editing.md:57` ("Save writes the open file"), the doc comment at
 `Packages/UnitermKit/Sources/MapViewerApplet/MapDiskRead.swift:10`, and `testSaveThroughASymlinkKeepsTheLink` at
@@ -77,3 +77,18 @@ No ADR and no user answer covers how a map's save finds its file.
 - `spec/proposals/UTERM-016-map-pin-editing.md:279-282`, a review fix: "a save replaced a symlink with a plain file".
 - `MapDiskReadTests.swift:417` and `MapPinEditingTests.swift:1306` assert that a link is followed. No test covers a
   link to a missing name.
+
+## Fixed 2026-12-30
+
+A map's save now finds its file by reading links, and never asks the system for the file's own name.
+`AtomicFile.followingLinks`, in the new `AtomicFile/LinkFollowing.swift`, is shared with `TargetLocks.swift`.
+`MapOnDisk.writtenURL(for:)` in `MapDiskRead.swift` follows the links, resolves only the folder's, and is used by the
+read and by `unreadTarget` in `MapViewerApplet.swift`.
+
+A map opened through a link whose file was removed now asks as for any removed file, and Save creates the file the link
+names and keeps the link. The regression test is
+`PinEditReviewTests.testSaveThroughALinkToARemovedFileCreatesTheFile`. The race itself has no test on the map's path.
+
+The file's name now keeps the letter case that the path or the link gave it. A path typed as `pINS.geojson` for
+`Pins.geojson` can show the typed case in a save's messages. The file keeps its name on disk when saved: `replaceItemAt`
+under another case left the name as it was, checked on the host.
