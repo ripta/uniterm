@@ -1454,6 +1454,13 @@ if ! grep -qF -- '- cron:' "$nightly_yml" || ! grep -qF 'workflow_dispatch:' "$n
 fi
 echo "PASS: the nightly run starts on a schedule or by hand, apart from pushes, and alone records a full pass"
 
+decide_block="$(awk '/^  decide:$/ { on = 1; next } on && /^  [^ ]/ { exit } on' "$nightly_yml")"
+if ! grep -qF 'actions: read' <<<"$decide_block" || ! grep -qF 'checks: read' <<<"$decide_block"; then
+  echo "FAIL: the decide job cannot read the runs and checks a full pass is made of" >&2
+  exit 1
+fi
+echo "PASS: the decide job may read the runs and checks a full pass is made of"
+
 # The nightly run's decision, report, and warning read GitHub through a fake that serves one file per
 # endpoint and records each write.
 nightly="$scratch/nightly"
@@ -1527,6 +1534,22 @@ decide_is() {
   expect_log "$name" "run=$expected"
 }
 
+# The nightly workflow's successful runs of main, newest first. Each argument is a head commit, or a
+# head commit and the repository it came from.
+runs_json() {
+  local separator="" head repository
+  printf '{"workflow_runs":['
+  for head in "$@"; do
+    repository=example/repo
+    [[ "$head" != *:* ]] || repository="${head#*:}"
+    printf '%s{"head_sha":"%s","event":"schedule","conclusion":"success","created_at":"2026-11-30T00:00:00Z","path":".github/workflows/nightly.yml","head_repository":{"full_name":"%s"}}' \
+      "$separator" "${head%%:*}" "$repository"
+    separator=,
+  done
+  printf ']}'
+}
+
+runs_json abc >"$nightly/runs.json"
 check_runs success >"$nightly/checks-abc.json"
 decide_is "the nightly run skips a commit that already passed in full" false refs/heads/main
 decide_is "a run of another branch is not skipped by main's record" true refs/heads/topic
@@ -1534,6 +1557,22 @@ check_runs skipped >"$nightly/checks-abc.json"
 decide_is "a commit whose full pass was skipped runs" true refs/heads/main
 rm "$nightly/checks-abc.json"
 decide_is "an unreadable record runs the tests" true refs/heads/main
+
+# A fork's pull request can add a job named full-pass, and its check run lands on the fork's head
+# commit. So the check counts only beside a nightly run of this repository that passed that commit.
+check_runs success >"$nightly/checks-abc.json"
+runs_json >"$nightly/runs.json"
+decide_is "a full-pass check with no nightly run behind it does not skip the commit" true refs/heads/main
+runs_json old >"$nightly/runs.json"
+decide_is "a nightly run of another commit does not stand behind the check" true refs/heads/main
+runs_json abc:stranger/repo >"$nightly/runs.json"
+decide_is "a fork's run does not stand behind the check" true refs/heads/main
+runs_json abc | sed 's/"conclusion":"success"/"conclusion":null/' >"$nightly/runs.json"
+decide_is "the nightly run that is deciding does not stand behind the check" true refs/heads/main
+runs_json >"$nightly/runs.json"
+runs_json abc | sed 's/"schedule"/"workflow_dispatch"/' >"$nightly/dispatch-runs.json"
+decide_is "a passed run started by hand stands behind the check" false refs/heads/main
+rm "$nightly/dispatch-runs.json" "$nightly/checks-abc.json"
 
 report_nightly() {
   : >"$nightly/writes"
@@ -1568,21 +1607,6 @@ run_json() {
   local event="${1:-schedule}" repository="${2:-example/repo}" path="${3:-.github/workflows/nightly.yml}"
   printf '{"status":"completed","run_attempt":2,"head_branch":"main","head_sha":"abc","html_url":"https://example.invalid/runs/7","event":"%s","path":"%s","head_repository":{"full_name":"%s"}}' \
     "$event" "$path" "$repository"
-}
-
-# The nightly workflow's successful runs of main, newest first. Each argument is a head commit, or a
-# head commit and the repository it came from.
-runs_json() {
-  local separator="" head repository
-  printf '{"workflow_runs":['
-  for head in "$@"; do
-    repository=example/repo
-    [[ "$head" != *:* ]] || repository="${head#*:}"
-    printf '%s{"head_sha":"%s","event":"schedule","created_at":"2026-11-30T00:00:00Z","path":".github/workflows/nightly.yml","head_repository":{"full_name":"%s"}}' \
-      "$separator" "${head%%:*}" "$repository"
-    separator=,
-  done
-  printf ']}'
 }
 
 report_job() {
@@ -1728,8 +1752,10 @@ warn_nightly
 expect_log "a pull request warns while the issue is open" "::warning title=Nightly full run::The nightly full run of main is failing"
 printf '[]' >"$nightly/issues.json"
 check_runs success 2020-01-01T00:00:00Z >"$nightly/checks-abc.json"
+runs_json abc >"$nightly/runs.json"
 warn_nightly
 expect_log "no warning while main's newest commit has a full pass, however old" "in order" "::warning"
+runs_json old >"$nightly/runs.json"
 rm "$nightly/checks-abc.json"
 printf '{"check_runs":[]}' >"$nightly/checks-abc.json"
 check_runs success 2020-01-01T00:00:00Z >"$nightly/checks-old.json"

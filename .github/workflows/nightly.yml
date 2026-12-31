@@ -20,7 +20,9 @@ jobs:
   decide:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # The full-pass check counts only beside a nightly run that passed the commit, so both are read.
     permissions:
+      actions: read
       checks: read
       contents: read
     outputs:

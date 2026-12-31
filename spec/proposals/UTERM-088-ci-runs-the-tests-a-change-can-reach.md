@@ -226,6 +226,10 @@ would compete with pull requests for the 5 runners all day.
 
 **Decided by:** user, 2026-12-26
 
+**Correctness fix:** a full pass also needs a trusted, successful nightly run of the commit. A pull request from a fork
+can write a check run named `full-pass` on its head commit, which would count if that commit became `main`'s head.
+Traced in `full_pass` in `scripts/ci-nightly.py`, and not run on GitHub. Applied by work-queue run, 2026-12-30.
+
 ### What always runs everything
 
 Some changes reach every test, or cannot be placed.
@@ -760,6 +764,11 @@ The window is the first 14 finished nightly runs and the first 30 merged pull re
 - 2026-12-30 (run best guess): The References listed two scripts that M1 removed. The line was: "`scripts/ci-changes.sh`,
   `scripts/ci-tested-tree.sh`, `scripts/ci-result.sh`, `scripts/ci-first-try-report.py`". `scripts/ci-select.py` took
   the place of the first two.
+- 2026-12-30 (correctness fix): on "Where the full suite still runs", a full pass also needs a trusted, successful
+  nightly run of the commit. A pull request from a fork can write a check run named `full-pass` on its head commit. It
+  would count if that commit became `main`'s head by a fast-forward, which GitHub's merge buttons do not do, and the
+  nightly run would then skip the commit. This was traced in `full_pass`, and not run on GitHub. The nightly `decide`
+  job now reads the workflow's runs, so it holds `actions: read`.
 
 ## References
 

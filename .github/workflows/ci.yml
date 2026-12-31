@@ -295,9 +295,9 @@ jobs:
   # others. On that slow runner, half 0 needs about 28.5 minutes with the checks, and half 1 about
   # 27.5. The cap leaves a slower runner and some suite growth room past that.
   #
-  # Those figures hold a make test-ci of about 2.5 minutes. On a developer's Mac on 2026-12-30 it took
-  # 265 seconds, against 102 before its selection cases, so half 0 now needs about 31.5 of its 40
-  # minutes.
+  # Those runner figures hold a make test-ci of about 2.5 minutes. On a developer's Mac on 2026-12-30
+  # it took 265 seconds, against 102 before its selection cases, which is 163 more. Added unscaled to
+  # the runner's figure, that gives half 0 about 31 of its 40 minutes. No runner has measured it.
   #
   # Those 40 minutes assume a warm Ghostty cache. A change to ghostty.pin or a Ghostty patch misses
   # it, and GhosttyKit then builds from source in every macOS job, about 9 minutes on run
@@ -394,8 +394,8 @@ jobs:
     # setup is its step's own limit. So only setup can carry the job past 130 min.
     #
     # The checks before the tests are mostly make test-ci, which took 265 seconds on a developer's Mac on
-    # 2026-12-30, and fmt-check, which takes about 51 seconds on a runner. Their limit of 20 min is about
-    # three times that sum.
+    # 2026-12-30, and fmt-check, which takes about 51 seconds on a runner. Their limit of 20 min is
+    # nearly four times the 316 seconds those two add to.
     #
     # A step stopped at its own limit fails, and the steps after it still run. Only the job limit
     # cancels them, and with them the upload of the test results and the kept log.

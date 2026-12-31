@@ -35,6 +35,8 @@
 #   - a slash added with append(_:), which also adds one element to a list
 #   - a literal with a slash in its middle only, unless one of the tests above is handed it directly
 #   - NSString and URL path calls, such as pathComponents and lastPathComponent
+#   - a slash that a set of characters is asked about, as in `"/?#".contains($0)`, which misses a slash
+#     joined to a mark
 #   - tests, C sources, and UI test code, which it does not scan
 #
 # Each exemption names one file, one expression, how many times the file holds it, and why the

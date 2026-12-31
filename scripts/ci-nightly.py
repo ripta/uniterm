@@ -5,8 +5,9 @@
     ci-nightly.py report    once a run's reruns stop, open, update, or close the one issue for failures
     ci-nightly.py warn      warn a pull request while the issue is open or a full pass is overdue
 
-A full pass is the `full-pass` check run, which only the nightly workflow writes. A run of a subset
-never writes it, and neither does a full run of a pull request.
+A full pass is a successful `full-pass` check run on a commit that a nightly run of this repository
+passed. The nightly workflow writes that check run, and a run of a subset never does. A fork's pull
+request can add a job of the same name, so the check run alone says nothing.
 
 Each reads GitHub from GITHUB_REPOSITORY with gh. See .github/workflows/nightly.yml.
 """
@@ -72,7 +73,23 @@ class GitHub:
         """When a commit passed in full, or None."""
         found = self.json(f"commits/{sha}/check-runs?check_name=full-pass&filter=all&per_page=100")
         passed = [run["completed_at"] for run in found["check_runs"] if run["conclusion"] == "success"]
-        return max(passed) if passed else None
+        return max(passed) if passed and self.nightly_passed(sha) else None
+
+    def nightly_passed(self, sha):
+        """Whether this repository's own nightly run of main passed a commit.
+
+        A check run alone does not say who wrote it. A fork's pull request can add a job named
+        full-pass, and its check run lands on the fork's head commit. The run that asks this from the
+        decide job has not concluded, so it never answers for itself.
+        """
+        for event in TRUSTED_EVENTS:
+            listed = f"actions/workflows/nightly.yml/runs?branch=main&event={event}&status=success&head_sha={sha}"
+            if any(
+                run.get("head_sha") == sha and run.get("conclusion") == "success" and self.trusted(run)
+                for run in self.json(listed)["workflow_runs"]
+            ):
+                return True
+        return False
 
     def trusted(self, run):
         """Whether a run is this repository's own scheduled or hand-started nightly run.

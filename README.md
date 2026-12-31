@@ -106,12 +106,12 @@ merge nor the branch itself runs everything.
   everything too.
 
 Once the `nightly` workflow is on `main`, it runs everything on `main`'s newest commit, and skips a commit that already
-passed in full. Start it by hand after a risky merge. A full pass is its `full-pass` check, which nothing else writes.
-It is the backstop for whatever a subset missed. When it fails, one issue named "The nightly full run of main failed"
-holds the failures, and each pull request's `ci` job warns while it is open, or when the last full pass is overdue. The
-issue names the pull requests merged since the last full pass, any of which may hold the failure. Whoever lands the fix,
-or the entry in `spec/flaky-tests.md`, closes the issue. A push to `main` runs no tests. It only saves the caches that
-pull requests read.
+passed in full. Start it by hand after a risky merge. A full pass is its `full-pass` check, and it counts only when a
+`nightly` run of this repository passed that commit. It is the backstop for whatever a subset missed. When the run
+fails, one issue named "The nightly full run of main failed" holds the failures, and each pull request's `ci` job warns
+while it is open, or when the last full pass is overdue. The issue names the pull requests merged since the last full
+pass, any of which may hold the failure. Whoever lands the fix, or the entry in `spec/flaky-tests.md`, closes the issue.
+A push to `main` runs no tests. It only saves the caches that pull requests read.
 
 The required `ci` check passes only when every job the plan named passed, and every other one was skipped. So a green
 `ci` check on a pull request does not mean every test passed.
