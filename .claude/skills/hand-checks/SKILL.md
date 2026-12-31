@@ -23,8 +23,15 @@ The bundle is generated output. It is never committed. This skill and its `asset
 ## Output
 
 Write the bundle to `~/tmp_work/uniterm-hand-checks-<YYYYMMDD>/` unless the user names another place. That folder is
-outside the sandbox's write list, so build in the scratchpad and copy it there with one unsandboxed `cp -R` at the
+outside the sandbox's write list, so build in the scratchpad and copy it there with one unsandboxed command at the
 end. If a bundle from an earlier run exists, ask whether to reuse its checks before starting (see step 3).
+
+Never overwrite an existing bundle unless the user asks for that. When the folder already exists, add the first free
+suffix, such as `-2`. Do the same when the user names a folder that exists. Naming a folder is not asking to overwrite
+it. Reusing an earlier bundle's checks reads that bundle and never changes it.
+
+When the user does ask to overwrite a bundle, replace its files in place and leave its `stamp.js` alone. That file
+records the testers' launches.
 
 The bundle layout, the `check.json` format, the launch modes, and the fixture rules are in `assets/CONTRACT.md`. Read
 it first. Every writer follows it.
@@ -119,7 +126,8 @@ Writers read code but never run the app, so their reports carry claims to check:
    `--headless=new --user-data-dir=<temp> --allow-file-access-from-files --virtual-time-budget=4000 --dump-dom`. The
    harness prints its results into `#harness-out`. Chrome needs the sandbox off. Take `--screenshot` captures in
    light and with `--force-dark-mode`, and look at them. Delete `_test.html` and any test `stamp.js` afterwards.
-3. Copy the bundle out with one unsandboxed `cp -R`.
+3. Copy the bundle out with one unsandboxed `mkdir <new folder> && cp -R <bundle>/. <new folder>/`. Leave `-p` off the
+   `mkdir`, so it fails when the folder exists. Then pick the next suffix.
 
 ## 7. Report
 
@@ -128,6 +136,8 @@ Tell the user:
 - what changed from the harvest: new, carried over, done, obsolete
 - bugs filed, by file name, and claimed bugs that proved to be intended
 - what no one has run yet, such as helper scripts never run against the real app
+- when an earlier bundle exists, how testers carry their saved results over: pick all proposals in the old bundle's
+  page, press **Export results**, then use **Import results** in the new one
 
 ## Ingesting results
 
@@ -154,8 +164,8 @@ Commit the proposal edits by path. Never commit the results file or the bundle.
   names `.build/DerivedData/...` points at whatever the last `make build` made, not the app under test.
 - Testers' ticks are stored by each expected item's place in its check. Regenerating a bundle must keep the order
   and wording of a carried-over check's `expected` items, or saved ticks land on the wrong items.
-- Overwrite a bundle testers already use in place, and never overwrite its `stamp.js`. Some browsers keep a
-  file page's saved results per path, so a bundle at a new path can start empty there.
+- Some browsers keep a file page's saved results per path, so a bundle at a new path can start empty there. Testers
+  carry their results over with an export and an import. That is no reason to overwrite the old bundle.
 - uniterm scrubs `UNITERM_` and `GHOSTTY_` variables from what its shells inherit. Helpers use the `UHC_` names.
 - Never start the app with `&` from a script. A background job starts with SIGINT ignored, and the app's terminals
   inherit it, so Ctrl-C stops working.
