@@ -249,3 +249,4 @@
 | [20261230-a-photos-library-whose-name-ends-in-u0600-is-not-protected](20261230-a-photos-library-whose-name-ends-in-u0600-is-not-protected.md) | A Photos library whose name ends in U+0600 is not treated as a protected place | open |
 | [20261230-an-rpath-spelling-the-check-misses-loads-an-unchecked-packaged-library](20261230-an-rpath-spelling-the-check-misses-loads-an-unchecked-packaged-library.md) | A respelled `@rpath` load lets a packaged library's own loads go unchecked | open |
 | [20261230-the-first-try-report-misreads-runs-github-gave-no-runner](20261230-the-first-try-report-misreads-runs-github-gave-no-runner.md) | The first-try report counts a missing runner as a failed or flaky first try, and misses some failing tests | open |
+| [20261230-a-vm-run-lists-crash-reports-from-hours-before-it-started](20261230-a-vm-run-lists-crash-reports-from-hours-before-it-started.md) | A VM run lists crash reports from hours before it started (not confirmed) | open |
