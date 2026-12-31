@@ -36,7 +36,7 @@ LAUNCH="Packages/UnitermKit/Sources/TerminalSurface/TerminalSession.swift"
 scan_delegate() {
   perl -0777 -e '
     my ($file) = @ARGV;
-    open(my $fh, "<", $file) or exit 0;
+    open(my $fh, "<", $file) or die "cannot read $file\n";
     local $/;
     my $text = <$fh>;
 
@@ -74,7 +74,7 @@ scan_delegate() {
 scan_declarations() {
   perl -0777 -e '
     my ($file, $where) = @ARGV;
-    open(my $fh, "<", $file) or exit 0;
+    open(my $fh, "<", $file) or die "cannot read $file\n";
     local $/;
     my $text = <$fh>;
     while ($text =~ /\b(struct|extension|class|enum)\s+ResolvedDirectory\b([^{]*)\{/g) {
@@ -104,25 +104,42 @@ scan_declarations() {
   ' "$1" "$2"
 }
 
+# Runs a grep for which no match is a result, and fails when the grep itself did. A scan that could
+# not run has shown nothing, so the caller ends the check on a failure.
+scan() {
+  local found=0
+
+  # -a, since GNU grep prints nothing on stdout for a file it takes for binary.
+  grep -a "$@" || found=$?
+
+  if [ "$found" -gt 1 ]; then
+    echo "error: a scan failed: grep exited $found" >&2
+    return "$found"
+  fi
+}
+
 check_root() {
   local root="$1"
   local status=0
-  local file
+  local file files found
 
   fail() {
     echo "error: $*" >&2
     status=1
   }
 
-  if ! grep -Eq 'public var workingDirectory: ResolvedDirectory$' "$root/$LAUNCH"; then
+  found="$(scan -E 'public var workingDirectory: ResolvedDirectory$' "$root/$LAUNCH")" || return 1
+  if [ -z "$found" ]; then
     fail "$LAUNCH: TerminalLaunch.workingDirectory is not a ResolvedDirectory."
   fi
 
-  if ! grep -Eq 'public var fallbackDirectory: ResolvedDirectory$' "$root/$LAUNCH"; then
+  found="$(scan -E 'public var fallbackDirectory: ResolvedDirectory$' "$root/$LAUNCH")" || return 1
+  if [ -z "$found" ]; then
     fail "$LAUNCH: TerminalLaunch.fallbackDirectory is not a ResolvedDirectory."
   fi
 
-  if ! grep -Eq '^public struct ResolvedDirectory' "$root/$RESOLVER"; then
+  found="$(scan -E '^public struct ResolvedDirectory' "$root/$RESOLVER")" || return 1
+  if [ -z "$found" ]; then
     fail "$RESOLVER: ResolvedDirectory is missing."
   fi
 
@@ -130,18 +147,45 @@ check_root() {
   # files, so a header that spans lines, or an extension in another file, is seen. A declaration
   # that conforms to Codable or a literal protocol is refused. An initializer is refused unless it
   # is private to the resolver's own file, and an extension elsewhere may declare none.
-  local finding
+  local finding findings where
+  # -type f leaves out an editor's lock file, which is a link to nowhere. -prune keeps the walk out of
+  # .build, where a running build deletes folders.
+  if ! files="$(find "$root/Packages" "$root/App" -name .build -prune -o -type f -name '*.swift' -print)"; then
+    fail "the scan for Swift files failed."
+    return 1
+  fi
+
   while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    where=other
+    [ "${file#"$root"/}" != "$RESOLVER" ] || where=own
+
+    if ! findings="$(scan_declarations "$file" "$where")"; then
+      fail "the scan of ${file#"$root"/} failed."
+      continue
+    fi
+
     while IFS= read -r finding; do
-      [ -n "$finding" ] && fail "${file#"$root"/}: $finding"
-    done < <(scan_declarations "$file" "$([ "${file#"$root"/}" = "$RESOLVER" ] && echo own || echo other)")
-  done < <(find "$root/Packages" "$root/App" -name '*.swift' -not -path '*/.build/*' 2>/dev/null)
+      [ -z "$finding" ] || fail "${file#"$root"/}: $finding"
+    done <<<"$findings"
+  done <<<"$files"
+
+  if ! findings="$(scan_delegate "$root/App/AppDelegate.swift")"; then
+    fail "the scan of App/AppDelegate.swift failed."
+    return 1
+  fi
 
   while IFS= read -r finding; do
-    [ -n "$finding" ] && fail "App/AppDelegate.swift: $finding"
-  done < <(scan_delegate "$root/App/AppDelegate.swift")
+    [ -z "$finding" ] || fail "App/AppDelegate.swift: $finding"
+  done <<<"$findings"
+
+  if ! files="$(find "$root/Packages/UnitermKit/Sources" "$root/App" -type f -name '*.swift')"; then
+    fail "the scan for app and package sources failed."
+    return 1
+  fi
 
   while IFS= read -r file; do
+    [ -n "$file" ] || continue
     local relative="${file#"$root"/}"
 
     case "$relative" in
@@ -150,15 +194,20 @@ check_root() {
       Packages/UnitermKit/Tests/*) continue ;;
     esac
 
-    if grep -Eq 'DirectoryResolver[[:space:]]*(\(|\.[[:space:]]*init)' "$file"; then
+    found="$(scan -E 'DirectoryResolver[[:space:]]*(\(|\.[[:space:]]*init)' "$file")" || return 1
+    if [ -n "$found" ]; then
       fail "$relative: constructs a DirectoryResolver. Only the app delegate builds one."
     fi
-  done < <(find "$root/Packages/UnitermKit/Sources" "$root/App" -name '*.swift' 2>/dev/null)
+  done <<<"$files"
 
   return "$status"
 }
 
 self_test() {
+  # Sourced before the RETURN trap is set, since the end of a sourced file fires that trap too.
+  # shellcheck source=scripts/self-test-lib.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/self-test-lib.sh"
+
   local scratch
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-resolved-directory.XXXXXX")"
   trap 'rm -rf "$scratch"' RETURN
@@ -299,6 +348,65 @@ self_test() {
   printf 'let second = DirectoryResolver.init(home: "/tmp")\n' \
     >"$scratch/case/Packages/UnitermKit/Sources/WindowKit/Second.swift"
   expect "a second resolver built by init" reject "constructs a DirectoryResolver"
+
+  # A NUL byte or one that is not UTF-8 makes GNU grep take a file for binary.
+  gnu_like_grep "$scratch/gnu"
+
+  local byte
+  for byte in '\0000' '\0377'; do
+    seed
+    printf 'let r = DirectoryResolver() // %b\n' "$byte" >"$scratch/case/App/Zz.swift"
+    PATH="$scratch/gnu:$PATH" expect "a resolver on a line with the byte $byte" \
+      reject "App/Zz.swift: constructs a DirectoryResolver"
+  done
+
+  seed
+  ln -s nobody@nowhere.1:1 "$scratch/case/App/.#A.swift"
+  expect "an editor's lock file" accept
+
+  seed
+  mkdir "$scratch/case/App/X.swift"
+  expect "a folder named like a source file" accept
+
+  # A build writes and deletes under .build while the check runs, so the walk stays out of it.
+  seed
+  mkdir -p "$scratch/case/Packages/UnitermKit/.build/gone"
+  chmod 000 "$scratch/case/Packages/UnitermKit/.build/gone"
+  expect "a build folder that cannot be read" accept
+  chmod 700 "$scratch/case/Packages/UnitermKit/.build/gone"
+
+  seed
+  expect_each_scan_checked "$scratch" "grep find perl" "$BASH" "${BASH_SOURCE[0]}" "$scratch/case" ||
+    failures=1
+
+  seed
+  rm -rf "$scratch/case/Packages"
+  expect "a missing package folder" reject "failed"
+
+  seed
+  rm "$scratch/case/App/AppDelegate.swift"
+  expect "a missing app delegate" reject "failed"
+
+  # macOS's bash 3.2 keeps a descriptor open for each process substitution in a loop, and past its
+  # limit the scans stop without a word. So a violation at the end of a large tree is scanned under
+  # that bash. How far the leak gets depends on the descriptor limit, so the case sets macOS's usual
+  # 256.
+  if [ -x /bin/bash ]; then
+    seed
+
+    local i output got=0
+    for i in $(seq 1 600); do
+      printf 'let x = 1\n' >"$scratch/case/App/F$i.swift"
+    done
+    printf 'let second = DirectoryResolver()\n' >"$scratch/case/App/Zz.swift"
+
+    output="$(ulimit -n 256 && /bin/bash "${BASH_SOURCE[0]}" "$scratch/case" 2>&1)" || got=$?
+
+    if [ "$got" = "0" ] || [[ "$output" != *"Zz.swift"* ]]; then
+      echo "self-test: /bin/bash did not scan to the end of a tree of 600 files: $output" >&2
+      failures=1
+    fi
+  fi
 
   return "$failures"
 }

@@ -127,8 +127,8 @@ jobs:
   # The source scans, the script parse check, and the fixtures of CI itself run for every change. Those
   # that need macOS run in a macOS job when their inputs change.
   #
-  # On a developer's Mac on 2026-12-30, make check took 46 seconds, and the part of make test-ci that
-  # runs on Linux took 163, about 3.5 minutes in all. The limit of 20 minutes leaves room for a Linux
+  # On a developer's Mac on 2026-12-30, make check took 87 seconds, and the part of make test-ci that
+  # runs on Linux took 163, about 4 minutes in all. The limit of 20 minutes leaves room for a Linux
   # runner that is several times slower.
   checks:
     runs-on: ubuntu-latest

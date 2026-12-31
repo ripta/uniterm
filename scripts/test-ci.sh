@@ -488,6 +488,9 @@ done
 select_case "a Swift change runs the format check" 'swift_change UITests/TabsUITests.swift' '.checks == ["fmt-check"]'
 select_case "a scan that must run under macOS's bash runs when it changes" \
   'other_change scripts/check-private-webkit.sh' '.checks == ["check-private-webkit","test-ci"]'
+select_case "what the scans' self-tests share runs those scans, and no test" \
+  'other_change scripts/self-test-lib.sh' \
+  '.checks == ["check-path-names","check-private-webkit","test-ci"] and (.package_all | not) and (.ui_all | not)'
 select_case "a project edit that drops a helper's entitlement runs the helper sandbox check" \
   'other_change Helpers/ImageDecoder/ImageDecoder.entitlements' '.checks | index("test-helper-sandbox")'
 select_case "a project edit runs the helper sandbox check" \

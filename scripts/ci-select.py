@@ -72,7 +72,7 @@ NO_TEST_SCRIPTS = re.compile(
     r"package-test-times\.py|"
     r"ghostty-proof-key\.sh|ghostty-offline-check\.sh|swiftpm-offline-check\.sh|vendor-janet\.sh|"
     r"collect-licenses\.sh|fetch-starter-list\.sh|fetch-web-assets\.sh|adapter-digest\.sh|"
-    r"private-webkit-signatures\.sh|make-host-look-alikes\.py)"
+    r"private-webkit-signatures\.sh|make-host-look-alikes\.py|self-test-lib\.sh)"
 )
 
 # What the app and its helpers are built from. The map places a change to one, or it runs the whole UI
@@ -835,9 +835,10 @@ def due_checks(root, base, changed, layout, selection):
         ):
             selection.check("test-ci", why)
 
-        if path == "scripts/check-private-webkit.sh":
+        # Those two scans run on macOS too, and their self-tests share a file.
+        if path in ("scripts/check-private-webkit.sh", "scripts/self-test-lib.sh"):
             selection.check("check-private-webkit", why)
-        if path == "scripts/check-path-names.sh":
+        if path in ("scripts/check-path-names.sh", "scripts/self-test-lib.sh"):
             selection.check("check-path-names", why)
 
         shared = (

@@ -13,6 +13,10 @@
 set -euo pipefail
 
 self_test() {
+  # Sourced before the RETURN trap is set, since the end of a sourced file fires that trap too.
+  # shellcheck source=scripts/self-test-lib.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/self-test-lib.sh"
+
   local scratch self
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-ghosttykit-imports.XXXXXX")"
   trap 'rm -rf "$scratch"' RETURN
@@ -83,6 +87,28 @@ self_test() {
   echo 'GhosttyKit.xcframework in Frameworks' >"$tree/uniterm.xcodeproj/project.pbxproj"
   expect "the app linking the library" reject "outside the build verification step"
 
+  # A NUL byte or one that is not UTF-8 makes GNU grep take a file for binary.
+  gnu_like_grep "$scratch/gnu"
+
+  local byte surface="$tree/Packages/UnitermKit/Sources/TerminalSurface/Surface.swift"
+  for byte in '\0000' '\0377'; do
+    seed
+    printf 'public import GhosttyKit // %b\n' "$byte" >"$surface"
+    expect "a re-export on a line with the byte $byte" reject "re-exports GhosttyKit" "$scratch/gnu"
+
+    seed
+    printf 'import GhosttyKit // %b\n' "$byte" >"$surface"
+    expect "a plain import on a line with the byte $byte" reject "must use" "$scratch/gnu"
+
+    seed
+    printf 'GhosttyKit.xcframework in Frameworks %b\n' "$byte" >"$tree/uniterm.xcodeproj/project.pbxproj"
+    expect "the app linking the library on a line with the byte $byte" \
+      reject "outside the build verification step" "$scratch/gnu"
+  done
+
+  seed
+  expect_each_scan_checked "$scratch" "grep python3" "$BASH" "$self" "$tree" || failures=1
+
   seed
   expect "a manifest scan that fails" reject "failed" "$scratch/broken-python"
 
@@ -125,7 +151,9 @@ import_pattern='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*(public[[:space:]]+|packa
 # not run has shown nothing, so call this only where set -e ends the check.
 scan() {
   local found=0
-  grep "$@" || found=$?
+
+  # -a, since GNU grep prints nothing on stdout for a file it takes for binary.
+  grep -a "$@" || found=$?
 
   if [ "$found" -gt 1 ]; then
     echo "error: a scan failed: grep exited $found" >&2
@@ -174,10 +202,13 @@ while IFS= read -r file; do
 
   case "$relative" in
   Packages/UnitermKit/Sources/TerminalSurface/*)
-    if grep -Eq '^[[:space:]]*(@_exported[[:space:]]+|public[[:space:]]+|package[[:space:]]+)+import[[:space:]]+GhosttyKit' "$file"; then
+    reexports="$(scan -E '^[[:space:]]*(@_exported[[:space:]]+|public[[:space:]]+|package[[:space:]]+)+import[[:space:]]+GhosttyKit' "$file")"
+    if [ -n "$reexports" ]; then
       fail "$relative re-exports GhosttyKit. Use \`internal import GhosttyKit\`."
-    elif grep -E "$import_pattern" "$file" | grep -vEq '^[[:space:]]*internal[[:space:]]+import[[:space:]]+GhosttyKit'; then
-      fail "$relative must use \`internal import GhosttyKit\`."
+    else
+      imports="$(scan -E "$import_pattern" "$file")"
+      others="$(scan -vE '^[[:space:]]*internal[[:space:]]+import[[:space:]]+GhosttyKit' <<<"$imports")"
+      [ -z "$others" ] || fail "$relative must use \`internal import GhosttyKit\`."
     fi
     ;;
   esac

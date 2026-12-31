@@ -7,6 +7,7 @@ braces around them. A file whose braces do not balance raises Unreadable, and th
 everything that file could reach.
 """
 
+import os
 import re
 
 IDENTIFIER = re.compile(r"(?<![\w$])[^\W\d]\w*")
@@ -24,6 +25,24 @@ STRING_OPENING = re.compile(r'(#*)("""(?=[ \t]*\r?\n)|")')
 
 class Unreadable(Exception):
     pass
+
+
+def swift_files(folder):
+    """The Swift files under a folder, in path order.
+
+    A folder that is missing or cannot be read raises OSError. os.walk and rglob would pass over it,
+    and a check that read nothing there would report that it found nothing wrong.
+    """
+
+    def failed(problem):
+        raise problem
+
+    return sorted(
+        os.path.join(directory, name)
+        for directory, _, names in os.walk(folder, onerror=failed)
+        for name in names
+        if name.endswith(".swift")
+    )
 
 
 def mask(text):

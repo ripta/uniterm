@@ -17,6 +17,18 @@ set -euo pipefail
 SOURCES="Packages/UnitermKit/Sources"
 LIST="spec/declared-stable-versions.md"
 
+# Runs a grep for which no match is a result, and fails when the grep itself did. A scan that could
+# not run has shown nothing, so the caller ends the check on a failure.
+scan() {
+  local found=0
+  grep "$@" || found=$?
+
+  if [ "$found" -gt 1 ]; then
+    echo "error: a scan failed: grep exited $found" >&2
+    return "$found"
+  fi
+}
+
 # Prints the file with comments, and the contents of string literals, blanked. Newlines survive.
 strip_comments() {
   perl -0777 -ne '
@@ -26,7 +38,7 @@ strip_comments() {
       else { (my $m = $&) =~ s/[^\n]/ /g; $m }
     }gse;
     print;
-  ' "$1"
+  ' <"$1"
 }
 
 # Prints the names listed as declared stable, one for each bullet under "## Declared stable".
@@ -39,22 +51,56 @@ declared_names() {
     if (/^##\s+Declared stable\s*$/) { $in = 1; next }
     if (/^##\s/) { $in = 0 }
     print "$1\n" if $in && /^[-*]\s+`([^`]+)`/;
-  ' "$list"
+  ' <"$list"
 }
 
 # Prints the number a named constant holds, or nothing when the declaration is not found.
 # The pattern holds the surrounding declaration and one capture group for the number.
 read_constant() {
-  local file="$1" pattern="$2"
+  local file="$1" pattern="$2" code
 
-  strip_comments "$file" | perl -0777 -ne 'print "$1\n" if /'"$pattern"'/s' | head -n 1
+  # perl is not piped into perl, so the self-test can number the calls in one order.
+  code="$(strip_comments "$file")" || return
+
+  perl -0777 -ne 'print "$1\n" if /'"$pattern"'/s' <<<"$code" | head -n 1
+}
+
+# Prints "line<TAB>ok<TAB>applet type expression<TAB>major<TAB>minor" for each construction of a command
+# schema in a file, and "line<TAB>?" for one it cannot read.
+find_schemas() {
+  local code
+  code="$(strip_comments "$1")" || return
+
+  perl -0777 -ne '
+    while (/(?<![\w.])AppletCommandSchema\s*\(/g) {
+      my $rest = substr($_, $+[0]);
+      my $line = 1 + (() = substr($_, 0, $-[0]) =~ /\n/g);
+
+      if ($rest =~ /\A\s*appletType\s*:\s*([^,]+?)\s*,\s*version\s*:\s*AppletSchemaVersion\s*\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)/s) {
+        my $minor = defined $3 ? $3 : 0;
+        print "$line\tok\t$1\t$2\t$minor\n";
+      } else {
+        print "$line\t?\n";
+      }
+    }
+
+    # Forms that build or rename the type without the plain call: an explicit init, a typealias,
+    # and a contextual init. The scan cannot read their version, so each one fails.
+    while (/AppletCommandSchema\s*\.\s*init\s*\(|typealias\s+\w+\s*=\s*(?:\w+\.)*AppletCommandSchema\b|:\s*AppletCommandSchema\s*=\s*\.init\b/g) {
+      my $line = 1 + (() = substr($_, 0, $-[0]) =~ /\n/g);
+      print "$line\t?\n";
+    }
+  ' <<<"$code"
 }
 
 check_root() {
   local root="$1"
   local status=0
   local declared
-  declared="$(declared_names "$root/$LIST")"
+  if ! declared="$(declared_names "$root/$LIST")"; then
+    echo "error: the scan of $LIST failed." >&2
+    return 1
+  fi
 
   fail() {
     echo "error: $*" >&2
@@ -85,7 +131,10 @@ check_root() {
       return 0
     fi
 
-    value="$(read_constant "$root/$file" "$pattern")"
+    if ! value="$(read_constant "$root/$file" "$pattern")"; then
+      fail "the scan of $file failed, so $name was not read."
+      return 0
+    fi
 
     if ! [[ "$value" =~ ^[0-9]+$ ]]; then
       fail "$name was not found in $file, so it was not checked. Update scripts/check-external-versions.sh if it moved."
@@ -112,13 +161,22 @@ check_root() {
     return "$status"
   fi
 
-  local schemas=0 file relative line text name major minor version
+  local schemas=0 file files builds relative line text name major minor version
+
+  if ! files="$(scan -rl 'AppletCommandSchema' "$root/$SOURCES" --include='*.swift' | sort)"; then
+    fail "the scan for command schemas failed."
+    return 1
+  fi
 
   while IFS= read -r file; do
+    [ -n "$file" ] || continue
     relative="${file#"$root"/}"
 
-    # Prints "line<TAB>applet type expression<TAB>major<TAB>minor" for each construction, and
-    # "line<TAB>?" for one it cannot read.
+    if ! builds="$(find_schemas "$file")"; then
+      fail "the scan of $relative failed."
+      continue
+    fi
+
     while IFS=$'\t' read -r line text name major minor; do
       [ -n "$line" ] || continue
       schemas=$((schemas + 1))
@@ -136,27 +194,8 @@ check_root() {
       fi
 
       check_value "command schema $name" "$relative:$line" "$version"
-    done < <(strip_comments "$file" | perl -0777 -ne '
-      while (/(?<![\w.])AppletCommandSchema\s*\(/g) {
-        my $rest = substr($_, $+[0]);
-        my $line = 1 + (() = substr($_, 0, $-[0]) =~ /\n/g);
-
-        if ($rest =~ /\A\s*appletType\s*:\s*([^,]+?)\s*,\s*version\s*:\s*AppletSchemaVersion\s*\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)/s) {
-          my $minor = defined $3 ? $3 : 0;
-          print "$line\tok\t$1\t$2\t$minor\n";
-        } else {
-          print "$line\t?\n";
-        }
-      }
-
-      # Forms that build or rename the type without the plain call: an explicit init, a typealias,
-      # and a contextual init. The scan cannot read their version, so each one fails.
-      while (/AppletCommandSchema\s*\.\s*init\s*\(|typealias\s+\w+\s*=\s*(?:\w+\.)*AppletCommandSchema\b|:\s*AppletCommandSchema\s*=\s*\.init\b/g) {
-        my $line = 1 + (() = substr($_, 0, $-[0]) =~ /\n/g);
-        print "$line\t?\n";
-      }
-    ')
-  done < <(grep -rl 'AppletCommandSchema' "$root/$SOURCES" --include='*.swift' | sort)
+    done <<<"$builds"
+  done <<<"$files"
 
   if [ "$schemas" = "0" ]; then
     fail "no AppletCommandSchema was found under $SOURCES, so no command schema was checked."
@@ -172,6 +211,8 @@ self_test() {
   trap 'rm -rf "$scratch"' EXIT
 
   local failures=0
+  # shellcheck source=scripts/self-test-lib.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/self-test-lib.sh"
 
   # expect NAME accept|reject [TEXT]. A reject must also say TEXT.
   expect() {
@@ -331,6 +372,10 @@ self_test() {
   fresh
   rm "$scratch/case/$LIST"
   expect "a missing list reads as empty" accept
+
+  fresh
+  expect_each_scan_checked "$scratch" "perl grep sort head" "$BASH" "${BASH_SOURCE[0]}" "$scratch/case" ||
+    failures=1
 
   rm -rf "$scratch/case"
   expect "a missing source tree" reject "does not exist"

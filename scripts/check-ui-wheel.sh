@@ -31,22 +31,34 @@ find_wheels() {
       my $line = 1 + (() = substr($_, 0, $-[0]) =~ /\n/g);
       print "$ARGV:$line:$receiver\n";
     }
-  ' "$1"
+  ' <"$1"
 }
 
 check_root() {
   local root="$1"
   local status=0
   local helper_calls=0
-  local file match line receiver
+  local file files match matches line receiver
 
   if [ ! -d "$root/UITests" ]; then
     echo "error: $root/UITests does not exist, so no wheel was checked." >&2
     return 1
   fi
 
+  if ! files="$(find "$root/UITests" -type f -name '*.swift' | sort)"; then
+    echo "error: the scan of $root/UITests failed." >&2
+    return 1
+  fi
+
   while IFS= read -r file; do
+    [ -n "$file" ] || continue
     relative="${file#"$root"/}"
+
+    if ! matches="$(find_wheels "$file")"; then
+      echo "error: the scan of $relative failed." >&2
+      status=1
+      continue
+    fi
 
     while IFS= read -r match; do
       [ -n "$match" ] || continue
@@ -62,8 +74,8 @@ check_root() {
 
       echo "error: $relative:$line sends a wheel outside sendWheel. Use sendWheel from $HELPER." >&2
       status=1
-    done < <(find_wheels "$file")
-  done < <(find "$root/UITests" -name '*.swift' | sort)
+    done <<<"$matches"
+  done <<<"$files"
 
   return "$status"
 }
@@ -76,6 +88,8 @@ self_test() {
   trap 'rm -rf "$scratch"' EXIT
 
   local failures=0
+  # shellcheck source=scripts/self-test-lib.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/self-test-lib.sh"
 
   # expect NAME accept|reject [FILE:LINE]. A reject must also report that file and line.
   expect() {
@@ -133,6 +147,18 @@ self_test() {
 
   printf 'let s = "list.scroll(byDeltaX: 0, deltaY: 1)"\n' >"$scratch/case/UITests/A.swift"
   expect "a wheel's text inside a string" accept
+
+  printf 'let x = 1\n' >"$scratch/case/UITests/A.swift"
+  expect_each_scan_checked "$scratch" "find sort perl" "$BASH" "${BASH_SOURCE[0]}" "$scratch/case" ||
+    failures=1
+
+  rm -rf "$scratch/case"
+  mkdir -p "$scratch/case/UITests"
+  ln -s nobody@nowhere.1:1 "$scratch/case/UITests/.#A.swift"
+  expect "an editor's lock file" accept
+
+  mkdir "$scratch/case/UITests/X.swift"
+  expect "a folder named like a source file" accept
 
   rm -rf "$scratch/case"
   expect "a missing UITests directory" reject "$scratch/case/UITests"

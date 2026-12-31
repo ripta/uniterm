@@ -71,8 +71,10 @@ exempt_files=(
 table_names() {
   local root="$1"
 
-  find "$root/$MODULE" -name '*.swift' -print0 2>/dev/null \
-    | xargs -0 perl -ne 'print "$1\n" while /\bname:\s*"(_[A-Za-z0-9_:]+)"/g' 2>/dev/null \
+  # perl -n only warns about a file it cannot open, so a warning ends it.
+  find "$root/$MODULE" -type f -name '*.swift' -print0 \
+    | xargs -0 perl -ne 'BEGIN { $SIG{__WARN__} = sub { die @_ } }
+        print "$1\n" while /\bname:\s*"(_[A-Za-z0-9_:]+)"/g' \
     | sort -u
 }
 
@@ -85,7 +87,7 @@ find_reaches() {
 
   perl -0777 -e '
     my ($file, $relative, @names) = @ARGV;
-    open(my $in, "<", $file) or exit 0;
+    open(my $in, "<", $file) or die "cannot read $file\n";
     local $/;
     my $text = <$in>;
     $text =~ s{("""(?:.|\n)*?""")|("(?:\\.|[^"\\\n])*")|(//[^\n]*)|(/\*.*?\*/)}{
@@ -132,7 +134,7 @@ find_reaches() {
 
 check_root() {
   local root="$1"
-  local status=0 names=() name dir file relative prefix allowed exempt hit hits
+  local status=0 names=() name dir file files table relative prefix allowed exempt hit hits
 
   if [ ! -d "$root/$MODULE" ]; then
     echo "error: $MODULE: the module does not exist, so no private selector table was read." >&2
@@ -140,9 +142,15 @@ check_root() {
     return 1
   fi
 
+  if ! table="$(table_names "$root")"; then
+    echo "error: the scan of the private selector table failed." >&2
+
+    return 1
+  fi
+
   while IFS= read -r name; do
     [ -n "$name" ] && names+=("$name")
-  done < <(table_names "$root")
+  done <<<"$table"
 
   if [ "${#names[@]}" = "0" ]; then
     echo "error: $MODULE: it holds no underscore selector in a name: \"_...\" table, so the check has nothing to compare. Update scripts/check-private-webkit.sh if the table moved." >&2
@@ -151,9 +159,15 @@ check_root() {
   fi
 
   for dir in "${SCAN_DIRS[@]}"; do
-    [ -d "$root/$dir" ] || continue
+    # find fails on a folder that is not there.
+    if ! files="$(find "$root/$dir" -type f \( -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.h' -o -name '*.c' -o -name '*.cc' -o -name '*.cpp' \) | sort)"; then
+      echo "error: the scan of $dir failed." >&2
+
+      return 1
+    fi
 
     while IFS= read -r file; do
+      [ -n "$file" ] || continue
       relative="${file#"$root"/}"
       allowed=0
 
@@ -171,14 +185,18 @@ check_root() {
 
       # bash 3.2 keeps a descriptor open for each process substitution inside this loop, so the
       # reaches come through a command substitution instead.
-      hits="$(find_reaches "$file" "$relative" "${names[@]}")"
+      if ! hits="$(find_reaches "$file" "$relative" "${names[@]}")"; then
+        echo "error: the scan of $relative failed." >&2
+        status=1
+        continue
+      fi
 
       while IFS= read -r hit; do
         [ -n "$hit" ] || continue
         echo "error: $hit. Only $MODULE may reach private WebKit API." >&2
         status=1
       done <<<"$hits"
-    done < <(find "$root/$dir" \( -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.h' -o -name '*.c' -o -name '*.cc' -o -name '*.cpp' \) | sort)
+    done <<<"$files"
   done
 
   return "$status"
@@ -191,13 +209,29 @@ self_test() {
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-private-webkit.XXXXXX")"
   trap 'rm -rf "$scratch"' EXIT
 
-  local failures=0 case_dir="$scratch/case"
+  local failures=0 case_dir="$scratch/case" dir
+  # shellcheck source=scripts/self-test-lib.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/self-test-lib.sh"
 
   reset() {
     rm -rf "$case_dir"
-    mkdir -p "$case_dir/$MODULE" "$case_dir/Packages/UnitermKit/Sources/Other" "$case_dir/App"
+    mkdir -p "$case_dir/$MODULE" "$case_dir/Packages/UnitermKit/Sources/Other"
+    for dir in "${SCAN_DIRS[@]}"; do
+      mkdir -p "$case_dir/$dir"
+    done
     printf 'static let a = PrivateSelector(owner: "WKWebView", name: "_webProcessIdentifier", encoding: "i16@0:8")\n' \
       >"$case_dir/$MODULE/Table.swift"
+  }
+
+  # Arguments: a name, and the text the rejection reports.
+  expect_failure() {
+    local name="$1" text="$2" got=0 output
+    output="$(check_root "$case_dir" 2>&1)" || got=$?
+
+    if [ "$got" = "0" ] || [[ "$output" != *"$text"* ]]; then
+      echo "self-test: $name was not reported: $output" >&2
+      failures=1
+    fi
   }
 
   # expect NAME accept|reject [FILE:LINE]. A reject must also report that file and line.
@@ -409,6 +443,31 @@ self_test() {
       failures=1
     fi
   fi
+
+  reset
+  printf 'let x = 1\n' >"$case_dir/App/A.swift"
+  expect_each_scan_checked "$scratch" "find sort xargs perl" "$BASH" "${BASH_SOURCE[0]}" "$case_dir" ||
+    failures=1
+
+  reset
+  ln -s nobody@nowhere.1:1 "$case_dir/App/.#A.swift"
+  expect "an editor's lock file" accept
+
+  reset
+  mkdir "$case_dir/App/X.swift"
+  expect "a folder named like a source file" accept
+
+  reset
+  ln -s nobody@nowhere.1:1 "$case_dir/$MODULE/.#Table.swift"
+  expect "an editor's lock file in the module" accept
+
+  reset
+  mkdir "$case_dir/$MODULE/X.swift"
+  expect "a folder named like a source file in the module" accept
+
+  reset
+  rm -rf "$case_dir/UITests"
+  expect_failure "a source folder that is gone" "the scan of UITests failed"
 
   rm -rf "$case_dir"
   expect "a missing module" reject "$MODULE"

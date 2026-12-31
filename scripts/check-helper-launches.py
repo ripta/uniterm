@@ -16,6 +16,7 @@ import importlib.util
 import os
 import re
 import sys
+import tempfile
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPTS)
@@ -68,6 +69,18 @@ def findings(targets, reach, files, launchers):
                 yield f"{path}: {target} uses {call} and does not depend on {program}. Add the dependency."
 
 
+def test_files(root, targets):
+    """Each Swift file of a test or support target, as package path to (target, text)."""
+    files = {}
+    for target, (_, _, folder) in targets.items():
+        if not folder.startswith("Tests/"):
+            continue
+        for path in swiftsrc.swift_files(os.path.join(root, PACKAGE, folder)):
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                files[os.path.relpath(path, os.path.join(root, PACKAGE))] = (target, handle.read())
+    return files
+
+
 def self_test():
     targets = {
         "Helper": ("executableTarget", [], "Sources/Helper"),
@@ -103,6 +116,24 @@ def self_test():
         if bool(found) != refused:
             print(f"self-test: {name}: {'allowed' if refused else found}", file=sys.stderr)
             failed = True
+    with tempfile.TemporaryDirectory() as root:
+        folder = os.path.join(root, PACKAGE, "Tests/Lacks")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "A.swift"), "w", encoding="utf-8") as handle:
+            handle.write(literal)
+
+        lacks = {"Lacks": targets["Lacks"]}
+        if test_files(root, lacks) != {"Tests/Lacks/A.swift": ("Lacks", literal)}:
+            print("self-test: a test target's file is not read", file=sys.stderr)
+            failed = True
+
+        try:
+            test_files(root, targets)
+            print("self-test: a test target's folder that cannot be scanned is passed over", file=sys.stderr)
+            failed = True
+        except OSError:
+            pass
+
     return failed
 
 
@@ -119,16 +150,10 @@ def main():
     targets = manifest.package_targets()
     reach = {name: manifest.reach_of(targets, name) for name in targets}
 
-    files = {}
-    for target, (_, _, folder) in targets.items():
-        if not folder.startswith("Tests/"):
-            continue
-        for directory, _, names in os.walk(os.path.join(root, PACKAGE, folder)):
-            for name in names:
-                if name.endswith(".swift"):
-                    path = os.path.join(directory, name)
-                    with open(path, encoding="utf-8", errors="replace") as handle:
-                        files[os.path.relpath(path, os.path.join(root, PACKAGE))] = (target, handle.read())
+    try:
+        files = test_files(root, targets)
+    except OSError as problem:
+        sys.exit(f"error: the scan of the test targets failed: {problem}")
 
     found = list(findings(targets, reach, files, LAUNCHERS))
     for line in found:

@@ -107,7 +107,7 @@ scan() {
 check_root() {
   local root="$1"
   local status=0
-  local module file line
+  local module file files line lines
 
   for module in $MODULES; do
     if [ ! -d "$root/$SOURCES/$module" ]; then
@@ -116,19 +116,37 @@ check_root() {
       continue
     fi
 
+    if ! files="$(find "$root/$SOURCES/$module" -type f -name '*.swift')"; then
+      echo "error: the scan of $SOURCES/$module failed." >&2
+      status=1
+      continue
+    fi
+
     while IFS= read -r file; do
+      [ -n "$file" ] || continue
+
+      if ! lines="$(scan "$file")"; then
+        echo "error: the scan of ${file#"$root"/} failed." >&2
+        status=1
+        continue
+      fi
+
       while IFS= read -r line; do
         [ -n "$line" ] || continue
         echo "error: ${file#"$root"/}:$line: a file URL from a path says no isDirectory:." >&2
         status=1
-      done < <(scan "$file")
-    done < <(find "$root/$SOURCES/$module" -name '*.swift')
+      done <<<"$lines"
+    done <<<"$files"
   done
 
   return "$status"
 }
 
 self_test() {
+  # Sourced before the RETURN trap is set, since the end of a sourced file fires that trap too.
+  # shellcheck source=scripts/self-test-lib.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/self-test-lib.sh"
+
   local scratch
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-file-url-kind.XXXXXX")"
   trap 'rm -rf "$scratch"' RETURN
@@ -178,8 +196,40 @@ self_test() {
     'let a = #"\\(URL(fileURLWithPath: path))"#\n'
   expect "another filePath label" accept 'XCTFail("x", filePath: file)\n'
 
+  printf 'let a = 1\n' >"$scratch/$SOURCES/WindowKit/Case.swift"
+  expect_each_scan_checked "$scratch" "find perl" "$BASH" "${BASH_SOURCE[0]}" "$scratch" || failures=1
+
+  ln -s nobody@nowhere.1:1 "$scratch/$SOURCES/WindowKit/.#A.swift"
+  expect "a lock file an editor leaves" accept 'let a = 1\n'
+  unlink "$scratch/$SOURCES/WindowKit/.#A.swift"
+
+  mkdir "$scratch/$SOURCES/WindowKit/X.swift"
+  expect "a folder named like a source file" accept 'let a = 1\n'
+  rmdir "$scratch/$SOURCES/WindowKit/X.swift"
+
   rmdir "$scratch/$SOURCES/TextViewerModel"
   expect "a module that is gone" reject 'let a = 1\n'
+  mkdir "$scratch/$SOURCES/TextViewerModel"
+
+  # macOS's bash 3.2 keeps a descriptor open for each process substitution in a loop, and past its
+  # limit the scans stop without a word. So a violation at the end of a large tree is scanned under
+  # that bash. How far the leak gets depends on the descriptor limit, so the case sets macOS's usual
+  # 256.
+  if [ -x /bin/bash ]; then
+
+    local i output got=0
+    for i in $(seq 1 600); do
+      printf 'let x = 1\n' >"$scratch/$SOURCES/WindowKit/F$i.swift"
+    done
+    printf 'let a = URL(fileURLWithPath: path)\n' >"$scratch/$SOURCES/WindowKit/Zz.swift"
+
+    output="$(ulimit -n 256 && /bin/bash "${BASH_SOURCE[0]}" "$scratch" 2>&1)" || got=$?
+
+    if [ "$got" = "0" ] || [[ "$output" != *"Zz.swift"* ]]; then
+      echo "self-test: /bin/bash did not scan to the end of a tree of 600 files: $output" >&2
+      failures=1
+    fi
+  fi
 
   return "$failures"
 }

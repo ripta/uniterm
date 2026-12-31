@@ -60,7 +60,7 @@ executable_folders() {
       next unless defined $name;
       print(($path // "Sources/$name"), "\n");
     }
-  ' "$1"
+  ' <"$1"
 }
 
 # Prints "line name" for each use of an environment-editing call in a file, outside comments and
@@ -71,7 +71,7 @@ scan_file() {
   perl -0777 -e '
     my $file = shift;
     my $swift = $file =~ /\.swift\z/;
-    open(my $fh, "<", $file) or exit 0;
+    open(my $fh, "<", $file) or die "cannot read $file\n";
     local $/;
     my $src = <$fh>;
     my $n = length $src;
@@ -205,13 +205,28 @@ check_root() {
   }
 
   local -a skipped=()
-  local folder
+  local folder folders
+  if ! folders="$(executable_folders "$root/$PACKAGE/Package.swift")"; then
+    fail "the scan of $PACKAGE/Package.swift failed."
+    return 1
+  fi
+
   while IFS= read -r folder; do
     [ -n "$folder" ] && skipped+=("$PACKAGE/$folder")
-  done < <(executable_folders "$root/$PACKAGE/Package.swift")
+  done <<<"$folders"
 
-  local file relative finding line name skip allowance
+  local file files relative line name skip allowance findings
+
+  # find fails on a folder that is not there.
+  if ! files="$(find "$root/App" "$root/$PACKAGE/Sources" "$root/$PACKAGE/Tests" \
+    -type f \( -name '*.swift' -o -name '*.c' -o -name '*.h' -o -name '*.m' -o -name '*.mm' \) \
+    -not -path '*/.build/*' | sort)"; then
+    fail "the scan for source files failed."
+    return 1
+  fi
+
   while IFS= read -r file; do
+    [ -n "$file" ] || continue
     relative="${file#"$root"/}"
 
     skip=0
@@ -229,6 +244,11 @@ check_root() {
     done
     [ -n "$allowance" ] && continue
 
+    if ! findings="$(scan_file "$file")"; then
+      fail "the scan of $relative failed."
+      continue
+    fi
+
     while IFS=' ' read -r line name; do
       [ -n "$name" ] || continue
       if [ "$line" = "unclosed" ]; then
@@ -236,29 +256,34 @@ check_root() {
         continue
       fi
       fail "$relative:$line: calls $name. uniterm never edits its own environment; give the child an environment instead."
-    done < <(scan_file "$file")
-  done < <(find "$root/App" "$root/$PACKAGE/Sources" "$root/$PACKAGE/Tests" \
-    -type f \( -name '*.swift' -o -name '*.c' -o -name '*.h' -o -name '*.m' -o -name '*.mm' \) \
-    -not -path '*/.build/*' 2>/dev/null | sort)
+    done <<<"$findings"
+  done <<<"$files"
 
   for entry in "${ALLOWANCES[@]}"; do
     read -r relative name count <<<"$entry"
 
-    local findings=""
-    if [ -f "$root/$relative" ]; then
-      findings="$(scan_file "$root/$relative")"
+    findings=""
+    if [ -f "$root/$relative" ] && ! findings="$(scan_file "$root/$relative")"; then
+      fail "the scan of $relative failed."
+      continue
     fi
 
     local open
-    open="$(awk '$1 == "unclosed" { $1 = ""; sub(/^ /, ""); print }' <<<"$findings")"
+    if ! open="$(awk '$1 == "unclosed" { $1 = ""; sub(/^ /, ""); print }' <<<"$findings")"; then
+      fail "the scan of $relative failed."
+      continue
+    fi
     if [ -n "$open" ]; then
       unclosed "$relative" "$open"
       continue
     fi
 
     local found others
-    found="$(awk -v n="$name" 'NF && $2 == n' <<<"$findings" | wc -l | tr -d ' ')"
-    others="$(awk -v n="$name" 'NF && $2 != n' <<<"$findings" | wc -l | tr -d ' ')"
+    if ! found="$(awk -v n="$name" 'NF && $2 == n' <<<"$findings" | wc -l | tr -d ' ')" ||
+      ! others="$(awk -v n="$name" 'NF && $2 != n' <<<"$findings" | wc -l | tr -d ' ')"; then
+      fail "the count of the uses in $relative failed."
+      continue
+    fi
 
     if [ "$found" != "$count" ]; then
       fail "$relative: allowed $count use of $name, and found $found. Update the allowance in scripts/check-no-setenv.sh."
@@ -273,6 +298,10 @@ check_root() {
 }
 
 self_test() {
+  # Sourced before the RETURN trap is set, since the end of a sourced file fires that trap too.
+  # shellcheck source=scripts/self-test-lib.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/self-test-lib.sh"
+
   local scratch
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-no-setenv.XXXXXX")"
   trap 'rm -rf "$scratch"' RETURN
@@ -466,6 +495,39 @@ EOF
   printf 'func enforce() {\n  unsetenv(marker)\n  setenv(a, b, 1)\n}\n' \
     >"$case_root/$PACKAGE/Sources/ScriptRuntime/LoaderScrub.swift"
   expect "another call in an allowed file" reject "other than its allowed unsetenv"
+
+  seed
+  expect_each_scan_checked "$scratch" "perl find sort awk wc tr" "$BASH" "${BASH_SOURCE[0]}" \
+    "$case_root" || failures=1
+
+  seed
+  rm -rf "$case_root/App"
+  expect "a source folder that is gone" reject "failed"
+
+  seed
+  rm "$case_root/$PACKAGE/Package.swift"
+  expect "a missing manifest" reject "failed"
+
+  # macOS's bash 3.2 keeps a descriptor open for each process substitution in a loop, and past its
+  # limit the scans stop without a word. So a violation at the end of a large tree is scanned under
+  # that bash. How far the leak gets depends on the descriptor limit, so the case sets macOS's usual
+  # 256.
+  if [ -x /bin/bash ]; then
+    seed
+
+    local i output got=0
+    for i in $(seq 1 600); do
+      printf 'let x = 1\n' >"$case_root/App/F$i.swift"
+    done
+    printf 'unsetenv("SHELL")\n' >"$case_root/App/Zz.swift"
+
+    output="$(ulimit -n 256 && /bin/bash "${BASH_SOURCE[0]}" "$case_root" 2>&1)" || got=$?
+
+    if [ "$got" = "0" ] || [[ "$output" != *"App/Zz.swift:1: calls unsetenv"* ]]; then
+      echo "self-test: /bin/bash did not scan to the end of a tree of 600 files: $output" >&2
+      failures=1
+    fi
+  fi
 
   return "$failures"
 }

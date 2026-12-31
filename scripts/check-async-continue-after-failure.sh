@@ -36,7 +36,7 @@ UI_TESTS="UITests"
 scan_file() {
   perl -0777 -e '
     my $file = shift;
-    open(my $fh, "<", $file) or exit 0;
+    open(my $fh, "<", $file) or die "cannot read $file\n";
     local $/;
     my $src = <$fh>;
     my $n = length $src;
@@ -173,10 +173,23 @@ check_root() {
     status=1
   }
 
-  local file relative found assigns async
+  local file files relative found assigns async
+
+  # find fails on a folder that is not there.
+  if ! files="$(find "$root/$PACKAGE_TESTS" -type f -name '*.swift' -not -path '*/.build/*' | sort)"; then
+    echo "error: the scan of $PACKAGE_TESTS failed." >&2
+    return 1
+  fi
+
   while IFS= read -r file; do
+    [ -n "$file" ] || continue
     relative="${file#"$root"/}"
-    found="$(scan_file "$file")"
+
+    if ! found="$(scan_file "$file")"; then
+      echo "error: the scan of $relative failed." >&2
+      status=1
+      continue
+    fi
 
     if [[ "$found" == unclosed* ]]; then
       unclosed "$relative" "${found#unclosed }"
@@ -192,11 +205,22 @@ check_root() {
       echo "error: $relative: sets continueAfterFailure = false and holds an async method. A failed assertion would end the whole test run. Remove the setting, or make the method sync." >&2
       status=1
     fi
-  done < <(find "$root/$PACKAGE_TESTS" -type f -name '*.swift' -not -path '*/.build/*' 2>/dev/null | sort)
+  done <<<"$files"
+
+  if ! files="$(find "$root/$UI_TESTS" -type f -name '*.swift' | sort)"; then
+    echo "error: the scan of $UI_TESTS failed." >&2
+    return 1
+  fi
 
   while IFS= read -r file; do
+    [ -n "$file" ] || continue
     relative="${file#"$root"/}"
-    found="$(scan_file "$file")"
+
+    if ! found="$(scan_file "$file")"; then
+      echo "error: the scan of $relative failed." >&2
+      status=1
+      continue
+    fi
 
     if [[ "$found" == unclosed* ]]; then
       unclosed "$relative" "${found#unclosed }"
@@ -207,12 +231,16 @@ check_root() {
       echo "error: $relative: holds an async method, and every UI test class sets continueAfterFailure = false through UnitermUITestCase. A failed assertion would end the whole test run. Make the method sync." >&2
       status=1
     fi
-  done < <(find "$root/$UI_TESTS" -type f -name '*.swift' 2>/dev/null | sort)
+  done <<<"$files"
 
   return "$status"
 }
 
 self_test() {
+  # Sourced before the RETURN trap is set, since the end of a sourced file fires that trap too.
+  # shellcheck source=scripts/self-test-lib.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/self-test-lib.sh"
+
   local scratch
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-async-caf.XXXXXX")"
   trap 'rm -rf "$scratch"' RETURN
@@ -304,6 +332,24 @@ self_test() {
   seed
   printf 'final class FooTests: XCTestCase {\n  let text = "never closed\n}\n' >"$foo"
   expect "a file that ends inside a string" reject "FooTests.swift: ends inside an unclosed string"
+
+  seed
+  printf 'func testA() {}\n' >"$foo"
+  printf 'func testB() {}\n' >"$case_root/$UI_TESTS/FooUITests.swift"
+  expect_each_scan_checked "$scratch" "find sort perl" "$BASH" "${BASH_SOURCE[0]}" "$case_root" ||
+    failures=1
+
+  seed
+  ln -s nobody@nowhere.1:1 "$case_root/$UI_TESTS/.#A.swift"
+  expect "an editor's lock file" accept
+
+  seed
+  mkdir "$case_root/$PACKAGE_TESTS/X.swift"
+  expect "a folder named like a source file" accept
+
+  seed
+  rm -rf "$case_root/$UI_TESTS"
+  expect "a test folder that is gone" reject "failed"
 
   return "$failures"
 }

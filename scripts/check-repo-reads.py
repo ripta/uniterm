@@ -22,6 +22,8 @@ A scan of text cannot see every way to a path. These are out of its sight:
 Usage: check-repo-reads.py [--self-test] [root]
 """
 
+import contextlib
+import io
 import os
 import re
 import sys
@@ -146,7 +148,7 @@ def findings(root, relative, text):
 def check(root):
     failed = 0
     for tree in TREES:
-        for path in sorted((root / tree).rglob("*.swift")):
+        for path in map(Path, swiftsrc.swift_files(root / tree)):
             relative = path.relative_to(root).as_posix()
             if relative in HELPERS:
                 continue
@@ -203,6 +205,30 @@ def self_test():
     }
 
     wrong = 0
+
+    # Arguments: a name, whether the check of a whole tree fails, and the source under UITests, or None
+    # for a tree without that folder.
+    def whole(name, fails, source):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / TREES[0]).mkdir(parents=True)
+            if source is not None:
+                (root / "UITests").mkdir()
+                (root / "UITests/A.swift").write_text(source)
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    failed = check(root) > 0
+            except OSError:
+                failed = True
+        if failed != fails:
+            print(f"self-test: {name}: {'passed' if fails else 'failed'}", file=sys.stderr)
+            return 1
+        return 0
+
+    wrong += whole("a tree with nothing to report", False, "let a = 1\n")
+    wrong += whole("a violation in a tree", True, "let a = #file\n")
+    wrong += whole("a tree that cannot be scanned", True, None)
+
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         (root / "docs").mkdir()
@@ -224,7 +250,11 @@ def main():
         sys.exit(1 if self_test() else 0)
 
     root = Path(arguments[0] if arguments else os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    if check(root):
+    try:
+        failed = check(root)
+    except OSError as problem:
+        sys.exit(f"error: the scan of the tests failed: {problem}")
+    if failed:
         sys.exit(1)
     print("Tests read repo files only through RepoFile.")
 

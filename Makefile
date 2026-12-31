@@ -498,14 +498,17 @@ check: check-repo-reads check-helper-launches check-ui-test-map check-ghosttykit
 
 .PHONY: check-test-pasteboards
 check-test-pasteboards: ## Fail when Swift code makes a pasteboard whose name can repeat across processes
+	scripts/check-test-pasteboards.sh --self-test
 	scripts/check-test-pasteboards.sh
 
 .PHONY: check-test-defaults
 check-test-defaults: ## Fail when a test opens a named defaults domain without TestDefaults, which leaks a plist
+	scripts/check-test-defaults.sh --self-test
 	scripts/check-test-defaults.sh
 
 .PHONY: check-log-store-tests
 check-log-store-tests: ## Fail when a package test reads the log store outside a LogStoreTests class, or test-package or test-package-shard stops running those classes alone
+	scripts/check-log-store-tests.sh --self-test
 	scripts/check-log-store-tests.sh
 
 .PHONY: check-ui-wheel

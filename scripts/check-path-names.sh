@@ -437,7 +437,7 @@ for my $line (grep { length } split /\n/, $ENV{EXEMPTIONS_TEXT} // "") {
 while (my $relative = <STDIN>) {
   chomp $relative;
   next unless length $relative;
-  open(my $in, "<", "$root/$relative") or die "cannot read $relative: $!\n";
+  open(my $in, "<", "$root/$relative") or die "the scan failed: cannot read $relative: $!\n";
   local $/;
   my $src = <$in>;
   close $in;
@@ -494,17 +494,28 @@ exit $failed;
 PERL
 
 check_root() {
-  local root="$1" dir files=""
+  local root="$1" dir found files="" got=0
 
   for dir in App Helpers "$SOURCES"; do
-    [ -d "$root/$dir" ] || continue
+    # find fails on a folder that is not there.
+    if ! found="$(cd "$root" && find "$dir" -type f -name '*.swift' \
+      -not -path "$SOURCES/PathNames/*" -not -path '*/.build/*' | sort)"; then
+      echo "error: the scan of $dir failed." >&2
+      return 1
+    fi
 
-    files+="$(cd "$root" && find "$dir" -type f -name '*.swift' \
-      -not -path "$SOURCES/PathNames/*" -not -path '*/.build/*' | sort)"$'\n'
+    files+="$found"$'\n'
   done
 
   EXEMPTIONS_TEXT="$(printf '%s\n' ${EXEMPTIONS[@]+"${EXEMPTIONS[@]}"})" \
-    perl -e "$SCANNER" "$root" <<<"${files%$'\n'}" >&2
+    perl -e "$SCANNER" "$root" <<<"${files%$'\n'}" >&2 || got=$?
+
+  # The scanner exits 1 when it has reported what it found.
+  if [ "$got" -gt 1 ]; then
+    echo "error: the scan of the Swift files failed: perl exited $got" >&2
+  fi
+
+  return "$got"
 }
 
 # Each case writes a scratch tree, runs the check on it, and compares the outcome.
@@ -516,6 +527,8 @@ self_test() {
 
   local failures=0 case_dir="$scratch/case"
   local file="$SOURCES/Other/A.swift"
+  # shellcheck source=scripts/self-test-lib.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/self-test-lib.sh"
 
   reset() {
     rm -rf "$case_dir"
@@ -709,6 +722,14 @@ EOF
   reset
   EXEMPTIONS=("$file|cookie|1|a cookie path")
   expect "an exemption that names no expression" reject "names no expression"
+
+  reset
+  expect_each_scan_checked "$scratch" "find sort perl" "$BASH" "${BASH_SOURCE[0]}" --no-exemptions \
+    "$case_dir" || failures=1
+
+  reset
+  rm -rf "$case_dir/Helpers"
+  expect "a source folder that is gone" reject "the scan of Helpers failed"
 
   # CI's runners have macOS's bash 3.2, so a large tree is scanned under that bash, whichever bash
   # runs the self-test.
