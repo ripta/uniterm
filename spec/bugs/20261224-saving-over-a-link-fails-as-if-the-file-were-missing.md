@@ -2,8 +2,14 @@
 
 **Status:** open
 **Observed:** 2026-12-24
-**Estimate:** medium; one open design decision: whether a save over a link writes the file it leads to, or replaces
-the link.
+**Purpose:** Save Screenshot As, and the other saves through a save panel, write the file the person chose. A failed
+write names the file and keeps the earlier one (`spec/proposals/UTERM-054-screenshot-a-pane-or-tab.md:83-86`, and the
+doc comment at `Packages/UnitermKit/Sources/AtomicFile/FileReplacement.swift:3-4`).
+**Reach:** a person who keeps a link in a save folder, types or picks its name in the save panel, and presses Replace.
+Reproduced that way in the app on 2026-12-29, under "Repro".
+**Estimate:** medium; two open design decisions: whether a save over a link writes the file it leads to, replaces the
+link, or stays refused; and, when the link is followed, whether a link to a missing name creates that file or is
+refused. No user answer, ADR, or Decision Log entry settles either for a save through a save panel.
 
 ## Observed
 
@@ -35,6 +41,21 @@ Reproduced on 2026-12-29 in the test VM, with temporary tests that were removed 
   the same way, and left no temporary file.
 
 Canvas export, saved tab files, and map Save As were traced, not run.
+
+Checked again on 2026-12-30 with a standalone Swift script on the host. `replaceItemAt` over a link to a file, to a
+folder, and to a missing name each failed with Cocoa error 4. `FileReplacement.swift` has not changed since the
+reproduction above.
+
+## Related records
+
+None of these decides what a save through a save panel does with a link.
+
+- `spec/proposals/UTERM-016-map-pin-editing.md:279-283` records a review fix for "a save replaced a symlink with a plain
+  file". It is about a map's save.
+- `spec/proposals/UTERM-089-folder-and-file-lookups-run-in-a-helper-uniterm-can-end.md:1867-1869`, a run best guess, says
+  a map save "writes where the path's links lead, as before". It is about the map's own file.
+- `spec/proposals/UTERM-003-janet-scripting.md:518-520` has the command installer replace a link picked in its save
+  panel. The installer makes a link there, and does not write through `FileReplacement`.
 
 ## Is it a bug?
 
