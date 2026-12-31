@@ -7,7 +7,9 @@
 **Reach:** a user who chooses Run or Restart on a pane whose driver has its program or its folder on a network drive
 that stops answering. `runExecDriver` leads to `start`, `begin`, `ExecDriverChannel.start`, and `ExecTransport.spawn`
 **Estimate:** large; open design decisions are where the blocking work moves (off the main thread, or into a child that
-changes folder and runs the program), and what the pane shows and offers while a start waits
+changes folder and runs the program), and what the pane shows and offers while a start waits. A second reading on
+2026-12-30 added three: whether approval is checked again after the new wait, when the run becomes live, and whether a
+stuck start may outlast a close or a quit. See "Critique 2026-12-30"
 
 ## Observed
 
@@ -94,3 +96,36 @@ Recommendation, not a decision:
 
 A fix would touch `ExecTransport.swift`, `ExecDriverChannel.swift`, `MainWindowController+Exec.swift`, their tests, and
 for the launcher a new target with its build, bundle, and `scripts/ui-test-map.txt` entries.
+
+## Critique 2026-12-30
+
+A second reading upheld the report, by reading the code. The repro was not run again.
+
+It is not by design. UTERM-091, which is accepted, leaves a driver's start where it is and says "It has a bug file of
+its own", at line 190. Its M6 only records the call, at line 316. That defers this bug and does not accept the freeze.
+The triage above did not cite it.
+
+Three design calls that moving the start forces:
+
+- Whether approval is checked again after the new wait, and what ends a pending start. `start` checks the grant, the
+  controller's cover, and the folder with no suspension before `begin`, at lines 459-465 and 480-515 of
+  `MainWindowController+Exec.swift`. A slow launcher could change folder and run after the grant ended or the folder
+  was replaced.
+- When the run becomes live. `begin` sets the owner, the grant, and `.running` before `channel.start()`, near line 698,
+  and a throw undoes them. A failure that arrives late needs its own report and its own undo.
+- Whether a stuck launcher or thread may outlast a close and a quit.
+
+One correction to "Cause". "Nothing looks at the program before the start" holds for a bare executable only. A
+package's interpreter gets `stat` and `access` off the main thread, at lines 123-139 of
+`MainWindowController+ExecPackage.swift`, and a native entry runs from a verified copy. For an interpreter, only the
+later window is left.
+
+Related bugs:
+
+- [Reading a driver package on a dead drive](20261227-reading-a-driver-package-on-a-dead-drive-holds-a-shared-thread.md)
+  is separate. It holds a shared thread and not the main thread, earlier in the same Run.
+- [uniterm cannot finish quitting while a read is stuck on SMB](20261228-uniterm-cannot-finish-quitting-while-a-read-is-stuck-on-smb.md)
+  bears on where the work moves. A spawn off the main thread that is stuck on SMB might stop a quit too. That bug shows
+  it for reads only. It also saw a stuck lookup helper not hold uniterm, which favors a launcher.
+
+Not checked: whether SIGKILL ends a stuck launcher, and whether a stuck `posix_spawn` holds a quit on SMB.
