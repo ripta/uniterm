@@ -7,7 +7,6 @@
 **Reach:** a user who Command-clicks a folder printed by a local program that is racing to swap a link into its place,
 such as one that may write only inside its own folder. Traced, with the swap probed by a stand-in applet. Not observed
 in use.
-**Estimate:** medium to large; one open design decision: is the clicked folder case a bug at all? Files are by design.
 
 ## Observed
 
@@ -117,3 +116,33 @@ The ranking differs from the recommendation under "Open decision". Option 2 is t
 `Applet.swift:212` promises, or detects that it was not kept. Option 1 withdraws the promise for folders. So option 2
 ranks first, then option 3, then option 1. Option 2's limit is that a terminal's shell has already started when its
 folder can be compared.
+
+## Critique 2026-12-30
+
+A second reading found a contract that covers the folder case, so this may be by design. The estimate is removed until
+the user says which it is. The bug stays open.
+
+- `spec/proposals/UTERM-015-cross-applet-file-opening.md` lines 903-905 name the residual: the router and the viewer
+  open the verified path by name again after the check, and a same-user process that replaces the path in between
+  changes what opens. Lines 870-871 say a folder takes the same check.
+- The Decision Log of that proposal accepts the residual under ADR-14, at lines 1355-1357. That entry is a work-queue
+  best guess, not an answer the user gave.
+- `spec/adr/ADR-14-controller-authority.md` line 32 says uniterm gives no isolation from the user's own processes.
+- UTERM-089 records the folder gap at line 748 and does not withdraw that acceptance. The user's decision in UTERM-090,
+  lines 43-52, covers viewers and files, not folders.
+
+The reach is real and narrow. `HelperFileLooker.shown` checks the folder, `RoutedOpener+Wait.swift` line 203 drops its
+identity, and `makeApplet` in `RoutedOpener.swift` line 690 passes a path. It takes a same-user program that races the
+click, which is the case the residual accepts. The shell that starts is the user's own.
+
+One thing is wrong either way. The comment in `AppletKit/Applet.swift`, lines 212-214, says the host "opens what that
+check opened". That is false for a folder. It was written on 2026-12-26, after the acceptance.
+
+When the user treats the folder case as a bug, these decisions are open:
+
+- Which option under "Open decision" wins.
+- What a terminal does when the folder differs, since its shell has already started: end it, or warn.
+- Option 2 is a large change. It changes the open contract across WindowKit, the File Explorer, and the terminal. The
+  listing's expected folder exists in `LookupPool.start(folder:)`, but `FolderLister.swift` line 366 passes none.
+
+No swap was run for this reading, and no test asserts the folder behavior.
