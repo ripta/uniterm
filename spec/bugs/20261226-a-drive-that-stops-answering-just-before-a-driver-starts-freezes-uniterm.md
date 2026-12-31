@@ -2,8 +2,12 @@
 
 **Status:** open
 **Observed:** 2026-12-26
-**Estimate:** medium to large; open design decisions are where the blocking work moves (off the main thread, or into a
-child that changes folder and runs the program), and what the pane shows and offers while a start waits
+**Purpose:** an exec driver is a program the user attaches to one pane to drive its applet, per `docs/glossary.md` line
+25 and `spec/proposals/UTERM-004-control-and-trust.md`, "Control modes and exec drivers", line 41
+**Reach:** a user who chooses Run or Restart on a pane whose driver has its program or its folder on a network drive
+that stops answering. `runExecDriver` leads to `start`, `begin`, `ExecDriverChannel.start`, and `ExecTransport.spawn`
+**Estimate:** large; open design decisions are where the blocking work moves (off the main thread, or into a child that
+changes folder and runs the program), and what the pane shows and offers while a start waits
 
 ## Observed
 
@@ -60,3 +64,33 @@ Looking the program up in a helper before the start would only narrow the window
 
 Either way, the pane can now sit on a start that has not finished. What it says, and whether the user can give up on it,
 is not decided. The regression test can hang a stand-in for the spawn step, or use the share above in the VM.
+
+## Triage on 2026-12-30
+
+The code still reads as the cause says. `start` waits for the folder lookup at line 465 of
+`MainWindowController+Exec.swift`, and `begin` calls `channel.start()` at line 698. `ExecTransport.swift` adds the change
+of folder at line 170 and calls `posix_spawn` at line 181. The repro above was not run again.
+
+No user answer, accepted ADR, or Decision Log entry settles either open call. What records the present behavior:
+
+- `spec/proposals/UTERM-089-folder-and-file-lookups-run-in-a-helper-uniterm-can-end.md` lines 143-146, under "ADR
+  Deviations", is marked a run best guess that the user has not ruled on.
+- Line 1013 of the same file is an As built note that names this gap.
+- Line 1680, in its Decision Log, is marked a run best guess. It checks the folder again before the start to narrow the
+  window. It does not choose a fix.
+- The same proposal's user decisions of 2026-12-25 on a pane that waits for a drive, and on a waiting file open with
+  Cancel, cover lookups. They do not cover a driver's start.
+
+`ExecLaunchWaitTests` holds the folder lookups before a start. No test found asserts that the spawn may block the main
+thread.
+
+Recommendation, not a decision:
+
+1. Spawn a launcher from uniterm's own bundle. It covers both the folder and the program, and leaves no thread of
+   uniterm's stuck. It must keep the driver's process group and registration, and report a failed start. Whether
+   SIGKILL ends a launcher stuck on a dead drive was not checked.
+2. While a start has not answered after a short wait, say in the pane that the drive is not answering, and offer a way to
+   give up that ends the launcher.
+
+A fix would touch `ExecTransport.swift`, `ExecDriverChannel.swift`, `MainWindowController+Exec.swift`, their tests, and
+for the launcher a new target with its build, bundle, and `scripts/ui-test-map.txt` entries.
