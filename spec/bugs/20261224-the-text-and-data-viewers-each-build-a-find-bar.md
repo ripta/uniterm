@@ -3,7 +3,9 @@
 **Status:** open
 **Observed:** 2026-12-24
 **Estimate:** medium; open decisions, none settled by a cited answer from the user: whether the data viewer gains Use
-Selection for Find, what it takes there, and whether the shared bar drops the data viewer's tinted strip
+Selection for Find, what it takes there, and whether the shared bar drops the data viewer's tinted strip. A second
+reading on 2026-12-30 added one: what gives way when the shared bar does not fit a narrow pane. See "Critique
+2026-12-30"
 **Purpose:** a built-in applet uses the standard find bar and adds to it, rather than building its own
 (`spec/adr/ADR-17-interface-consistency.md` lines 35-37, accepted; `docs/interface-guidelines.md` line 73)
 **Reach:** anyone who presses Cmd-F in a text viewer and in a data viewer; both declare Find…
@@ -118,3 +120,39 @@ find query in the pane and apart from the filter. A shared bar does not change t
 Recommendation: share one bar class that a viewer can add a caption and a tint to, so the data viewer keeps the look
 recorded as picked. For Use Selection for Find, take the selected text of an open value popover and leave the command
 off otherwise. Whether the menu command can reach the pane while the popover has the keyboard is not checked.
+
+## Critique 2026-12-30
+
+A second reading upheld the report for the two bars. It was read in the code and not run.
+
+The missing Cmd-E is no bug taken alone. `spec/proposals/UTERM-009-data-viewer-applet.md`, lines 185-186, lists the
+data viewer's find commands without Use Selection for Find, and so does line 73 of the guidelines. The triage above
+missed the UTERM-009 lines. Adding Cmd-E is new scope, so the first design call has "do not add it" among its options.
+
+The source the triage recommends for Cmd-E probably fails. `CommandMenu.swift`, line 66, accepts only a key window
+whose controller is a `MainWindowController`, for `validateMenuItem` and for `performCommand`. While the value popover's
+window is key, an applet's command is off and does nothing. Whether selecting text there makes the popover key is not
+checked. A run settles it.
+
+On the tint, two sources pull apart. ADR-17 P1 was widened to cover looks on 2026-12-24, after the mockup pick recorded
+for 2026-11-26. That favors a plain bar. P2 lets an applet add what its content needs, which favors the caption and
+perhaps the tint.
+
+The added design call is what gives way in a narrow pane. `FindBarView.swift`, line 83, requires a field at least 160
+points wide, and its count cannot compress. By arithmetic, a data viewer on that bar trades a find field that vanishes
+for one that overflows a pane 200 points wide. The text viewer has that limit today.
+[The data viewer's find field vanishes in a narrow pane](20261230-the-data-viewers-find-field-vanishes-in-a-narrow-pane.md)
+says to settle the two together.
+[The filter's row count hides typed text](20261230-the-filters-row-count-hides-typed-text-in-a-narrow-pane.md) does
+not bear on this one. It is in `FilterFieldCell.searchTextRect`, which a shared find bar does not touch.
+
+More places a fix touches:
+
+- A shared home for the bar. `AppletKit` holds `NoticeBar` already.
+- `TextViewerView.swift`, line 196, and `TextViewerPane.swift`, line 419, which keeps Done clear of the control badge.
+- `DataViewerViewTests.swift`, line 681, `TextViewerRemoteWindowTests.swift`, line 339, and `DataViewerUITests.swift`,
+  line 810.
+- `DataViewerAppletTests.swift`, lines 858 and 881, only when Cmd-E is added.
+
+The shared class's home, each viewer's placeholder, and keeping both sets of accessibility identifiers each have one
+answer.
