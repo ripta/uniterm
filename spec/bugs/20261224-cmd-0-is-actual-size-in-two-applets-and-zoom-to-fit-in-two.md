@@ -2,7 +2,9 @@
 
 **Status:** open
 **Estimate:** medium; open design decisions: whether the canvas gains Actual Size, what its 100% means, whether the
-map's Select Last Tab gives up Cmd-9, whether the map gains Default Zoom, and which zoom it returns to
+map's Select Last Tab gives up Cmd-9, whether the map gains Default Zoom, and which zoom it returns to. A second
+reading on 2026-12-30 added three: whether two Decision Log entries about the map's keys are reversed, whether the
+canvas stays at 100% through a resize, and what Actual Size does past the zoom limit. See "Critique 2026-12-30"
 **Purpose:** a key means one action across applets, with Actual Size on Cmd-0 and Zoom to Fit on Cmd-9 and the map's
 Cmd-0 as Default Zoom, per `docs/interface-guidelines.md`, lines 15-31, and ADR-17 P1
 **Reach:** any user who presses Cmd-0 or Cmd-9, or opens the View menu, with a canvas or map pane focused
@@ -110,3 +112,34 @@ Decision Log entry settles these calls, so each stays open. The recorded choice 
 - Map's Cmd-9: Zoom to Fit Pins takes it, and Select Last Tab stays in the menu and the palette without a key.
 - Map's Default Zoom: it gains one on Cmd-0, and no Actual Size.
 - Default Zoom's zoom: recorded as not defined yet.
+
+## Critique 2026-12-30
+
+A second reading upheld the report. It corrects one line of the triage above, and adds decisions.
+
+The triage says no Decision Log entry settles these calls. Two entries bear on the map's keys, and the fix reverses
+both:
+
+- `spec/proposals/UTERM-016-map-pin-editing.md`, line 276, dated 2026-11-05: "The user approved the map's keys as
+  built", with Cmd-0 in the list. It quotes no answer.
+- `spec/proposals/UTERM-062-viewer-tabs.md`, lines 241-243, marked autonomous: only the map's Select Tab 1 to 3 go
+  without keys, so the map's Select Last Tab keeps Cmd-9.
+
+Both predate the guideline lines and ADR-17's P1, which are dated 2026-12-24. So the map's part asks the user to change
+an approval they are recorded as giving. The canvas's Cmd-0 rests only on a best guess, at line 1000 of
+`spec/proposals/UTERM-010-canvas-applet.md`.
+
+More open decisions for the canvas's Actual Size:
+
+- Whether it stays at 100% when the pane or the extent changes. `CanvasViewport.swift`, line 27, computes the scale as
+  the fit scale times the zoom, so a resize moves a canvas off 100% today.
+- What it does when 100% falls outside the zoom limit of 0.1 to 40, and which point stays centered. The section of
+  2026-12-29 names both. The `Estimate:` line did not.
+
+On the size:
+
+- New commands also touch `CanvasApplet.swift`, `CanvasView.swift`, and `MapViewerView.swift`.
+- `BuiltInCommandsTests.swift` never names the canvas, so its keys need a new test.
+- "Moving both Zoom to Fit commands to Cmd-9 needs neither decision" holds for the two decisions that section lists. The
+  map's move still needs the Cmd-9 call. The canvas's move needs none, and a canvas with no Cmd-0 meets line 30 of the
+  guidelines.
