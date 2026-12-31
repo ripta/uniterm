@@ -4,8 +4,8 @@
 
 Work-queue run with two rows, started on 2026-12-30. UTERM-092 makes every place that reads a string as a file path
 split it on the slash byte. Today many places split by Swift characters, so a name that starts with a combining mark
-hides the slash before it. This report carries the run state. M1 is built, and it closes the two holes that were run in
-the VM: the open under a marked folder in a protected place, and the lookup across a mount.
+hides the slash before it. This report carries the run state. The row is built, and it closes the two holes that were
+run in the VM: the open under a marked folder in a protected place, and the lookup across a mount.
 
 ## Status
 
@@ -14,11 +14,11 @@ the VM: the open under a marked folder in a protected place, and the lookup acro
 | UTERM-092 M1 | DONE |
 | UTERM-092 M2 | DONE |
 | UTERM-092 M3 | DONE |
-| UTERM-088 M1 | QUEUED |
-| UTERM-088 M2 | QUEUED |
-| UTERM-088 M3 | QUEUED |
+| UTERM-088 M1 | DONE |
+| UTERM-088 M2 | DONE |
+| UTERM-088 M3 | DONE |
 
-No row is held or blocked. The run is serial, in the main checkout on `develop`, with no row branch or worktree. Both
+The run is finished, and its final review is recorded in the UTERM-088 row's report. No row is held or blocked. The run is serial, in the main checkout on `develop`, with no row branch or worktree. Both
 rows change `Packages/UnitermKit/Package.swift` and the `Makefile`, so they are not paired. The run and the UTERM-092
 row start from the snip marker that follows "Schedule the byte path split first in the queue". The specs live in this
 repo, so the code commits are the specs commits. The UTERM-088 row's report is

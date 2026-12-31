@@ -462,7 +462,7 @@ and reported no conflict, deviation, or supersession.
   464 seconds were runs of `ci-select.py`, two for each case, and most of each was `swiftsrc.py` reading the UI test
   sources one character at a time. Its scanner now jumps between the characters that matter. One selection fell from
   2.2 seconds to 0.63, and `make test-ci` to 265 seconds with the new cases. The old and new scanners give the same
-  output, the inputs that raise included, on all 1859 Swift files and on 100,000 random inputs. No case was removed.
+  output, the inputs that raise included, on all 1860 Swift files and on 100,000 random inputs. No case was removed.
   The limits were then set from the measured time: the app job's checks step from 10 minutes to 20, the app job from
   120 to 130, and the Linux `checks` job from 15 to 20. Neither Linux nor a GitHub runner was timed.
 - A file that `main` moved after the branch point selected the wrong tests. CI listed a pull request's changes from
@@ -531,6 +531,87 @@ subsets stay, widen, or narrow.
 - A pull request with a source change now carries `subset` in its job names, so the class times, the first-try
   report, and the waiting-evidence count read nightly runs in place of most pull request runs.
 
+## The run's final review
+
+Commits, by subject: "Fail every make check scan that cannot run", then "Count a full pass only behind a trusted
+nightly run".
+
+The final review covered the whole run, from the snip marker that follows "Schedule the byte path split first in the
+queue" to "Move the test selection's first row to history": both rows and the three commits between them. It was also
+the run's ADR review. The range adds and edits no ADR.
+
+**The reviewer found no correctness, security, plan, proposal, or ADR defect.** It read the last fix round, which no
+reviewer had seen. It ran the old and new source scanners on 800,000 random inputs and on all 1860 Swift files, and
+they agree. It found no path through the merge diff that selects too few tests. It checked ten claims from the two
+session reports by a rerun or by reading: all hold, apart from a file count that read 1859 and is 1860, corrected
+above. It ran nothing on Linux, and no package or UI tests.
+
+**One finding is left for the user.** The commit "Diff a pull request's merge against main, and fit test-ci to its
+limits" holds several changes: the merge diff, the faster scanner with the new limits, the log store pinning, the
+change to `last_full_pass`, and doc edits. Its message does not name the last of those. The project asks for one
+logical change in a commit. Splitting it rewrites history, so it stands as it is. It is not pushed.
+
+**Four notes, applied.** A check run named `full-pass` counts only when a trusted nightly run of `main` succeeded on
+that commit. A pull request from a fork can write a check run of that name on its own head commit, which would count
+if that commit became `main`'s head. This sits under the user's decision "Where the full suite still runs" as a
+`**Correctness fix:**` line: it guards what was decided, and the decision's text is unchanged. It was traced, not run
+on GitHub. The nightly's decide job gained `actions: read` to list runs. The header of `check-path-names.sh` names one
+more form the scan cannot see. Two budget comments in the workflow state where each figure was measured.
+
+**A bug that predates the run, in its own commit.** `adr-impact` reproduced that `scripts/check-sandbox-off.sh`, which
+guards ADR-10, printed "The App Sandbox is off." and exited 0 when its Python step failed. An audit of every script
+that `make check` runs then broke each scan step on purpose, on scratch copies.
+
+- 15 scripts passed when a scan failed: a failed `find`, `grep`, `perl`, `awk`, `python3`, or `codesign`, or a folder
+  that was missing or unreadable, read as nothing found. Four scripts had no such defect.
+- `check-ghosttykit-imports.sh` still passed on a failed search inside one loop, so the row review's fix of it was
+  incomplete.
+- Under macOS's bash 3.2, two scripts stopped scanning after about 250 files, since that bash keeps a descriptor open
+  for each scan in a loop. `check-resolved-directory.sh` accepted a planted violation on the real tree, and
+  `check-file-url-kind.sh` missed one in a tree of 600 files. `check-no-setenv.sh` failed on a healthy tree. No CI run
+  uses that bash for these scripts, and the `Makefile` refuses to run under it, so this reached a person who runs a
+  script by hand.
+- Each script now fails when a scan step fails, and says which. `scripts/self-test-lib.sh` fails each call of each
+  scan tool in turn and requires that failure. Each new self-test failed on the script before its fix.
+
+**This fix got a review of its own,** which the run's procedure does not ask for: about 1,200 lines across the
+scripts that guard the project's boundaries. The reviewer ran old against new with planted violations for 13 scripts.
+On macOS no guard got weaker. Three findings, all fixed:
+
+- Under GNU `grep`, two guards would accept a violation on a line that also holds a NUL byte. They had taken the
+  answer from the exit status and now tested the output, which is empty for a file GNU `grep` treats as binary. Six
+  scripts now scan with `grep -a`, and each has cases with a NUL byte and with an invalid UTF-8 byte. This was shown
+  with a stand-in for GNU `grep`, not on Linux.
+- The 600-file case for `check-file-url-kind.sh` passed on the unfixed script at this session's descriptor limit. The
+  three such cases now run under `ulimit -n 256`, and each fails on the script before its fix there.
+- A docstring in `ci-nightly.py` still said only the nightly workflow writes the full-pass check.
+
+Notes applied from that review: a dangling link named like a Swift file, which an unsaved Emacs buffer leaves, no
+longer fails four checks; `check-resolved-directory.sh` no longer walks into build output; and
+`check-external-versions.sh` no longer pipes `perl` into `perl`, which made the order of its two calls a race.
+
+**Checks for the fixes.** Their scope came from their own diff: the check scripts, the nightly script and workflow,
+the `Makefile`, the README, and the proposal. No Swift, no test, and no map entry changed. Every check passed.
+
+| Check | Where | Result |
+|---|---|---|
+| `make lint check test-ci` | host | exit 0 on the final tree |
+| Each changed check's `--self-test`, and the check on the tree, under `/bin/bash` 3.2 | host | all exit 0 |
+| `test-ci`, `fmt-check`, `lint`, `check`, and `test-helper-sandbox` | VM | exit 0, 535 passing cases, and the sandbox check passed on the built app |
+| `proposals.py check` | host | on UTERM-088, the two pending overrides |
+
+One edit came after the VM run: a figure in a workflow comment, 70 seconds to 87 for `make check`, from a new timing
+on this host. Only the host checks ran after it. `make check` took 46 seconds before the self-tests were added. The VM
+run left two `xctest-*.ips` reports from the watchdog fixtures, and listed no reached process.
+
+**Not filed.** The selection reads a helper's folder with a walk that skips a folder it cannot read. A probe on a
+scratch clone confirmed that an unreadable helper folder drops `test-helper-sandbox` and `swiftpm-offline-check` from
+the selection, while the UI tests widen to the full suite. Nobody reaches it in normal use: a CI checkout and a
+developer's `make test-changed` both read folders the same user wrote. So it is neither fixed nor filed.
+
+**Still not proven anywhere.** `make check` and `make test-ci` have never run on Linux, where CI's `checks` job runs
+them. The stand-in for GNU `grep` and a read of the scripts are all that cover it.
+
 ## Status of this report
 
-The UTERM-088 row is finished. The run's final review has not run.
+The run is finished. Nothing is pushed.
