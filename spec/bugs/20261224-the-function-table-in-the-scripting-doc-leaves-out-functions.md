@@ -4,6 +4,10 @@
 **Estimate:** small; one open design decision, whether the browser and canvas helpers need rows too. See "Critique on
 2026-12-29".
 **Observed:** 2026-12-24
+**Purpose:** the table is where an author finds each function uniterm offers to a script, with what it takes and answers,
+per `docs/interface-guidelines.md` line 122 and lines 105-107.
+**Reach:** an author of a Janet program who reads `docs/scripting.md`, the reference for authors, and looks for a
+function such as `read-clipboard` or `ask-confirm` in "The Functions" finds no row.
 
 ## Observed
 
@@ -113,3 +117,14 @@ covers the 54 browser and 12 canvas helpers. Most have a row in a table of their
   check that each row names a real function covers only names with no module prefix. Otherwise it would forbid option 3.
 - The row for `open-form` changes from "A form", since it takes the form's JSON text and `ask` takes a struct.
 - The line on "the `ask-*` functions" that spend a question turn misses plain `ask`, which spends one too.
+
+## Triage, 2026-12-30
+
+Still a bug, by a trace. Nothing was built or run. The table is now on lines 890-925 of `docs/scripting.md` and still has
+32 rows. The thirteen functions named under "Triage, 2026-12-29" still have none. The `ask-*` mention is on line 823.
+
+A search of `spec/adr/` and the Decision Logs under `spec/proposals/` found no entry on whether the browser and canvas
+helpers need rows in "The Functions" or in a table of their own module. A search of the package tests found none that
+reads the table. The rule on line 122 of `docs/interface-guidelines.md` came in the commit "Add script and program
+interfaces to the interface guidelines", whose message does not say which modules the sentence covers. The open design
+decision stands. The recommendation is option 1 under "Options".
