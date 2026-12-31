@@ -1,7 +1,14 @@
 # A link in printed text stops at some characters and names another path
 
 **Status:** open
-**Validation:** one case seen on a real terminal surface in the UI test VM on 2026-12-28. Whether it is a bug is open
+**Purpose:** a Command-click on a path in a terminal pane opens that file. The hover shows the target, and the click
+opens exactly what was shown, per UTERM-015 "Who may open by terminal click", lines 433 to 443 (autonomous, lines 1099
+to 1102), and [UTERM-018](../proposals/UTERM-018-open-in-nearest-capable-pane.md) line 647.
+[ADR-19](../adr/ADR-19-exact-file-names.md) P1, lines 22 to 24, has uniterm act on the exact name it was given.
+**Reach:** a user who Command-clicks a printed absolute path that holds an emoji, a symbol such as `°` or `→`, a comma,
+an apostrophe, or parentheses after a space, such as in `ls "$PWD"/*` or a tool's output.
+**Estimate:** medium, a Ghostty patch and an integration test. Open design calls: whether to leave, refuse, or widen;
+which characters a wider pattern takes, U+FFFD among them; and for a refusal, when it applies and what it says.
 
 ## Observed
 
@@ -14,6 +21,12 @@ can name another path than the one printed.
 | `/tmp/Copy (2).txt` | `/tmp/Copy` | The pattern alone |
 | `/tmp/50°.csv` | `/tmp/50` | The pattern alone |
 | `/tmp/a→b/c.txt` | `/tmp/a` | The pattern alone |
+| `/tmp/dir/a` + the byte FF | `/tmp/dir/a` | Hovered and opened on a real surface |
+| `/tmp/dir/b` + U+FFFD + `.txt` | `/tmp/dir/b` | Opened on a real surface |
+
+The terminal draws a byte that is not text as U+FFFD, and the pattern stops there. So the last two rows are one fault.
+They were run for [paths repaired before uniterm sees
+them](20261224-paths-repaired-before-uniterm-sees-them-can-open-another-file.md), on 2026-12-28.
 
 When a file with the shorter name exists, a Command-click opens it. When none exists, the click opens nothing useful.
 
@@ -34,3 +47,36 @@ before the click, and a click opens only what the preview showed. A program can 
 1. Leave it. The hover is the guard.
 2. Refuse a click when the text goes on past the link without a space, and say why.
 3. Widen the pattern in a Ghostty patch, to take letters and symbols outside ASCII. Parentheses and spaces stay a guess.
+
+## Sweep triage on 2026-12-30: needs design
+
+Nothing was built or run. The rows marked as run on a real surface come from 2026-12-28.
+
+### Trace
+
+At the pinned commit, `path_chars` in `src/config/url.zig`, lines 39 to 41, is `\w` and a set of ASCII marks. `\w`
+takes letters and digits of any script, so an accented letter does not cut a path. An emoji, `°`, `→`, U+FFFD, `,`, and
+`'` are not in the set. No Ghostty patch in `ThirdParty/ghostty-patches` changes the pattern. Upstream's own test at
+lines 464 to 467 expects `/tmp/foo bar,baz` to link as `/tmp/foo bar`.
+
+uniterm gets only the link's text, so `TerminalLinkTarget.classify` cannot tell that the path was cut.
+
+### Recorded decisions and tests
+
+No Decision Log entry or ADR says where a printed path ends. ADR-19 C1, lines 30 to 32, does not cover the cuts in the
+table above, since the screen still holds the characters that follow each one. It may cover the byte FF being drawn as
+U+FFFD, but not the cut there.
+`testCommandHoverAndClickReportTheLinkTextAsPrinted` in `TerminalSessionIntegrationTests.swift`, line 1899, uses only
+ASCII paths that the pattern takes whole.
+
+### Notes on the options
+
+- Option 2 needs the text after the link, which the open action does not carry. A path followed by a comma or a closing
+  quote in a sentence also goes on without a space, so those clicks would be refused unless the rule excepts them.
+- Option 3 does not reach `,` or `'`, which are ASCII. A pattern that takes every symbol also takes U+FFFD. A click on
+  `a` + the byte FF would then open the file really named with U+FFFD, unless uniterm refuses it. That is the call the
+  other bug describes. Box-drawing characters are symbols too, so a path against a table border would take the border.
+
+Recommendation: option 3, for emoji and for symbols and punctuation outside ASCII, without box-drawing characters. It
+is the one option that opens the printed file. Take U+FFFD into the link, so that it names the whole printed
+text, and settle whether it then opens together with the other bug.
