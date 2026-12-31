@@ -4,7 +4,8 @@
 **Estimate:** large, since it renames message types and a value in the driver wire, a published interface. Three
 design calls are named: the word for the selected tab's content, the names that read and free a capture, and whether
 `of` has a default. "Chosen fix" records a choice for each, dated 2026-12-24. It cites no answer from the user, no ADR,
-and no Decision Log, so who made it is not confirmed.
+and no Decision Log, so who made it is not confirmed. A second reading on 2026-12-30 added two calls: whether `capture`
+may gain a default for `of` under its present name, and how the value `content` is retired. See "Critique 2026-12-30".
 **Purpose:** a script and a driver use the same words for the same thing, so whoever learns capture in one can use it in
 the other. `docs/interface-guidelines.md` lines 112 and 117, and `spec/adr/ADR-17-interface-consistency.md` lines
 38-41 (P3, accepted).
@@ -115,3 +116,30 @@ For the fix:
 
 [20261224-some-messages-say-pane-and-window-where-the-rest-say-pane-id](20261224-some-messages-say-pane-and-window-where-the-rest-say-pane-id.md)
 renames `pane` and `tab` in the same `capture` frame.
+
+## Critique 2026-12-30
+
+A second reading upheld the report and found two design calls the fix forces that this file did not name.
+
+- **A default under the same message name.** `spec/proposals/UTERM-063-outside-wires-stay-at-version-0.md`, lines
+  163-165, says that changing what an omission does takes a new name, unless the omission is now refused. The comment
+  on `ExecProtocol` in `ExecDriver/ExecProtocol.swift`, lines 19-22, says the same. Today a `capture` frame with no
+  `of` is refused. The recorded choice gives that omission a meaning under the same type. The options are to call a
+  refusal that becomes a meaning no change of meaning, to rename the frame, or to keep `of` required on the exec wire.
+- **How `content` is retired.** The same rule retires an enumerated value by name, with a test that sends each retired
+  name. `ExecRetiredName`, at lines 92-100 of that file, holds a message type and a key, and no value. Either the
+  table learns to hold a value, or the refusal that lists the valid values stands in for it.
+
+The strongest case that the wording is by design is "The frames' fields" in UTERM-055, lines 191-219, which turned down
+mirroring ScriptWire. The Decision Log of UTERM-054, lines 1367-1369, keeps the exec names too, and
+`ExecCaptureFramesTests.swift`, lines 76-77, asserts that `"of":"tab"` and a missing `of` are refused. Both entries are
+marked autonomous, and both predate ADR-17's P3 and the guideline lines, which are dated 2026-12-24. So they do not
+settle it.
+
+For the fix:
+
+- `WindowKit/MainWindowController+DriverCapture.swift`, lines 113-120, holds an error that says "content or full-page
+  capture". `ExecDriverCaptureTests.swift` changes with it.
+- `heldCommands` keeps `read-result` for the browser and the canvas, and gains `read-capture`. Without that,
+  `holdIfRead` in `ExecDriverChannel.swift`, line 785, runs a capture read unheld.
+- The bug linked above renames keys in the same frame. Whether the two land together is open.
