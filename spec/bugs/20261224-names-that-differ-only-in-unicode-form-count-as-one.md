@@ -2,6 +2,11 @@
 
 **Status:** open
 **Observed:** 2026-12-24
+**Purpose:** two names count as one only when the volume holding them says so, so that another spelling neither widens
+nor narrows what an approval covers, per `Packages/UnitermKit/Sources/SourceAccess/PathComparison.swift:5-10` and
+`docs/scripting.md:970`.
+**Reach:** unproven; mount an NFS export from a Linux server that holds both forms of one folder name, and check that the
+Mac lists and opens the two as different folders. See "Triage 2026-12-30".
 **Estimate:** large. Open decisions: how an exact comparison treats the two forms, what an approval already saved in
 the other form does, and, if volumes are asked, how to ask one.
 
@@ -48,6 +53,20 @@ Who hits it is narrow. On 2026-12-28, ExFAT, UDF, MS-DOS, case-sensitive HFS+, a
 refused the second name. So it takes a file system that compares bytes, such as an NFS share from a Linux server, that
 holds both forms side by side. No such mount was tried, and whether macOS's SMB or NFS client keeps the two forms
 apart is not checked. A scope must also name a folder inside `/Volumes` or `/Network` to reach a share mounted there.
+
+## Triage 2026-12-30
+
+Traced, not run. `PathComparison.key` still normalizes for every comparison, and `Grant.covers` and the image listings
+still compare with `==`, so the code behind "Verified 2026-12-28" is unchanged in what it does.
+
+Every symptom needs one folder that holds both forms of a name, and no volume that macOS mounts has been shown to hold
+both. The local `mount_nfs` manual page offers `nfc` as an option that converts names before they are sent. That
+suggests the client otherwise sends them as given, and it is not a test of a mount.
+
+UTERM-092, "How names are compared after the split", keeps a composed and a decomposed spelling equal, and
+`PathRelativePartTests.swift:48-50` asserts it for `.exact`. That decision is recorded as the autonomous proposal
+reviewer's, for the change to how paths are split. It is not read here as making the behavior intended on a volume that
+holds both, since the `PathComparison` doc comment says the volume decides. A fix by option 2 below would reverse it.
 
 ## Cause
 
