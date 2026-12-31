@@ -9,7 +9,9 @@ doc comment at `Packages/UnitermKit/Sources/AtomicFile/FileReplacement.swift:3-4
 Reproduced that way in the app on 2026-12-29, under "Repro".
 **Estimate:** medium; two open design decisions: whether a save over a link writes the file it leads to, replaces the
 link, or stays refused; and, when the link is followed, whether a link to a missing name creates that file or is
-refused. No user answer, ADR, or Decision Log entry settles either for a save through a save panel.
+refused. No user answer, ADR, or Decision Log entry settles either for a save through a save panel. A second reading
+on 2026-12-30 added a third: when the link is replaced, whether a link to a folder is replaced too. See "Critique
+2026-12-30".
 
 ## Observed
 
@@ -92,3 +94,35 @@ With choice 1, these follow:
 
 `AtomicFile/FileReplacement.swift`, `AtomicFile/TargetLocks.swift` for the shared link following, and
 `Tests/AtomicFileTests`.
+
+## Critique 2026-12-30
+
+A second reading upheld the report, and found no recorded decision on any of its calls. It corrects one line above.
+
+"Is it a bug?" says no test asserts that a save over a link is refused. One does, for a link to a folder.
+`testALinkToAFolderLeavesTheFolderAndTheLink`, at line 576 of
+`Packages/UnitermKit/Tests/AtomicFileTests/FileReplacementTests.swift`, requires every write over such a link to fail
+and the link to stay. Its comment says the system refuses to put a file in such a link's place. So the refusal is
+intended for a link to a folder, and only there. The false message is a bug there too. A link to a file, and a link to
+a missing name, have no such contract.
+
+That adds a design call. When the choice is to replace the link, a link to a folder is either replaced too, which
+breaks that test, or left refused. Following links may change the test's `isFolder` assertion as well.
+
+Two parts of any fix have one answer, and this file did not name them:
+
+- A link that loops is refused with a true message. `TargetLocks.followingLinks`, at lines 88-102, stops after 32 links
+  and returns a link.
+- When the link is followed, the temporary file sits beside the target and not beside the link, since the target may be
+  on another volume. `FileReplacement.swift`, line 232, places it today.
+
+The callers that pass a save panel's URL without resolving it are `ScreenshotService.swift`, lines 415-417,
+`CanvasApplet+Export.swift`, lines 55-60, `BrowserApplet+SaveTabs.swift`, lines 150 and 177, and `performSaveAs` in
+`MapViewerApplet.swift`. `Stamp` uses `lstat`, at line 94 of `FileReplacement.swift`, so the earlier checks pass and
+`replaceItemAt` at line 258 is what fails.
+
+[A map save can aim at another save's staged file](20261228-a-map-save-can-aim-at-another-saves-staged-file.md) asks
+for the same shared link following.
+
+A map's own Save already follows a link, as `MapPinEditingTests.swift`, line 1306, asserts, and UTERM-016, line 281,
+lists a replaced symlink as a defect. Both cover a map's own file only.
