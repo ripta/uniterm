@@ -2,7 +2,8 @@
 
 **Status:** open
 **Estimate:** small; one open design decision, whether the browser and canvas helpers need rows too. See "Critique on
-2026-12-29".
+2026-12-29". A second reading on 2026-12-30 added two that option 1 forces, and one of them makes that option a medium
+fix. See "Critique 2026-12-30".
 **Observed:** 2026-12-24
 **Purpose:** the table is where an author finds each function uniterm offers to a script, with what it takes and answers,
 per `docs/interface-guidelines.md` line 122 and lines 105-107.
@@ -128,3 +129,31 @@ helpers need rows in "The Functions" or in a table of their own module. A search
 reads the table. The rule on line 122 of `docs/interface-guidelines.md` came in the commit "Add script and program
 interfaces to the interface guidelines", whose message does not say which modules the sentence covers. The open design
 decision stands. The recommendation is option 1 under "Options".
+
+## Critique 2026-12-30
+
+A second reading upheld the report, by comparing the names in the source with the doc. Nothing was built or run.
+
+The `uniterm` module registers 45 functions, in `uniterm_cfuns` and `helper_names`, from lines 2470 and 2751 of
+`Packages/UnitermKit/Sources/CJanet/uniterm_janet.c`. The table has 32 rows. The thirteen with no row are the twelve
+listed above and `api-version`. No row names a function that does not exist. Eleven of the thirteen appear nowhere in
+`docs/` or `README.md` as functions.
+
+It found no recorded decision on the open call. `docs/scripting.md`, lines 5-6, says the functions in this table "are
+in the `uniterm` module". That supports option 1 or option 2 over option 3, and does not settle it.
+
+Option 1 forces two more choices, which the critique of 2026-12-29 did not raise:
+
+- What a browser row looks like. The browser's tables are keyed by command, at lines 1285, 1310, and 1520 of
+  `docs/scripting.md`. `wait-for`, `each-event`, and the seven `await-*` helpers are not commands. They need a table
+  keyed by helper, or rows with no command.
+- What the test guards. `ScriptLint.moduleFunctions()` covers the main module only. The browser's and the canvas's name
+  arrays are `static` in C, at lines 2949 and 3634, with no accessor. A test of the main module alone leaves the
+  rewritten guideline unguarded for 66 helpers. Guarding them takes a new accessor in C, which makes the fix a medium
+  one. Without it, option 1 says that the gap stays.
+
+The counts of 2026-12-29 hold: 54 browser helpers, of which 44 are in a table, 9 in prose, and `await-body` nowhere,
+and 12 canvas helpers, all in a table.
+
+The thirteen rows are right under every option. `ScriptRuntimeTests` already depends on `RepoFiles`, so a test of the
+main module needs no change to the package.
