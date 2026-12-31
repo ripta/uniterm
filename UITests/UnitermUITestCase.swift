@@ -245,7 +245,7 @@ class UnitermUITestCase: XCTestCase {
 
   // MARK: Waiting
 
-  /// Keeps a screenshot of uniterm's own element for a person to judge. The hand-check bundle's
+  /// Keeps a screenshot of uniterm's own element for a person to judge. The `hand-checks` skill's
   /// `collect-reviews.py` finds it by name, so `check` is a screenshot review's check id and `name`
   /// is one of the screenshot names that review lists. The test makes no judgment of the look.
   ///
