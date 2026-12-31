@@ -50,7 +50,6 @@ allow:
   - prefix: [otool]
   - prefix: [pgrep]
   - prefix: [plutil, -p]
-  - prefix: [python3, tools/build.py]
   - prefix: [sed]
   - prefix: [shasum]
   - prefix: [shellcheck]
