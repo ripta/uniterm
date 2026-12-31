@@ -2748,6 +2748,10 @@ Earlier fix: "Wait for the reference scroll view to move in the image viewer scr
   pids in the same shard. That run's head holds "Keep the log's quarantine line in the kept UI test log". By the
   rule above, AppKit never dequeued the Escape. It stays unknown why. The log cannot show whether the quarantine line
   itself is ever lost.
+- Possible lead, 2026-12-30: the same symptom repeats in the test VM after a test that ends in full screen. There, most of
+  the notifications came from `ThemeWidgetControlViewService`, an AppKit helper. Whether pid 13552 was that helper, or a
+  full-screen test ran before this one, was not checked. See
+  `spec/bugs/20261230-a-full-screen-test-makes-the-next-ui-tests-lose-keys.md`.
 - Evidence: the frontmost lines show Finder at the test's start and uniterm activated at 04:46:16.412, with no later
   activation. The key-window lines show window 431 became key at 04:46:16.721 and window 444 at 04:46:17.876. No
   `window_resigned_key` followed, so no other app or panel took the keyboard.
