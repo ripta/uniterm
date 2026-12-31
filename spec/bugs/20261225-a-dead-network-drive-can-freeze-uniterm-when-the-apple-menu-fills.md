@@ -2,7 +2,8 @@
 
 **Status:** open
 **Estimate:** small in code, with one open design decision: work around a macOS behavior in uniterm, and how, or accept
-it as a limit. See "Triage 2026-12-29" and "Triage 2026-12-30".
+it as a limit. See "Triage 2026-12-29" and "Triage 2026-12-30". A second reading on 2026-12-30 added one: where an
+acceptance is recorded. It also found the cause less certain than stated. See "Critique 2026-12-30".
 **Observed:** 2026-12-25
 **Purpose:** the app keeps answering while outside work is slow or stuck: "The main thread never waits on work whose
 duration uniterm does not bound" (`spec/adr/ADR-08-ui-responsiveness.md:14`).
@@ -118,3 +119,28 @@ Recent Items. It relies on the same private interface and adds a condition to ge
 
 Recommendation: accept it as a limit of macOS, record that against ADR-08 P1, and report it to Apple. The workaround
 depends on a private class that an update can change, and it takes a standard item away.
+
+## Critique 2026-12-30
+
+A second reading upheld the report. The freeze itself was not run, and the spindumps were not there to check.
+
+"uniterm adds nothing to it", under the case against, is not shown. "Observed" says the read waited on a lock in the SMB
+file system, and that a lookup helper of uniterm's, already killed, was reported to hold it. Nobody ran the freeze with
+no stuck helper. So it is open whether AppKit's read waits on a dead share alone, or only behind uniterm's own helper.
+That run could change the options, and it comes before the design call.
+
+UTERM-091 does not make the hold intended. Its line 188, in a section marked as decided by the user, keeps AppKit's
+Apple menu calls in uniterm. Line 193 has M6 record which of those calls can still hold uniterm. The sentence under
+"Is it a bug?" cites the wrong section: the Apple menu line sits under "Every file call of uniterm's own moves", at
+line 163.
+
+A precedent bears on the choice and does not cover this call.
+`spec/proposals/UTERM-089-folder-and-file-lookups-run-in-a-helper-uniterm-can-end.md`, lines 410-411, records that the
+user accepted AppKit reading dragged files on the main thread for UTERM-087, at low likelihood and high impact.
+
+One more design call, when the freeze is accepted: where that is recorded. "Record that against ADR-08 P1" names no
+place. ADR-08's C1, at line 20, covers bounded work only. Either ADR-08 gains a carve-out, or UTERM-091 lists a
+deviation. How this bug then closes follows from that.
+
+No test in the repo freezes a share. A cheap test of a workaround would show that Recent Items is gone, and not that
+the freeze is.
