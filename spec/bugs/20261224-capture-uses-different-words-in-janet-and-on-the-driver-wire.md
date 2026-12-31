@@ -1,8 +1,15 @@
 # Capture uses different words in Janet and on the driver wire
 
 **Status:** open
-**Estimate:** large, since it renames message types and a value in the driver wire, a published interface. The words
-and the default are chosen below. No design decision with two equal options is left.
+**Estimate:** large, since it renames message types and a value in the driver wire, a published interface. Three
+design calls are named: the word for the selected tab's content, the names that read and free a capture, and whether
+`of` has a default. "Chosen fix" records a choice for each, dated 2026-12-24. It cites no answer from the user, no ADR,
+and no Decision Log, so who made it is not confirmed.
+**Purpose:** a script and a driver use the same words for the same thing, so whoever learns capture in one can use it in
+the other. `docs/interface-guidelines.md` lines 112 and 117, and `spec/adr/ADR-17-interface-consistency.md` lines
+38-41 (P3, accepted).
+**Reach:** anyone who writes an exec driver that captures a pane, using the words Janet uses. The frames are in the
+shipped wire, `ExecDriver/ExecProtocol.swift` lines 475-509, and documented at `docs/scripting.md` lines 709-737.
 **Observed:** 2026-12-24
 
 ## Observed
@@ -84,6 +91,11 @@ in place, without a new version.
 ## Chosen fix
 
 Chosen 2026-12-24: both interfaces use the script's words. The driver side changes.
+
+This choice is recorded without citing an answer from the user, so who made it is not confirmed. The commit that
+recorded it is "Record the chosen fixes for the interface bugs". The Decision Log of
+`spec/proposals/UTERM-054-screenshot-a-pane-or-tab.md`, lines 1366-1369, holds an earlier autonomous entry that says
+the exec frames keep their own names. It predates the guideline lines above.
 
 - The selected tab's content is `tab` in both. The whole applet view stays `pane`, and the whole document stays
   `full-page`.
