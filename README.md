@@ -82,8 +82,8 @@ merge nor the branch itself runs everything.
   that no test target depends on. A change to the `Makefile` or `.github/` narrows too, as the items below say.
 - A subset's package tests take one job, or two of about even time past `package_job_seconds` in
   `scripts/ci-job-times.txt`. The target times are in `scripts/package-test-times.txt`. Refresh them from a full run
-  with `make package-test-times RUN=<run id>`. A target with no time counts as the mean of the others. With two jobs,
-  every target that holds log store tests goes to job 1.
+  with `make package-test-times RUN=<run id>`. A target with no time counts as the mean of the others. Each job runs
+  the log store tests of its own targets in a process of their own.
 - UI tests follow names. A change under `UITests/` runs the changed classes and every class that uses a name the
   changed file declares, through helpers and the base class.
 - A change to app source runs the UI classes that `scripts/ui-test-map.txt` lists for it. The map has an entry for each

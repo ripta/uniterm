@@ -168,7 +168,8 @@ Facts that bear on building it:
   on the Linux `changes` runner, with or without a Swift toolchain there.
 - `scripts/ci-first-try-report.py` parses the manifest in Python with no toolchain, in `package_targets` and
   `reach_of`. A selection could reuse it.
-- The `LogStoreTests` run in a process of their own, in package job 1 only. A selection must keep that.
+- The `LogStoreTests` run in a process of their own, and a selection must keep that. A full run still runs them in its
+  second half.
 - The two package jobs split by a fixed list of targets. A small selection may leave one job with nothing to run.
 
 **Rationale:** It is the only narrowing option that covers both dependents and reads by path. Recorded coverage per test
@@ -176,11 +177,7 @@ class is narrower, but misses changed resources, changed declarations, and code 
 Swift compiler also crashes on a coverage build of the app, at each `isolated deinit`. Running only the changed
 target's own tests skips the dependents that a shared module breaks. Running all of them does not meet the goal.
 
-**Decided by:** user, 2026-12-26
-
-**Pending override:** read "that" in "A selection must keep that" as the process of their own, so a planned job runs the
-log store classes of its own targets. A one-job subset has no job 1, and putting those targets in job 1 unbalances a
-split. Recommended by work-queue run.
+**Decided by:** user, 2026-12-30
 
 ### Where the checks that are not tests run
 
@@ -283,18 +280,14 @@ still waits for a runner.
 - The `changes` job plans how many package and UI jobs to start, from none up to today's 2 and 3, by recorded times.
 - `scripts/ci-result.sh` checks each job against that plan.
 - The SwiftPM cache lookup moves to a Linux job. A macOS job starts only on a miss.
-- `ghostty-offline` starts only when a file its proof key names has changed, or when `main`'s Ghostty cache is gone. The
-  nightly run covers a new runner image.
+- `ghostty-offline` starts only when a file its proof key names has changed, or, on a push to `main`, when `main`'s
+  Ghostty cache is gone. The nightly run covers a new runner image.
 - An early check times whether a small package and UI selection fits one macOS job. When it does, they share one.
 
 **Rationale:** Each job that does not start removes one chance of getting no runner. A Linux job read the macOS SwiftPM
 cache by its key on 2026-12-26. A Linux job cannot name the macOS runner image, which the offline proof key holds.
 
-**Decided by:** user, 2026-12-26
-
-**Pending override:** start `ghostty-offline` for a lost Ghostty cache only on a push to `main`. A pull request cannot
-save the cache that others read. With its proof already cached, the job starts and ends with nothing to do, which this
-decision's own aim argues against. Recommended by work-queue run.
+**Decided by:** user, 2026-12-30
 
 ### How a local run uses the selection
 
@@ -568,9 +561,8 @@ One selection script serves CI and local runs. The nightly run ships with it, so
   takes a second package job past 1200 seconds of recorded time. A shared package and UI job now counts its targets'
   recorded time against the step limit.
 - Each selected run takes the log store classes of its own targets in a process of their own, and runs no second
-  process when it reaches none. A subset of two package jobs puts every reached target that holds such a class in job 1,
-  so only job 1 runs them. The longer job can then take about two minutes more of recorded time than an even split. A
-  subset of one job runs them in that job, which is job 0.
+  process when it reaches none. A subset of two package jobs splits by recorded time alone, so either job may hold such
+  a target.
 - CI lists a pull request's changes as what its merge commit adds to its first parent, which is the tree the jobs test.
   It also reads the old `Makefile` and workflows from that parent. A list taken from the branch point missed a file that
   `main` had since moved, and counted `main`'s own `Makefile` edits. A local run reads both its changes and its tree
@@ -769,6 +761,12 @@ The window is the first 14 finished nightly runs and the first 30 merged pull re
   would count if that commit became `main`'s head by a fast-forward, which GitHub's merge buttons do not do, and the
   nightly run would then skip the commit. This was traced in `full_pass`, and not run on GitHub. The nightly `decide`
   job now reads the workflow's runs, so it holds `actions: read`.
+- 2026-12-30: On "How a selection maps onto CI jobs", `ghostty-offline` starts for a lost Ghostty cache only on a push
+  to `main`, since a pull request cannot save the cache that others read. This replaces the user's 2026-12-26 choice,
+  which started the job whenever `main`'s Ghostty cache was gone.
+- 2026-12-30: On "How package tests are chosen", the `LogStoreTests` run in a process of their own in whichever job holds
+  their targets, since a subset with one package job has no job 1. This replaces the user's 2026-12-26 choice, "in a
+  process of their own, in package job 1 only".
 
 ## References
 

@@ -1005,24 +1005,16 @@ def recorded_seconds(targets, times):
     return {name: times.get(name, average) for name in targets}
 
 
-def package_groups(targets, times, limit, second=frozenset()):
-    """The targets of each package job: one job, or two of about even time past one job's limit.
-
-    With two jobs, the targets named in second all go to the second one.
-    """
+def package_groups(targets, times, limit):
+    """The targets of each package job: one job, or two of about even time past one job's limit."""
     cost = recorded_seconds(targets, times)
     if len(targets) < 2 or sum(cost.values()) <= limit:
         return [sorted(targets)]
 
-    groups = [[], [name for name in targets if name in second]]
-    for name in sorted(set(targets) - set(groups[1]), key=lambda name: (-cost[name], name)):
+    groups = [[], []]
+    for name in sorted(targets, key=lambda name: (-cost[name], name)):
         min(groups, key=lambda group: sum(cost[member] for member in group)).append(name)
     return [sorted(group) for group in groups if group]
-
-
-def log_store_targets(root):
-    """The test targets with log store classes, found by the file names the Makefile looks for."""
-    return {path.split("/")[3] for path in files_under(root, f"{PACKAGE}/Tests", "LogStoreTests.swift")}
 
 
 class Jobs:
@@ -1050,8 +1042,7 @@ class Jobs:
             self.package = [entry(shard, str(shard), tests="shard") for shard in (0, 1)]
         elif selection.package:
             limit = settings.get("package_job_seconds", 1200)
-            # The log store tests belong to the second package job.
-            groups = package_groups(sorted(selection.package), package_times, limit, log_store_targets(root))
+            groups = package_groups(sorted(selection.package), package_times, limit)
             self.package = [
                 entry(shard, str(shard), tests="planned", targets=" ".join(group))
                 for shard, group in enumerate(groups)
@@ -1211,8 +1202,10 @@ def plan_ci(root, environment):
     if not changed:
         return everything("the changed files could not be listed"), True
 
+    # A lost Ghostty cache starts no offline job here, since a pull request cannot save the cache that
+    # others read.
     try:
-        return select(root, base, changed), proof or not ghostty_cached
+        return select(root, base, changed), proof
     except Exception as problem:  # A selection that breaks must not let a change through untested.
         print(f"The selection failed: {problem!r}", file=sys.stderr)
         return everything("the selection failed"), True

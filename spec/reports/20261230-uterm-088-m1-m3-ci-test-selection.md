@@ -74,13 +74,16 @@ Each one is the plan's, approved with it.
 7. The proposal's stale facts are corrected by amendment: the GetMac change has landed with its label triggers, and the
    counts are 150 targets and 52 UI classes.
 
-## Pending override awaiting the user's ruling
+## The two pending overrides, both ruled on
 
-- "How a selection maps onto CI jobs", decided by the user on 2026-12-26, says `ghostty-offline` starts "only when a
-  file its proof key names has changed, or when `main`'s Ghostty cache is gone". The code is built as written: the job
-  starts on any event when `main`'s cache is gone. The run recommends starting it for that cause only on a push to
-  `main`, since a pull request cannot save the cache that others read. The recommendation is a `**Pending override:**`
-  line under the decision, and nothing is built on it.
+The run recorded two pending overrides against decisions of 2026-12-26. Both were ruled on when the run ended, on
+2026-12-30, and each ruling took the recommendation. "The rulings" near the end says what was then built. The
+sections below describe the code as each milestone and review left it, before the rulings.
+
+- "How a selection maps onto CI jobs" started `ghostty-offline` "when `main`'s Ghostty cache is gone", on any event.
+  It now starts for that cause only on a push to `main`, since a pull request cannot save the cache that others read.
+- "How package tests are chosen" ran the log store tests "in package job 1 only". They now run in a process of their
+  own, in whichever planned job holds their target.
 
 ## Milestones
 
@@ -612,6 +615,40 @@ developer's `make test-changed` both read folders the same user wrote. So it is 
 **Still not proven anywhere.** `make check` and `make test-ci` have never run on Linux, where CI's `checks` job runs
 them. The stand-in for GNU `grep` and a read of the scripts are all that cover it.
 
+## The rulings
+
+Commits, by subject: "Limit the lost-cache Ghostty job to a push, and unpin log store tests", then "File the stale
+crash reports a VM run lists".
+
+Both rulings were built after the final review, on 2026-12-30.
+
+- `ghostty-offline`: a pull request whose only cause is a lost cache on `main` starts no offline job. A push still
+  rebuilds the cache. A changed proof-key file still starts the job on any event, and so do the nightly run, the
+  `ci/full` label, a manual run, and each fallback that runs everything. The changed case failed before the code
+  change. The workflow itself is a proof-key input, so the pull request that lands this starts the job once.
+- The log store tests: a subset with two package jobs splits by recorded time alone, so either job may hold a target
+  with a log store class, and each job runs its own in a process of their own. A full run still runs them in its
+  second half. The split case failed before the change. A second case runs the real recipe for each planned job
+  with a stand-in `swift`, and asserts that each log store class runs exactly once. It was not run on the code
+  before the change.
+- In the proposal, both `**Pending override:**` lines are gone, each decision's changed clause states the ruling, and
+  each line reads `**Decided by:** user, 2026-12-30`. `proposals.py check` reports nothing on UTERM-088.
+
+| Check | Where | Result |
+|---|---|---|
+| `make lint check test-ci` | host | exit 0, 537 passing cases |
+| `test-ci`, `fmt-check`, and `lint` | VM | exit 0, 537 passing cases |
+| `proposals.py check` | host | nothing on UTERM-088 |
+
+No Swift, test, recipe, or map entry changed, so no package or UI run was owed. The two rulings share one commit:
+their Decision Log entries sit in one hunk of the proposal, and only the combined tree was checked.
+
+**A bug found, filed as not confirmed.**
+`spec/bugs/20261230-a-vm-run-lists-crash-reports-from-hours-before-it-started.md`. Three VM runs in a row listed the
+same two `xctest` reports as written since the run began. Their capture times are 16:11 and 18:56 UTC on 2026-12-30,
+and the runs began at about 22:04 UTC, 00:30 UTC, and 02:25 UTC. The two later runs listed no report of their own.
+Both reports are the watchdog fixtures' stand-ins, so no run failed for them. The cause was not found.
+
 ## Status of this report
 
-The run is finished. Nothing is pushed.
+The run is finished, and both of its pending overrides are ruled on and built. Nothing is pushed.

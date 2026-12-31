@@ -561,11 +561,11 @@ jobs:
   # the proof key names. Once a run proves a key, later runs with the same key end early. A pull
   # request reads the keys that main saved.
   #
-  # The plan starts this job when a file the key names changed, when main's Ghostty cache is gone, and
-  # for a run that runs everything: a nightly or manual run, the ci/full label, or changed files or
-  # labels that cannot be read. The nightly run covers a new runner image. A due macOS check joins it
-  # when no package or UI job starts. make test-ci, the longest of those that build no tests, took 265
-  # seconds on a developer's Mac on 2026-12-30, inside the job's 60 minutes.
+  # The plan starts this job when a file the key names changed, on a push to main whose Ghostty cache is
+  # gone, and for a run that runs everything: a nightly or manual run, the ci/full label, or changed
+  # files or labels that cannot be read. The nightly run covers a new runner image. A due macOS check
+  # joins it when no package or UI job starts. make test-ci, the longest of those that build no tests,
+  # took 265 seconds on a developer's Mac on 2026-12-30, inside the job's 60 minutes.
   ghostty-offline:
     needs: [changes, swiftpm]
     if: ${{ !cancelled() && needs.changes.outputs.ghostty_offline == 'true' && needs.swiftpm.result != 'failure' && needs.swiftpm.result != 'cancelled' }}

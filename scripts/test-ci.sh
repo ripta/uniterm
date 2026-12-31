@@ -211,11 +211,6 @@ expect_plan "a selection longer than one job's time takes two package jobs" \
     and all($package.include[]; .tests == "planned" and .targets != "")
     and ([$package.include[].targets | split(" ")[]] | (unique | length) == length)'
 
-# The log store tests belong to package job 1, so a split puts every target that holds them there.
-log_store_targets="$(cd "$sel" && find $tests -name '*LogStoreTests.swift' | cut -d/ -f4 | jq -R . | jq -sc unique)"
-expect_plan "a two-job selection runs the log store classes in job 1 only" \
-  "$log_store_targets"' as $logged | [$package.include[].targets | split(" ")] as [$first, $second]
-    | ($logged - $first) == $logged and ($logged - $second) != $logged'
 select_case "a helper many classes use takes more than one UI job by their recorded times" \
   'swift_change UITests/BrowserFixtureServer.swift' '(.ui | length) > 3 and (.ui_all | not)'
 expect_plan "the UI jobs of a selection split its classes, and never outnumber three" \
@@ -267,6 +262,17 @@ sel_base="$true_base"
 rebase_sel "printf '\\n__attribute__((constructor)) static void zz_at_load(void) {}\\n' >>Packages/UnitermKit/Sources/CLookupSandbox/sandbox.c"
 select_case "a source module whose code runs as the bundle loads runs every package test" \
   "other_change Packages/UnitermKit/Sources/CLookupSandbox/include/CLookupSandbox.h" '.package_all'
+sel_base="$true_base"
+
+# The package jobs split by recorded time alone, so targets with log store classes can land in both.
+# Two of them are made long, so a refresh of the recorded times cannot move them.
+rebase_sel 'printf "BrowserAppletTests 5000\nScriptHostTests 4000\n" >>scripts/package-test-times.txt'
+select_case "a selection of the targets that hold log store classes" \
+  "for target in BrowserAppletTests BrowserModelTests ScriptHostTests; do swift_change \$(ls $tests/\$target/*.swift | head -1); done" \
+  '.package == ["BrowserAppletTests","BrowserModelTests","ScriptHostTests"] and .ui == []'
+expect_plan "a two-job selection splits by time, with log store classes in both jobs" \
+  '[$package.include[].targets] == ["BrowserAppletTests","BrowserModelTests ScriptHostTests"]'
+split_targets="$(output_of package_matrix | jq -r '.include[].targets')"
 sel_base="$true_base"
 
 # The rule for a source change, on a small map of its own, so the real entries can change without
@@ -527,14 +533,14 @@ if ! sed -n '/^  swiftpm:$/,/^  package:$/p' "$root/.github/workflows/ci.yml" |
 fi
 echo "PASS: the SwiftPM job runs the checks the plan gives it"
 
-# The offline Ghostty job starts whenever main's Ghostty cache is gone, on a pull request too.
+# A pull request cannot save the Ghostty cache that others read, so a lost one alone starts no job there.
 sel_reset
 other_change "$sel/README.md"
 git -C "$sel" add -A
 git -C "$sel" -c core.hooksPath=/dev/null commit --quiet -m "Change"
 ci_plan GHOSTTY_HIT=false || select_fail "a pull request with no Ghostty cache: the plan failed"
-expect_plan "a lost Ghostty cache starts the offline job on a pull request too" \
-  '$plan.ghostty_offline and ($plan.package | not) and ($plan.app | not)'
+expect_plan "a lost Ghostty cache alone starts no offline job on a pull request" \
+  '($plan.ghostty_offline | not) and ($plan.package | not) and ($plan.app | not)'
 
 # Whatever the selection, a label asks for everything.
 sel_reset
@@ -801,12 +807,6 @@ assert sorted(sum(split, [])) == ["New1", "New2", "New3"] and len(split) == 2, s
 # With no time recorded at all, every target is still in a job.
 split = groups(["X", "Y"], {}, 1200)
 assert sorted(sum(split, [])) == ["X", "Y"], split
-# A pinned target goes to the second job, and the rest still even the two out.
-assert groups(list(times), times, 1200, {"A", "D"}) == [["B", "C"], ["A", "D"]]
-assert groups(list(times), times, 1200, {"Z"}) == [["A", "D"], ["B", "C"]]
-# With nothing for the first job, or time for one job, pinning starts no job.
-assert groups(["A", "B"], times, 1200, {"A", "B"}) == [["A", "B"]]
-assert groups(["B", "C"], times, 1200, {"B"}) == [["B", "C"]]
 # One target is never split.
 assert groups(["A"], times, 10) == [["A"]]
 PY
@@ -2842,6 +2842,29 @@ run_planned "ThemeTests" || planned_fail "a run that reaches no log store class 
 [[ "$(wc -l <"$scratch/swift-args" | tr -d ' ')" == 1 ]] || planned_fail "expected one swift test run"
 grep -q "^No log store tests" "$scratch/log" || planned_fail "it does not say that none was reached"
 echo "PASS: a selected run that reaches no log store class passes with one run"
+
+# The jobs of a split each take their own targets' log store classes in a process of their own.
+: >"$scratch/split-args"
+while IFS= read -r targets; do
+  run_planned "$targets" || planned_fail "a job of a split failed"
+  [[ "$(wc -l <"$scratch/swift-args" | tr -d ' ')" == 2 ]] || planned_fail "a job of a split did not run swift test twice"
+  sed -n 1p "$scratch/swift-args" | grep -qF -- ' --skip LogStoreTests ' ||
+    planned_fail "a job of a split does not leave the log store classes out of its main run"
+  cat "$scratch/swift-args" >>"$scratch/split-args"
+done <<<"$split_targets"
+if ! python3 - "$root/Packages/UnitermKit/Tests" "$scratch/split-args" >"$scratch/log" 2>&1 <<'PY'; then
+import pathlib, re, sys
+tests, args = pathlib.Path(sys.argv[1]), open(sys.argv[2]).read()
+filters = [found for found in re.findall(r"--filter (\S+)", args) if found.endswith("LogStoreTests")]
+classes = [f"{path.relative_to(tests).parts[0]}.{path.stem}" for path in tests.rglob("*LogStoreTests.swift")]
+runs = {name: sum(bool(re.search(found, name)) for found in filters) for name in classes}
+assert len(filters) == 2 and classes and set(runs.values()) == {1}, (filters, runs)
+PY
+  echo "FAIL: the jobs of a split do not run each log store class exactly once" >&2
+  cat "$scratch/split-args" "$scratch/log" >&2
+  exit 1
+fi
+echo "PASS: the jobs of a split run each log store class exactly once, apart from their main runs"
 
 run_planned "BrowserInspectorTests" || planned_fail "an inspector run failed"
 sed -n 1p "$scratch/swift-args" | grep -qF -- '--skip BrowserInspectorSmokeTests' ||
