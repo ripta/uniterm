@@ -8,7 +8,9 @@ to 1102), and [UTERM-018](../proposals/UTERM-018-open-in-nearest-capable-pane.md
 **Reach:** a user who Command-clicks a printed absolute path that holds an emoji, a symbol such as `°` or `→`, a comma,
 an apostrophe, or parentheses after a space, such as in `ls "$PWD"/*` or a tool's output.
 **Estimate:** medium, a Ghostty patch and an integration test. Open design calls: whether to leave, refuse, or widen;
-which characters a wider pattern takes, U+FFFD among them; and for a refusal, when it applies and what it says.
+which characters a wider pattern takes, U+FFFD among them; and for a refusal, when it applies and what it says. A
+second reading on 2026-12-30 added two for a wider pattern: closing punctuation after a path, and joined emoji. See
+"Critique 2026-12-30".
 
 ## Observed
 
@@ -80,3 +82,37 @@ ASCII paths that the pattern takes whole.
 Recommendation: option 3, for emoji and for symbols and punctuation outside ASCII, without box-drawing characters. It
 is the one option that opens the printed file. Take U+FFFD into the link, so that it names the whole printed
 text, and settle whether it then opens together with the other bug.
+
+## Critique 2026-12-30
+
+A second reading upheld the report. It read uniterm's code, the specs, and `url.zig` at the pinned commit, and ran the
+pattern in Ruby's Onigmo with one lookbehind removed from the bare relative branch. Ghostty uses Oniguruma, so a result
+for U+200D may differ. No real surface was tried.
+
+Two design calls for a wider pattern, which the triage above leaves out:
+
+- Closing punctuation. Widening breaks links that are exact today. `‘/tmp/x.txt’`, `“/tmp/x.txt”`, `/tmp/x.txt…`,
+  `/tmp/x.txt。`, and `（/tmp/x.txt）` each link the path alone now, and take the closing mark once widened.
+  `/tmp/a.txt→/tmp/b.txt` joins two correct links into one, and `/tmp/dir — moved` becomes one link. The same marks
+  occur inside names, so no rule is right for both.
+- Joined emoji. A name with two emoji joined by U+200D still cuts at the joiner. When the pattern takes U+200D,
+  `classify` refuses the link as `.format`, in `isShowable` of `TerminalLinks.swift`. `TerminalLinkTargetTests.swift`,
+  lines 117-122, asserts that refusal for U+200B.
+
+Corrections to the triage above:
+
+- "The one option that opens the printed file" is too strong. A comma, an apostrophe, and `Copy (2)` stay cut under
+  option 3. Those are three of the five kinds the `Reach:` line names.
+- The rest of a cut path can be a link too. `/tmp/50°/c.txt` also yields `/c.txt`, a path at the root.
+  `/tmp/Copy (2)/c.txt` does so even with a wider pattern.
+- The set of characters is repeated in both lookaheads and both patterns for a segment with a space, at lines 51-64 of
+  `url.zig`. A change to `path_chars` alone is not the whole patch.
+- Upstream's tests expect a stop at a comma, for `/tmp/foo bar,baz` and `src/foo.c,baz.txt`. They are Ghostty's tests
+  and no contract of uniterm's. A change for a comma breaks them.
+
+On whether it is a bug: the hover rule limits what a click may open, and does not say a shortened path is right. ADR-19
+C1 leaves out a loss inside uniterm. Counting the linked libghostty as part of uniterm is the critic's reading, and
+nothing records it.
+
+The paths-repaired bug bears on U+FFFD only. A pattern that takes U+FFFD makes that bug's text case reachable. The
+other characters do not depend on it.
