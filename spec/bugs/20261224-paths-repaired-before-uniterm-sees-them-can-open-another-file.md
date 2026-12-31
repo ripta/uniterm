@@ -2,6 +2,10 @@
 
 **Status:** open
 **Observed:** 2026-12-24
+**Purpose:** uniterm acts on the exact name it was given, and refuses when part of it was lost or replaced, per
+[ADR-19](../adr/ADR-19-exact-file-names.md) P1, lines 22 to 24.
+**Reach:** unproven; on a volume that allows names that are not valid UTF-8, pick such a file in the open panel and drop
+it from Finder, and check which path an applet gets. The text case as described below was not reached on 2026-12-28.
 **Validation:** not confirmed. A probe showed that `URL(fileURLWithFileSystemRepresentation:)` repairs bytes that are
 not valid UTF-8. No click, panel pick, or drop was run.
 
@@ -84,3 +88,19 @@ The URL case is the one C1 names.
 
 A link found in printed text also stops at other characters. Printed `/tmp/report<emoji>.txt` hovered and opened as
 `/tmp/report`. The hover shows the shortened path before the click. This is not the fault this bug describes.
+
+## Sweep triage on 2026-12-30: by-design candidate
+
+The contract is ADR-19 C1, at lines 30 to 32 of [ADR-19](../adr/ADR-19-exact-file-names.md), with the consequence at
+line 39. The repro and what was run are under the 2026-12-28 triage above. Nothing was run again.
+
+A trace of the code agrees with that run. `TerminalLinkTarget.fileLink` refuses a `file:` link whose escapes decode to
+bytes that are not text. The file drop handlers in the text, image, and data viewers take the URLs that AppKit builds.
+
+C1 applies only while uniterm has no way to get the original. Whether the drop pasteboard still holds the original bytes
+is not checked. The Reach check above would settle it.
+
+The shortened link seen on 2026-12-28, where `a` followed by the byte FF opens as `a`, is not covered by this triage.
+It has the cause that
+[a link in printed text stops at some characters](20261228-a-link-in-printed-text-stops-at-some-characters-and-names-another-path.md)
+describes.
