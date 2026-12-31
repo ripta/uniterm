@@ -1,6 +1,11 @@
 # A layout from a newer build is set aside whole, and the newer build never gets it back
 
 **Status:** open
+**Purpose:** the saved layout brings windows and panes back at launch, and a file this build cannot use is kept on disk
+instead of overwritten, per `spec/proposals/UTERM-001-foundation.md` lines 345-357 and `docs/saved-state.md` lines
+76-87
+**Reach:** someone who runs a build from before the version 6 reader after a current one, then the current one again.
+No tag exists, so such a build is one they built from an earlier commit
 **Estimate:** medium if built; open design decisions: whether this is a bug at all, the form and timing of the offer,
 what becomes of the current layout, which copy is offered, and what the version rule should change
 
@@ -99,3 +104,20 @@ would drop it, so that call is the user's.
 - The offer needs a design. Open points: its form on screen, what a refusal does, when it is asked again, what happens
   to the current layout, which of several numbered copies is offered, and how to tell a copy set aside for its version
   from one set aside at the crash bound, since the name does not say.
+
+## Triage, 2026-12-30
+
+It still reproduces by trace. `LayoutKit`, its tests, `docs/saved-state.md`, and ADR-18 are unchanged since the
+verification above, so its repro was not run again.
+
+The contract that says the behavior is intended:
+
+- `spec/proposals/UTERM-001-foundation.md` lines 355 and 368-370.
+- `spec/proposals/UTERM-071-the-layout-file-keeps-windows-and-nodes-it-cannot-read.md` lines 108-111, with the restore
+  offer turned down at lines 125-127.
+- `spec/adr/ADR-18-saved-data-across-builds.md` lines 41-44, C3.
+- `docs/saved-state.md` lines 89-93.
+- `testANewerFileIsKeptAside` and `testANewerFileWithAGroupRecordIsKeptAsideByteForByte` in
+  `Packages/UnitermKit/Tests/LayoutKitTests/LayoutStoreTests.swift`, lines 190-218.
+
+Whether "Chosen fix" above replaces that contract before version 1 is the user's call.
