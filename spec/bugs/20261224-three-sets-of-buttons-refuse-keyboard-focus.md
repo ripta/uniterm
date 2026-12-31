@@ -4,6 +4,12 @@
 **Estimate:** large; open design decisions: how Tab reaches a pane's buttons at all, whether the browser's toolbar
 buttons may keep refusing focus, the profile command's title and place, and what becomes of `PaneActionButton`
 **Observed:** 2026-12-24
+**Purpose:** a button is reachable by Tab under keyboard navigation, and one that refuses focus has a menu command
+(`docs/interface-guidelines.md`, "Keyboard Focus", lines 34-46). "Cancel" stops a pending capture
+(`spec/proposals/UTERM-054-screenshot-a-pane-or-tab.md`, lines 643 and 672). The profile button shows which profile
+the pane uses (`spec/proposals/UTERM-005-browser-applet.md`, lines 883-888).
+**Reach:** a user who has keyboard navigation on, or works without a pointer, and takes a screenshot of a pane or
+opens a browser pane. Neither "Cancel" nor the profile button has a command.
 
 ## Observed
 
@@ -135,3 +141,39 @@ keyboard, so the first case does not fit, and a press does no harm, so the secon
 2. Whether the browser's four buttons take focus, or keep refusing under the first case with a comment.
 3. The title and menu place of the profile command. "Cancel Screenshot" is recorded above.
 4. What becomes of `PaneActionButton`, and whether "Try Again" changes with the other three.
+
+## Triage 2026-12-30
+
+Checked by trace, with no build or run. Of the files named under "Cause", only `PaneFrameView.swift` has a commit
+since the 2026-12-29 run. The refusal is now on line 643, the button is declared on line 485, and `cancelCapture` is
+on lines 911-913. Nothing in the sources calls `recalculateKeyViewLoop`.
+
+One statement under "Fix" is out of date. The waiting view is not the only other user of `PaneActionButton`. The data,
+map, and text viewers make their "Try Again" buttons with it, and the map viewer its "Reload" button.
+
+### Recorded choices
+
+The "Chosen fix" lines, in both places, cite no answer from the user. Who made these choices is not confirmed. No
+entry in a Decision Log under `spec/proposals/` or in an ADR under `spec/adr/` was found for any open call.
+
+| Call | Recorded choice |
+|------|-----------------|
+| How Tab reaches a pane's buttons | none |
+| Whether the browser's four buttons take focus | "take keyboard focus like ordinary buttons" |
+| Whether cancelling a screenshot gets a command | "Cancel Screenshot", shown while a capture runs |
+| The profile command's title and menu place | a command, with no title or place |
+| What becomes of `PaneActionButton` | "not settled here" |
+
+### Present behavior that is written down or tested
+
+- `spec/proposals/UTERM-054-screenshot-a-pane-or-tab.md`, lines 672-673: "Cancel never takes the keyboard focus."
+  This is an As built note.
+- `Packages/UnitermKit/Tests/WindowKitTests/ScreenshotCommandTests.swift`, line 202, asserts that "Cancel" refuses
+  focus.
+- `Packages/UnitermKit/Tests/MapViewerAppletTests/MapDiskReadTests.swift`, line 1209, and
+  `Packages/UnitermKit/Tests/AppletKitTests/DirectoryWaitingViewTests.swift`, line 129, assert that a
+  `PaneActionButton` refuses focus. A change to the class's default reaches both.
+- `spec/proposals/UTERM-005-browser-applet.md`, lines 1612-1621, records the user's choice of an icon button with a
+  popover for the profile. It says nothing about focus or a command.
+- `FileExplorerApplet/FileExplorerView.swift`, lines 162-163, justifies the refusal of "Try Again" under the
+  guideline's first case. A fix that changes the three buttons beside it has to keep or drop that reason.
