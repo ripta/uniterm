@@ -2,8 +2,13 @@
 
 **Status:** open
 **Observed:** 2026-12-27
-**Estimate:** large for the planned fix in UTERM-091; small to medium for a fix ahead of it. Open design decision:
-whether to fix this now, or leave it to UTERM-091
+**Estimate:** large for the planned fix in UTERM-091; small to medium for a fix ahead of it. Open design decisions:
+whether to fix this now, or leave it to UTERM-091; and, for a fix now, what the pane says while the read waits
+**Purpose:** Run reads a driver's package once, off the main thread, verifies a copy of it, and starts that copy, per
+`docs/scripting.md:507-521`
+**Reach:** a user whose pane declares a driver package, or a script package's interpreter, on a network drive that
+stopped answering, and who presses Run or Restart on the pane's strip. A layout names the package
+(`docs/scripting.md:514`), and the user types the interpreter's path (`docs/scripting.md:582`). Traced through the code
 
 ## Observed
 
@@ -69,3 +74,30 @@ A fix ahead of that would read the package on a thread of its drive's own, with 
 then replace it. It does not let uniterm quit on a dead SMB drive. `DriveReads.run(onDriveOf:as:)` already takes a body
 that opens its own files, so the viewers' turns can be used. The package folder's drive has to be learned from a lookup
 helper first. A read that waits for a place also needs words in the pane.
+
+## Triage of 2026-12-30
+
+The code still does what "Cause" says, by a trace. `verifyDriverPackage` calls `verifyPackage` from `Task.detached`
+(`MainWindowController+ExecPackage.swift:384-386`), which reaches `PackageSource.read`
+(`DriverPackageVerifier.swift:79`). The interpreter check is another detached task
+(`MainWindowController+Exec.swift:440`). The VM run above was not repeated. No test asserts which thread either runs
+on. `testThePackageLaunchPathHasOnlyItsLocalCallers` in `ExecLaunchIsolationTests.swift:94` checks only who calls the
+launch path.
+
+What is recorded about the fix:
+
+- UTERM-091, "Every file call of uniterm's own moves" (lines 163-197, decided by the user on 2026-12-28), moves a
+  driver package and its interpreter check into the reading helper, and says this closes this bug. It settles where the
+  reads end up. It says nothing about a fix before M6, and neither M1 nor M6 is in the queue. The same entry keeps
+  startup-disk files in uniterm, per "Files on the startup disk are read in uniterm".
+- UTERM-089 line 1817 (run best guess, 2026-12-27) keeps package reads out of M9. Line 1226 is an As built note that
+  says the same.
+
+No ADR or Decision Log entry settles either open decision:
+
+- Fix now or leave it to UTERM-091. The recommendation is to fix now. It ends the stall before two unscheduled
+  milestones, and the cost is code that UTERM-091 M6 later replaces.
+- What the pane says while a read waits for its drive's turn. The recommendation is to name the drive, as a waiting
+  viewer does.
+
+A fix now covers both the package read and the interpreter check.
