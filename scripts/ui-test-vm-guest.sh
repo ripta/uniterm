@@ -58,6 +58,10 @@ fi
 /bin/bash scripts/ui-test-vm-clean-builds.sh "$checkout" "$@" ||
   echo "warning: could not clean up old build folders in the VM, so its disk may stay large." >&2
 
+# login(1) prints the time of the last login at the top of each terminal, so every review screenshot of a
+# terminal would differ from the one before it.
+touch "$HOME/.hushlogin"
+
 # The agent that runs this answers before the desktop is up, and UI tests need the desktop.
 for _ in $(seq 1 60); do
   if pgrep -x Dock >/dev/null; then
