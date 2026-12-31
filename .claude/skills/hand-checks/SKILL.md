@@ -1,40 +1,34 @@
 ---
 name: hand-checks
-description: Regenerate the hand-check bundle. Find every check the reports and proposals left to the user that has no record of being done. Automate what a test can prove, turn looks into UI-test screenshots for a person to review, and write step-by-step guides, fixtures, and helper scripts only for what needs real hardware or VoiceOver. Builds an offline HTML runner that testers use to record verdicts. Also ingests results files that testers send back. Triggers: "regenerate the hand checks", "build the hand-check bundle", "what hand checks are outstanding", "ingest these hand-check results".
+description: Update the hosted hand checks. Find every check the reports and proposals left to the user that has no record of being done. Automate what a test can prove, turn looks into UI-test screenshots for a person to review, and write step-by-step guides only for what needs real hardware or VoiceOver. Writes them to the content folder that the hand-checks site publishes. Also ingests the results testers record. Triggers: "regenerate the hand checks", "update the hand checks", "what hand checks are outstanding", "retake the review screenshots", "ingest these hand-check results".
 ---
 
 # Hand checks
 
 A hand check is a check no automated test can make. A person uses real hardware, VoiceOver, a Keychain prompt, Finder
-or Spotlight, or judges the feel of a gesture. The bundle provides everything the check runs against. A tester never
-brings a website or an account. Runs and reports leave checks "to the user", and nothing
-else tracks them. This skill finds the open ones and sorts them three ways:
+or Spotlight, or judges the feel of a gesture. Runs and reports leave checks "to the user", and nothing else tracks
+them. This skill finds the open ones and sorts them three ways:
 
 - What a test can prove, a UI test or a package test proves. It never reaches a tester.
 - A look that needs no special hardware becomes a screenshot review. A UI test drives the state and keeps the
-  screenshots. A person judges them in the runner with a thumbs up or down and a comment, and never repeats the steps.
-  The agent builds the mechanics and makes no judgment of the look.
-- What is left is a hand check, with a guide, fixtures, and helper scripts.
+  screenshots. A person judges them on the site, and never repeats the steps. The agent builds the mechanics and makes
+  no judgment of the look.
+- What is left is a hand check, with a guide, pages, and fixtures.
 
-The bundle that testers unzip and run holds the reviews and the hand checks.
+## Where things live
 
-The bundle is generated output. It is never committed. This skill and its `assets/` are the only committed parts.
+| Place | Holds |
+|---|---|
+| `~/projects/uniterm-hand-checks-content` | The content: `project.json`, `checks/`, `reviews/`, `pages/`, `fixtures/`. A git repo |
+| `~/projects/hand-checks` | The site that publishes it, and `docs/authoring.md`, the guide every check follows |
+| This skill's `assets/` | `collect-reviews.py`, which moves screenshots from a UI run into the content |
 
-## Output
+Read `docs/authoring.md` and "What a project supplies" in the site's `README.md` first. They hold the formats and the
+rules for a check. The main one is that a tester never types a command, runs a script, or needs a checkout.
 
-Write the bundle to `~/tmp_work/uniterm-hand-checks-<YYYYMMDD>/` unless the user names another place. That folder is
-outside the sandbox's write list, so build in the scratchpad and copy it there with one unsandboxed command at the
-end. If a bundle from an earlier run exists, ask whether to reuse its checks before starting (see step 3).
-
-Never overwrite an existing bundle unless the user asks for that. When the folder already exists, add the first free
-suffix, such as `-2`. Do the same when the user names a folder that exists. Naming a folder is not asking to overwrite
-it. Reusing an earlier bundle's checks reads that bundle and never changes it.
-
-When the user does ask to overwrite a bundle, replace its files in place and leave its `stamp.js` alone. That file
-records the testers' launches.
-
-The bundle layout, the `check.json` format, the launch modes, and the fixture rules are in `assets/CONTRACT.md`. Read
-it first. Every writer follows it.
+Edit the content folder in place. Its git history holds the earlier versions, so start only when `git status` there is
+clean. When it is not, show the user what is uncommitted and ask. The folder is outside the sandbox's write list, so
+write with the file tools, or run the command without the sandbox.
 
 ## 1. Harvest candidates
 
@@ -62,6 +56,7 @@ Look for evidence before calling anything outstanding:
 - `spec/proposals/history.md`.
 - `git log -i --format='%ad %s' --date=short -E --grep='visual check|hand check|hands-on|user.s check'`.
 - A later proposal that superseded the behavior, from "Superseded in part" markers and the index.
+- Results testers recorded. Ingest them first, per "Ingesting results".
 
 Each candidate lands in one bucket:
 
@@ -76,32 +71,65 @@ Sort each outstanding candidate once more, by what it needs:
 - **automate**: its result is state a test can read: files, processes, exit statuses, accessibility values, pane
   counts, focus, menu titles, dialog text. Write the test. It is not a hand check.
 - **review**: it judges a look and needs no special hardware. Write the UI test that keeps its screenshots, and a
-  `"kind": "review"` entry per the contract.
+  `"kind": "review"` entry.
 - **hand**: it needs what no test reaches. Keep it as short as the need allows.
 - **drop**: it checks a dependency's own behavior, such as WebKit or MapKit, and not what uniterm does with it.
+
+Then compare with the checks already in the content folder. Re-verify each one that is still outstanding against
+current code. Remove a check whose candidate is now done or obsolete, with its `reviews/<id>/` folder.
 
 Show the user the buckets in chat before writing guides, then go on without waiting unless something needs a
 decision.
 
-## 3. Reuse an earlier bundle
-
-When an earlier bundle exists, its `checks/*/check.json` files are a head start. For each still-outstanding candidate
-with a matching check, give the writer that file to re-verify against current code instead of writing from scratch.
-Drop checks whose candidate is now done or obsolete. A results file the testers sent back is evidence too. Ingest it
-first, per "Ingesting results".
-
-## 4. Write the checks
+## 3. Write the checks
 
 Split the candidates into at most 6 groups along proposal lines, and start one `general-purpose` agent per group in
-parallel. Give each the brief in `assets/BRIEF.md`, filled in with its candidates and their sources by file and line.
+parallel. Give each the brief at the end of `docs/authoring.md`, filled in with its candidates and their sources by file
+and line. Add these uniterm rules to it:
 
-While they run, copy `assets/index.html`, `assets/launch.sh` (to `scripts/launch.sh`), `assets/build.py` (to
-`tools/build.py`), `assets/collect-reviews.py` (to `tools/collect-reviews.py`), `assets/README.md`, and
-`assets/CONTRACT.md` into the bundle. Make the scripts executable.
+- The app's source is `App/` and `Packages/UnitermKit/Sources/`. Take every menu title, command name, shortcut, setting
+  label, and message from there and the proposals.
+- An id is `<proposal>-<milestone>-<slug>`, such as `uterm-005-m2-mixed-content-warning`. Files for a proposal go under
+  `pages/<proposal>/` or `fixtures/<proposal>/`.
+- Every check has a `source`, naming the document and section it came from, and a `status` of `no-record` or `partial`.
+  A review also has a `test`, as `Class/method`.
+- `needs` uses only the words in `project.json`.
+- Read the Decision Log and any later proposal that superseded part of this one. Expected results describe current
+  intended behavior, not superseded text. When code and proposal disagree, report a candidate bug.
+- A UI test's clicks and key presses go through the window server, so "a test can only build the event" is true of
+  package tests, not of UI tests.
+- Edit nothing in the uniterm repo, and do not commit.
 
-The **automate** and **review** candidates are code, not bundle content. Write their tests in the repo, run them with
-`make test-app-select`, and commit them like any other test. Then run `tools/collect-reviews.py --repo <checkout>` in
-the bundle, without the sandbox, to copy the review screenshots in.
+The **automate** and **review** candidates are code. Write their tests in this repo, and commit them like any other
+test. A review's test calls `keepForReview(element, check: "<id>", name: "<name>")` once per screenshot. It captures
+uniterm's own element, never the screen.
+
+## 4. Take the review screenshots
+
+The site has no sign-in, so anyone with its address sees the screenshots. Take them only in the UI-test VM. They then
+show the VM's account, `admin@Manageds-Virtual-Machine`, and never the user's.
+
+1. Pick the reviews to retake: the new ones, and those whose look a change since their `manifest.json` commit could
+   reach. The user may ask for all of them.
+2. Run their tests with `make test-app-select UI_TESTS='...'`. Take the names from the `test` field of each review's
+   `manifest.json`, without the `()`. A `check.json` may leave out a Dark variant, and a review with a screenshot missing
+   is skipped. When this Mac's saved choice is `host`, add
+   `UI_TEST_RUNNER=vm`. When the VM cannot start, say so and leave the old screenshots. Never take them on the host.
+3. Collect right after the run, before the next one replaces its results. Run without the sandbox:
+
+   ```
+   python3 .claude/skills/hand-checks/assets/collect-reviews.py --content ~/projects/uniterm-hand-checks-content
+   ```
+
+   It refuses a run made on a real Mac, and a screenshot whose text shows this Mac's account, full name, or host names.
+   It leaves a screenshot alone when every pixel matches the kept one.
+4. Read its report of what changed, and look at each picture of a difference:
+   - A change that uniterm's own changes explain is kept.
+   - A small change with no such reason goes to the user, with its pixel count, its box, and the path of the picture.
+     Never drop one for being small. A one-pixel border can matter more than a large repaint.
+   - When the user calls a change noise, such as a blinking cursor, restore the whole review with
+     `git restore reviews/<id>`, so its stamp still matches its pictures. Then make the test hold still.
+5. Commit the kept reviews before collecting from another run. The collector refuses to write over uncommitted ones.
 
 ## 5. Verify the writers' work
 
@@ -110,38 +138,34 @@ Writers read code but never run the app, so their reports carry claims to check:
 - Every bug a writer reports: check it against the code before filing. File confirmed ones in `spec/bugs/` per the
   project's bug format, add an index row, and commit each in its own commit. A claimed bug can be intended behavior,
   so read the code's own docs first.
-- Helper scripts that reach the app's socket: the listener is `<script folder>/<pid>.sock`. `launch.sh` exports
-  `UHC_SOCKET_DIR` and writes the pid to `$UHC_STATE/app.pid`.
 - Anything a writer could not confirm in code stays hedged in the check's notes, so testers record what they see.
-- Grep the bundle's fixtures and scripts for personal paths and names before copying it out.
-- Review screenshots may show the user's account name, machine name, and home paths. That is fine. Never flag it,
-  ask about it, or change the tests to hide it. Screenshots stay in the bundle and are never committed.
+- Search the pages and fixtures for personal paths and names.
+- Read every step as a tester who cannot run code.
 
-## 6. Build and test
+Then validate, and fix every problem it lists. Always pass `--out`, since the default is what the next deploy serves:
 
-1. `python3 tools/build.py` in the bundle. It validates every check and writes `checks.js`, each `GUIDE.md`, and
-   `CHECKS.md`. Fix every problem it lists.
-2. Test the runner in headless Chrome with `assets/harness.js`. Copy `index.html` to `_test.html` with
-   `<script src="../harness.js"></script>` before `</body>`, put `harness.js` beside the bundle, and run Chrome with
-   `--headless=new --user-data-dir=<temp> --allow-file-access-from-files --virtual-time-budget=4000 --dump-dom`. The
-   harness prints its results into `#harness-out`. Chrome needs the sandbox off. Take `--screenshot` captures in
-   light and with `--force-dark-mode`, and look at them. Delete `_test.html` and any test `stamp.js` afterwards.
-3. Copy the bundle out with one unsandboxed `mkdir <new folder> && cp -R <bundle>/. <new folder>/`. Leave `-p` off the
-   `mkdir`, so it fails when the folder exists. Then pick the next suffix.
+```
+node ~/projects/hand-checks/bin/publish.mjs ~/projects/uniterm-hand-checks-content \
+  --commit 0000000000000000000000000000000000000000 --app-url https://example.invalid/app.tar.xz \
+  --out "$TMPDIR/hand-checks-trial"
+```
 
-## 7. Report
+Commit in the content repo by path. Never push it, and never run `make deploy`, unless the user asks. A deploy is public.
+
+## 6. Report
 
 Tell the user:
-- the bundle path and check count by proposal
-- what changed from the harvest: new, carried over, done, obsolete
+
+- the check count by proposal, and what changed: new, carried over, done, obsolete
+- the screenshots retaken, how many changed, and any change that waits on their answer
 - bugs filed, by file name, and claimed bugs that proved to be intended
-- what no one has run yet, such as helper scripts never run against the real app
-- when an earlier bundle exists, how testers carry their saved results over: pick all proposals in the old bundle's
-  page, press **Export results**, then use **Import results** in the new one
+- that publishing is next, with the steps in the content folder's `README.md`
 
 ## Ingesting results
 
-Testers send `results-<name>-<scope>-<date>.json` files, in the format `uniterm-hand-check-results`. For each result:
+`make pull-results` in `~/projects/hand-checks` writes one `results-<tester>-all-<date>.json` per tester into `results/`.
+Its format is `hand-check-results`. A file from the old offline page has the format `uniterm-hand-check-results` and the
+same fields. For each result:
 
 - **Pass**: add an As built line to the proposal's milestone, such as "On <date> <tester> ran the hand check <id> on
   <commit>, and it passed." Use the stamp's commit and the result's date.
@@ -150,31 +174,25 @@ Testers send `results-<name>-<scope>-<date>.json` files, in the format `uniterm-
 - **Couldn't run**: the check stays outstanding. Note what blocked it.
 - **Looks good**, on a screenshot review: add an As built line, such as "On <date> <tester> reviewed the screenshots of
   <id>, taken on <commit>, and they look right."
-- **Needs changes**, on a screenshot review: the comment is UI feedback. Build it as polish, then rerun the test and
-  collect the screenshots again for another review.
+- **Needs changes**, on a screenshot review: the comment is UI feedback. Build it as polish, then retake the
+  screenshots for another review.
 
 As built lines name a commit by its subject, never by its SHA.
 
-Commit the proposal edits by path. Never commit the results file or the bundle.
+Commit the proposal edits by path. Never commit a results file.
 
 ## Pitfalls seen before
 
-- Only a Debug build honors the `UNITERM_` isolation variables. `launch.sh` always builds Debug.
-- `launch.sh` runs every check from its own copy at `.build/hand-checks/_app/uniterm.app`. A helper or step that
-  names `.build/DerivedData/...` points at whatever the last `make build` made, not the app under test.
-- Testers' ticks are stored by each expected item's place in its check. Regenerating a bundle must keep the order
-  and wording of a carried-over check's `expected` items, or saved ticks land on the wrong items.
-- Some browsers keep a file page's saved results per path, so a bundle at a new path can start empty there. Testers
-  carry their results over with an export and an import. That is no reason to overwrite the old bundle.
-- uniterm scrubs `UNITERM_` and `GHOSTTY_` variables from what its shells inherit. Helpers use the `UHC_` names.
-- Never start the app with `&` from a script. A background job starts with SIGINT ignored, and the app's terminals
-  inherit it, so Ctrl-C stops working.
-- The browser's website data store is the real one unless a check passes `--env UNITERM_BROWSER_STORE=memory`.
+- Only a Debug build honors the `UNITERM_` isolation variables, so the site must publish the Debug build. A Release
+  build would run every "isolated" check against the tester's real settings.
+- Testers' ticks are stored by each expected item's place in its check. Keep the order and wording of the `expected`
+  items of a check that has results, and add a new item at the end.
 - `launch: real` checks are for Finder, Dock, and Spotlight launches. Launch Services picks whichever uniterm.app it
   registered, so other copies must be quit.
 - A check that asked a tester to crash the app three times inside its restore window could not be run by hand. Nor
-  could checks that read file and process state across three terminal tabs. A hand check covers only what needs a
-  person. Timed parts go in a helper script, and state results go in automated tests. See the rules in
-  `assets/BRIEF.md`.
+  could checks that read file and process state across three terminal tabs. State results and timed parts go in
+  automated tests.
 - Writers sometimes tune a check to current code where the proposal says otherwise. When code and proposal disagree,
   that is a candidate bug, not a guide detail.
+- Review screenshots taken on the host once showed the user's account and machine names, and were bound for the public
+  site.

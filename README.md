@@ -206,10 +206,11 @@ stay, and so does one the run names, such as with `SWIFTPM_SCRATCH`.
 
 Some checks need a person at the Mac. Examples are how a view looks, a trackpad or mouse gesture, a real sign-in, or
 VoiceOver. Reports and proposals leave these to the user. The `hand-checks` Claude Code skill in
-`.claude/skills/hand-checks/` finds the ones with no record of being done. It writes a guide for each, and builds a
-bundle outside the repo that testers can zip and share. The bundle holds an offline page for recording verdicts, and a
-`launch.sh` that builds the app and starts it with throwaway state. Testers need only a clone that `make build` works
-in. The generated checks are never committed. Each round regenerates them from the current proposals and reports.
+`.claude/skills/hand-checks/` finds the ones with no record of being done. It writes a guide for each into a content
+folder outside this repo, which has its own git history. A separate site publishes that folder with a Debug build of
+the app. Testers open the site, start the app from it with throwaway state, and record verdicts there. They need no
+clone and no build tools. A look that needs no special hardware is reviewed from screenshots, which UI tests take in the
+VM only.
 
 ## License
 
