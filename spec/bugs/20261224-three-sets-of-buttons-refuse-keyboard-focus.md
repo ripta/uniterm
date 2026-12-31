@@ -177,3 +177,37 @@ entry in a Decision Log under `spec/proposals/` or in an ADR under `spec/adr/` w
   popover for the profile. It says nothing about focus or a command.
 - `FileExplorerApplet/FileExplorerView.swift`, lines 162-163, justifies the refusal of "Try Again" under the
   guideline's first case. A fix that changes the three buttons beside it has to keep or drop that reason.
+
+## Critique 2026-12-30
+
+A second reading upheld the report for two of the buttons, by reading the code. Nothing was run.
+
+"Cancel" and the profile button are the bug. Neither has a command, so a user without a pointer cannot reach them.
+
+- `cancelScreenshot` runs only through `onCancelCapture`, at lines 33 and 54 of
+  `MainWindowController+Screenshots.swift` and line 203 of `ProgramCapture.swift`. `StandardCommands.swift`, lines
+  133-138, has no cancel command. A second capture tells the user "Cancel it first.", at line 50 of the first file. The
+  harm ends after 10 seconds, the limit at line 111 of `ScreenshotService.swift`.
+- `BrowserCommands.swift` has no profile command, and only the popover shows the profile's explanation.
+
+The other seven lock nobody out. The browser's four have commands, at lines 47-68 of `BrowserCommands.swift`, and the
+file explorer's three do too, at lines 19-31 of `FileExplorerCommands.swift`. They fit the guideline's first case. Only
+the comment that says so is missing from the browser's.
+
+The line in UTERM-054 and the assertion in `ScreenshotCommandTests.swift` cover the refusal of focus. Neither covers
+the missing command.
+
+On how Tab reaches a pane's buttons: no source calls `recalculateKeyViewLoop`, and none sets
+`autorecalculatesKeyViewLoop`. `FormPanelView.swift`, lines 254-266, and `HistoryPanelView.swift`, lines 422-424, wire
+their own loops. A loop for the whole window also decides whether Tab crosses panes, and it reaches buttons outside
+this report, such as the exec strip's at line 619 of `PaneFrameView.swift`.
+
+One design call the lists above leave out: where the keyboard goes when a focused "Cancel" disappears. The pill hides
+when the capture ends, at line 898 of `PaneFrameView.swift`, and nothing there hands the focus back. It arises only when
+"Cancel" takes focus. The loss of focus is likely and was not run.
+
+One thing is already recorded. A cancel ends both the user's captures and a program's, per the As built note at lines
+978-979 of UTERM-054. `cancelAll` and `isPending(window:pane:)` support a command with that reach.
+
+The whole fix is large. It crosses WindowKit, AppletKit, and two applets. The two commands alone end the lockout and are
+a medium change or less. They leave Tab's reach open, so whether to split is the user's call.
