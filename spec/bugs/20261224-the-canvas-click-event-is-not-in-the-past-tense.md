@@ -120,3 +120,23 @@ Related entries:
 - Regression test: change `CanvasClickTests` to expect `clicked` first, and see it fail.
 - Test classes: `CanvasClickTests` and `CanvasWindowTests`. No UI test names the event. Three tests in
   `UITests/CanvasUITests.swift` (lines 149, 165, and 188) receive it through `driver.pl`, so they are reached too.
+
+## Critique 2026-12-30
+
+A second reading upheld the report and found no further design call. It corrects these points above:
+
+- The guideline is weak evidence apart from the recorded choice. The commit that added line 116 of
+  `docs/interface-guidelines.md` landed within a minute of the one that recorded the chosen fixes. No applet has an
+  event named `clicked`, so the guideline's example assumes this rename.
+- The authority for a change in place is not ADR-13 C1. ADR-13 P4, lines 26-28, leaves an applet's command schema to
+  its own rule. `AppletCommandSchema.swift`, lines 193-195, and UTERM-063, lines 244-247, give that rule: at 0.0 a
+  change lands in place. The canvas schema is at 0.0, at line 171 of `CanvasSchema.swift`. The conclusion stands.
+- A driver that still matches `click` cannot be warned through the schema. Its `retired` list covers command names
+  only, at lines 243-244 of `AppletCommandSchema.swift`.
+- "the past tense everywhere else" under Repro is false for the browser. Its nine names are in `BrowserEvents.swift`,
+  lines 10-29.
+- A rename of the browser's events also reaches `docs/scripting.md`, lines 1265-1267 and 1565-1638.
+- `docs/interface-guidelines.md` needs no edit, since it already says `clicked`. `CanvasUITests.swift` needs a run and
+  no edit.
+
+The harm is small. A driver that owns a scene gets `click` today, and only one written to match `clicked` misses it.
