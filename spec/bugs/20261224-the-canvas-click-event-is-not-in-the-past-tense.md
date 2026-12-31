@@ -3,6 +3,11 @@
 **Status:** open
 **Estimate:** large, since it renames a published script interface; the rename is a few lines in one applet. Open:
 the go-ahead for the rename, and whether the browser's page events that are not in the past tense change too.
+**Purpose:** an exec driver that owns a canvas scene hears the user's clicks on it, per
+`spec/proposals/UTERM-010-canvas-applet.md` "Interaction" (line 66) and the event's summary in `CanvasApplet/CanvasSchema.swift` (lines 310 to 314).
+**Reach:** an author of an exec driver that owns a canvas scene: the driver commits a scene, the user clicks it, and
+`CanvasApplet/CanvasApplet.swift` line 444 sends `click`. Only a driver written to match `clicked` misses it. No such
+driver is known.
 **Observed:** 2026-12-24
 
 ## Observed
@@ -86,10 +91,32 @@ names these page events, which a script reads with `next-events`: `server-redire
 2. Whether this fix also renames the browser's page events listed above. The chosen fix says every applet, which reads
    as including them. They need a name each, and some report a state and not one happening, such as `console-watch`.
 
+## Recorded decisions
+
+Checked 2026-12-30. No ADR or Decision Log entry under `spec/` was found that settles the tense of an event name, or
+this rename. ADR-17 P3 (lines 42 to 45) asks for one name for one thing and says nothing of tense.
+
+The "Chosen 2026-12-24" line above is recorded, cites no answer from the user, and who made it is not confirmed. The
+past-tense rule in `docs/interface-guidelines.md` line 116 came with the commit "Add script and program interfaces to
+the interface guidelines", whose message cites no answer from the user either.
+
+Related entries:
+
+- `spec/proposals/UTERM-010-canvas-applet.md` line 530, an As built note: a driver gets each click as a `click` event.
+- The same file, line 1085, a Decision Log entry marked "work-queue, best guess, addition": it adds `export-finished`.
+- `spec/proposals/UTERM-008-map-viewer-applet.md` line 461, an As built note: `map-clicked` and `pin-selected`.
+- `spec/proposals/UTERM-019-browser-automation.md` lines 651 to 653, a settled decision marked autonomous: "A changed
+  event shape takes a new event name. The old name is retired and refused by name, so an old script never gets a new
+  shape under an old name." It covers shape changes, not renames. It bears on decision 2, since a script waits for a
+  browser event by its name.
+
+`CanvasClickTests` lines 88, 90, and 119 assert the name `click`.
+
 ## Fix outline
 
 - Change `CanvasApplet/CanvasSchema.swift` line 310 and `CanvasApplet/CanvasApplet.swift` lines 430 and 444.
 - Change `Tests/ExecTestSupport/Fixtures/driver.pl` line 229, `Tests/CanvasAppletTests/CanvasClickTests.swift`, and
   line 219 of `Tests/WindowKitTests/CanvasWindowTests.swift`.
 - Regression test: change `CanvasClickTests` to expect `clicked` first, and see it fail.
-- Test classes: `CanvasClickTests` and `CanvasWindowTests`. No UI test was found that reads the event name.
+- Test classes: `CanvasClickTests` and `CanvasWindowTests`. No UI test names the event. Three tests in
+  `UITests/CanvasUITests.swift` (lines 149, 165, and 188) receive it through `driver.pl`, so they are reached too.
