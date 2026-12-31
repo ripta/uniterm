@@ -1,7 +1,14 @@
 # The two Janet event readers are shaped differently
 
 **Status:** open
-**Estimate:** large; changes a published script interface. Open: which differences count, and the shape of each
+**Estimate:** large; changes a published script interface. Open: which differences count, what a passed time does,
+whether a limit is required and what it is named, what the loop takes, how the stop rule is passed, what names an event
+and under which key, and whether both loops have a time limit
+**Purpose:** the two readers let a script wait for and loop over events, per `docs/scripting.md:1057-1070` and
+`docs/scripting.md:1299-1302`, and an author should learn their shared behavior once, per
+`spec/adr/ADR-17-interface-consistency.md:38-41`
+**Reach:** a script author who uses both documented readers, such as one writing a controller that declares commands and
+also drives a browser tab it opened. Traced from the docs and helpers. No shipped example uses both
 **Observed:** 2026-12-24
 
 ## Observed
@@ -118,3 +125,27 @@ meaning. Two changes would break that:
 A change touches the helpers and their docstrings in `uniterm_janet.c`, `docs/scripting.md`, the presenter example,
 the two test classes above, `PresenterExampleTests`, and the UI tests whose scripts call these functions. UTERM-019 and
 UTERM-024 need amendments.
+
+## Triage 2026-12-30
+
+The helpers and the two test classes have no commit since 2026-12-28, so the 2026-12-29 test run still stands. Nothing
+was built or run today.
+
+The "Chosen fix" above is recorded. It cites no answer from the user, and who made it is not confirmed. By its own
+text, it leaves the shape open. No design call in the Fix section is settled by a user answer or an ADR.
+
+What records the present behavior, all under `spec/proposals/` unless named otherwise:
+
+- `UTERM-019-browser-automation.md:650-663` gives the shapes of `wait-for` and `each-event`, string kinds, the
+  `:timeout` failure, and the stop rule. It is credited to no user. The log entries at lines 1533-1537 and 1886-1888
+  that record it are marked autonomous.
+- `UTERM-024-controller-input-channel.md:399-401` gives the shapes of `next-command` and `each-command`, with keyword
+  names. The log entries at lines 706-707 and 814-827, which record the helper names, the stop rule, and the wait with
+  no timeout, are marked autonomous.
+- `ScriptCommandsJanetTests.swift:133` asserts that `next-command` returns nil when its time passes.
+  `ScriptBrowserJanetTests.swift:389-391` asserts that `wait-for` raises `:timeout`, and line 561 that `each-event`
+  returns `:deadline`. Both files are in `Packages/UnitermKit/Tests/ScriptRuntimeTests/`.
+
+One more source bears on the name of the time limit. `docs/interface-guidelines.md:118` says "A command that waits
+takes its limit as `timeout-ms`." These helpers are Janet functions that take the limit by position, so whether the
+line covers them is open. It would make `timeout-ms` a third candidate beside `timeout` and `deadline`.
